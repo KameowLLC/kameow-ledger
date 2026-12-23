@@ -1,0 +1,10 @@
+# gitleaks configuration: the default rules, plus this repo's exceptions.
+# Read by the pre-commit hook and by CI.
+
+[extend]
+useDefault = true
+
+# Add an exception only for a value that is public by design, and say why.
+# [[allowlists]]
+# description = "Example API key in the docs: not a real credential"
+# paths = ['''docs/example\.md''']

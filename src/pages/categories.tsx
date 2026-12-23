@@ -1,0 +1,169 @@
+// The 會計科目 page: the 會計科目 in use by type tab (the 停用 ones too when asked), each with its description (what
+// the AI classifies by), its normal side, its IRS 對應 and how many 交易 use it; editing one in place, and adding one in a dialog.
+import type { FC } from "hono/jsx";
+import {
+  COA_LIMITS, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, newCategoryFromForm, normalSide,
+  postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
+} from "../categories";
+import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
+import { page, pageRoutes } from "./page";
+
+const KIND_LABEL: Record<Category["kind"], string> = { income: "收入", expense: "費用", asset: "資產", equity: "權益", transfer: "轉帳", suspense: "待分類" };
+// The page's tabs: [query value, name, the types it holds]
+const COA_TABS: [string, string, Category["kind"][]][] = [
+  ["asset", "資產", ["asset"]],
+  ["equity", "權益", ["equity"]],
+  ["income", "收入", ["income"]],
+  ["expense", "費用", ["expense"]],
+  ["other", "其他", ["transfer", "suspense"]],
+];
+const SIDE_LABEL = { debit: "借方", credit: "貸方" } as const;
+
+export interface CategoriesPage {
+  cats: Category[];
+  /** 已入帳 交易 per 會計科目 */
+  used: Awaited<ReturnType<typeof postedCountByCategory>>;
+}
+
+export async function loadCategories(db: D1Database): Promise<CategoriesPage> {
+  const [cats, used] = await Promise.all([getCategories(db), postedCountByCategory(db)]);
+  return { cats, used };
+}
+
+/**
+ * The 類型 and 代碼 of a new 會計科目 (fixed once it is made), as the 新增科目 dialog and the AI 指令's 新增會計科目 card ask
+ * them; `id` prefixes their ids.
+ */
+export const NewCoaFields: FC<{ id: string; type?: NewKind; code?: string }> = ({ id, type, code }) => (
+  <div class="row">
+    <Field label="類型" id={`${id}-kind`}>
+      <select id={`${id}-kind`} name="kind">{Object.entries(NEW_KINDS).map(([v, k]) => <option value={v} selected={v === type}>{k.label}（代碼{k.hint}）</option>)}</select>
+    </Field>
+    <Field label="代碼（4 位數）" id={`${id}-code`}><input id={`${id}-code`} type="text" name="code" value={code} required pattern="\d{4}" maxlength={4} inputmode="numeric" /></Field>
+  </div>
+);
+
+/**
+ * A 會計科目's fields, as `categoryFromForm` reads them: the 新增科目 dialog's, each 會計科目's edit form's and the AI
+ * 指令's 會計科目 cards'. `id` prefixes their ids; `e`: what they start from (none: a new one's). `active`: the 啟用 box
+ * (an edit), kept on when the 會計科目 must stay active (`deactivationBlocker`): a disabled box is not sent, so a hidden
+ * field sends it. `narrow`: one field a line, as a table row's edit form has room for.
+ */
+export const CoaFields: FC<{ id: string; e?: CategoryEdit; active?: { locked: boolean }; narrow?: boolean }> = ({ id, e, active, narrow }) => {
+  const more = (
+    <>
+      <Field label="IRS 對應（選填）" id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} maxlength={COA_LIMITS.irs_ref} /></Field>
+      <Field label="排序（小的在前）" id={`${id}-sort_order`}>
+        <input id={`${id}-sort_order`} type="number" name="sort_order" value={String(e?.sort_order ?? NEW_SORT_ORDER)} min="0" max={String(COA_LIMITS.sort_order)} />
+      </Field>
+    </>
+  );
+  return (
+    <>
+      <Field label="名稱" id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} required maxlength={COA_LIMITS.name} /></Field>
+      <Field label="說明（AI 會照這個分類）" id={`${id}-description`}>
+        <textarea id={`${id}-description`} name="description" rows={3} required maxlength={COA_LIMITS.description}>{e?.description}</textarea>
+      </Field>
+      {narrow ? more : <div class="row">{more}</div>}
+      <div class="field"><label><input type="checkbox" name="always_review" value="1" checked={!!e?.always_review} /> 一律人工確認</label></div>
+      {active && (
+        <div class="field">
+          <label><input type="checkbox" name="active" value="1" checked={!!e?.active} disabled={active.locked} /> 啟用</label>
+          {active.locked && <><input type="hidden" name="active" value="1" /><span class="small muted">系統或 Form 5472 會用到，不能停用</span></>}
+        </div>
+      )}
+    </>
+  );
+};
+
+/** kind: the tab asked for (all of them when it names none); inactive: list the 停用 ones too; openNew: open the new 科目 dialog on load. */
+export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boolean; openNew: boolean }> = ({ cats: every, used, kind, inactive = false, openNew }) => {
+  const tab = COA_TABS.find(([key]) => key === kind);
+  const off = every.filter((k) => !k.active).length;
+  const cats = inactive ? every : every.filter((k) => k.active);
+  const shown = tab ? cats.filter((k) => tab[2].includes(k.kind)) : cats;
+  const href = (key?: string) => {
+    const qs = new URLSearchParams({ ...(key ? { kind: key } : {}), ...(inactive ? { inactive: "1" } : {}) }).toString();
+    return qs ? `/categories?${qs}` : "/categories";
+  };
+  return (
+    <>
+      <PageHead title="會計科目" sub="每筆交易都會記到一個科目，報表從這裡加總。說明文字會送給 AI 當分類依據，寫清楚哪些交易該歸這個科目。代碼和類型建立後不能改；不用的科目請停用，舊交易會保留原科目。">
+        <OpenDialog target="dlg-cat">＋ 新增科目</OpenDialog>
+      </PageHead>
+      <Dialog id="dlg-cat" title="新增科目" action="/categories" open={openNew}>
+        <NewCoaFields id="cat-new" />
+        <CoaFields id="cat-new" />
+      </Dialog>
+      <div class="toolbar">
+        <Tabs label="科目的類型" items={[
+          [href(), `全部 ${cats.length}`, !tab],
+          ...COA_TABS.map(([key, label, kinds]): [string, string, boolean] => [href(key), `${label} ${cats.filter((k) => kinds.includes(k.kind)).length}`, tab?.[0] === key]),
+        ]} />
+        {/* A 停用 會計科目 is off the list until asked for: here it is found again and switched back on */}
+        {off > 0 && (
+          <form method="get" class="small">
+            {tab && <input type="hidden" name="kind" value={tab[0]} />}
+            <label><input type="checkbox" name="inactive" value="1" checked={inactive} data-autosubmit /> 顯示停用的科目（{off}）</label>
+          </form>
+        )}
+      </div>
+      <div class="tablewrap">
+        <table class="cards">
+          <thead><tr><th>科目</th><th>類型</th><th title="這個科目的餘額正常在借方還是貸方">借／貸</th><th>IRS 對應</th><th class="num">交易</th><th></th></tr></thead>
+          <tbody>
+            {shown.length === 0 && <tr><td colspan={6} class="muted">這個類型還沒有科目。</td></tr>}
+            {shown.map((k) => {
+              const side = normalSide(k);
+              const locked = !!deactivationBlocker(k);
+              return (
+                <tr id={`cat-${k.code}`} class={k.active ? undefined : "off"}>
+                  <td>
+                    <strong>{k.code} {k.name}</strong>{!k.active && <span class="chip">停用</span>}{!!k.always_review && <span class="chip">一律人工確認</span>}
+                    <div class="small muted">{k.description}</div>
+                  </td>
+                  <td class="small" style="white-space:nowrap">{KIND_LABEL[k.kind]}</td>
+                  <td class="small" style="white-space:nowrap">{side ? SIDE_LABEL[side] : <span class="muted" title="內部轉帳、待分類和市值變動沒有固定方向">—</span>}</td>
+                  <td class="small">{k.irs_ref || <span class="muted">—</span>}</td>
+                  <td class="small num">{used.get(k.code) ?? 0} 筆</td>
+                  <td>
+                    <details>
+                      <summary class="small" style="white-space:nowrap">編輯</summary>
+                      <form method="post" action={`/categories/${k.code}`} style="min-width:260px;margin-top:8px">
+                        <CoaFields id={`cat-${k.code}`} e={editOf(k)} active={{ locked: locked && !!k.active }} narrow />
+                        <button type="submit">儲存</button>
+                      </form>
+                    </details>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <p class="small muted">借方：資產和費用增加記借方；貸方：權益和收入增加記貸方。股東提領、代墊款還款、退款與折讓是抵減科目，方向相反。</p>
+
+    </>
+  );
+};
+
+export const categoriesRoutes = pageRoutes();
+
+categoriesRoutes.get("/categories", async (c) =>
+  page(c, "會計科目", <CategoriesView {...await loadCategories(c.env.DB)} kind={c.req.query("kind")} inactive={c.req.query("inactive") === "1"} openNew={c.req.query("new") === "1"} />),
+);
+
+categoriesRoutes.post("/categories", async (c) => {
+  const { code, kind, edit } = newCategoryFromForm(await c.req.parseBody());
+  await createCategory(c.env.DB, code, kind, edit);
+  return c.redirect(`/categories#cat-${code}`, 303);
+});
+
+categoriesRoutes.post("/categories/:code", async (c) => {
+  const code = c.req.param("code");
+  const edit = categoryFromForm(await c.req.parseBody());
+  await updateCategory(c.env.DB, code, edit);
+  // One just switched off stays in sight, on the list that shows the 停用 ones
+  return c.redirect(`/categories${edit.active ? "" : "?inactive=1"}#cat-${code}`, 303);
+});

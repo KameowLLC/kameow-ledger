@@ -1,0 +1,27 @@
+# One pull request a month for the npm packages and one for the actions; a new
+# major version of a package gets its own. A version must be a week old, so a
+# bad release can be withdrawn first. Security updates wait for neither.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      npm-packages:
+        patterns: ["*"]
+        # A new htmx also has to be copied to public/, so it comes by itself.
+        exclude-patterns: ["htmx.org"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

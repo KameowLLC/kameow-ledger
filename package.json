@@ -1,0 +1,32 @@
+{
+  "name": "ledger",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local-upstream localhost:8787",
+    "dev:sandbox": "wrangler dev --env staging --local-upstream localhost:8787",
+    "test": "vitest run && node --test deploy/deploy.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply ledger --local",
+    "db:migrate:staging:local": "wrangler d1 migrations apply ledger-staging --local --env staging",
+    "e2e:serve": "rm -rf .wrangler/e2e && wrangler d1 migrations apply ledger --local --persist-to .wrangler/e2e && wrangler dev --port 8788 --persist-to .wrangler/e2e --var DEV_NO_AUTH:1 --local-upstream localhost:8788",
+    "lint": "oxlint --type-aware src test e2e deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "hono": "^5.0.3",
+    "htmx.org": "^2.0.11",
+    "jose": "^6.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.0",
+    "@cloudflare/workers-types": "^5.20261216.1",
+    "@playwright/test": "^1.66.1",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}

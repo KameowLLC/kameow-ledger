@@ -1,0 +1,8 @@
+# API keys on their way to the Worker
+.secrets.*
+
+# A backup downloaded for a restore holds the whole ledger
+*.sql*
+
+.wrangler
+node_modules

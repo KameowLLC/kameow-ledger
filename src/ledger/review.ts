@@ -1,0 +1,135 @@
+// The 待確認 card: who is 大額, which AI 分類 the AI is unsure of, when 「這個對象以後都這樣分」 starts checked and when
+// a card is 有把握 (docs/adr/0009-ai-suggests-owner-confirms.md, docs/adr/0010-confirm-the-sure-cards-at-once.md), the
+// cards themselves, and the owner's 確認: 儲存並確認 on a 交易's page and 確認 on 待確認 both come here.
+import { UNCATEGORIZED } from "../category-roles";
+import { LedgerError } from "../lib/errors";
+import { upsertPayeeRule } from "../rules";
+import type { Settings } from "../settings";
+import { mercuryFacts } from "../sync/mercury-facts";
+import { isAi, isAiSql } from "./provenance";
+import { NEEDS_REVIEW, ROW_COLS, ROW_FROM, payeeHistorySql, type TxnRowData } from "./query";
+import { correctCategory, effectiveCategorySql, type DecidedOn, type Txn } from "./write";
+
+/** The 設定 that shape the 待確認 page. */
+export type ReviewSettings = Pick<Settings, "confidence_threshold" | "ai_trust_min_confirmed" | "large_amount_cents">;
+
+/** 大額: at or above the 大額門檻, either way. A 大額 交易 always waits in 待確認 and is never 有把握. */
+export const isLarge = (amountCents: number, s: Pick<Settings, "large_amount_cents">) => Math.abs(amountCents) >= s.large_amount_cents;
+
+type CardFacts = Pick<Txn, "amount_cents" | "category_code" | "payee_norm" | "raw_json" | "classified_by" | "ai_confidence">;
+
+/** 「AI 沒把握」: an AI 分類 below the 信心度門檻. */
+const aiUnsure = (t: CardFacts, s: ReviewSettings) => isAi(t.classified_by) && t.ai_confidence != null && t.ai_confidence < s.confidence_threshold;
+/** `aiUnsure` in SQL, for the page's order; t is the transactions alias, and the one ? binds the 信心度門檻. */
+const aiUnsureSql = (t: string) => `${isAiSql(`${t}.classified_by`)} AND ${t}.ai_confidence < ?`;
+
+/**
+ * What the page shows on a card, given how often the owner confirmed the card's 分類 for its payee:
+ * - `ai_unsure`: 「AI 沒把握」, listed first;
+ * - `precheck_rule`: 「這個對象以後都這樣分」 starts checked: the owner confirmed it at least 確認筆數 times (0: never).
+ *   Never on 待分類, with no payee, or on a Treasury 交易, whose payee is the account itself, so its 規則 would file
+ *   every Treasury type with no 固定對應 alike (a 規則 by 交易類型 fits those, on the 規則 page);
+ * - `ai_sure`: 有把握: the AI's and the owner's history agree (an AI 分類 at or above the 門檻, pre-checked) on a
+ *   交易 that is not 大額. 確認全部有把握的 confirms those cards at once.
+ */
+export function cardPolicy(t: CardFacts, payeeConfirmed: number, s: ReviewSettings): { ai_unsure: boolean; precheck_rule: boolean; ai_sure: boolean } {
+  const ai_unsure = aiUnsure(t, s);
+  const precheck_rule = !!t.payee_norm && t.category_code !== UNCATEGORIZED && !mercuryFacts(t.raw_json).isTreasury && s.ai_trust_min_confirmed > 0 && payeeConfirmed >= s.ai_trust_min_confirmed;
+  const ai_sure = precheck_rule && isAi(t.classified_by) && t.ai_confidence != null && !ai_unsure && !isLarge(t.amount_cents, s);
+  return { ai_unsure, precheck_rule, ai_sure };
+}
+
+/** A card on the 待確認 page: the 交易 and its `cardPolicy`. */
+export type ReviewRow = TxnRowData & ReturnType<typeof cardPolicy>;
+
+type ReviewRowData = TxnRowData & { ai_unsure: number; payee_confirmed: number };
+/** The row columns, plus `ai_unsure` (1 or 0; binds the 信心度門檻) and how often the payee was confirmed on this 分類. */
+const REVIEW_SQL = `SELECT ${ROW_COLS},
+  CASE WHEN ${aiUnsureSql("t")} THEN 1 ELSE 0 END AS ai_unsure,
+  (SELECT COUNT(*) FROM transactions h WHERE ${payeeHistorySql("h", "t.payee_norm", "t.id")} AND ${effectiveCategorySql("h")} = t.category_code) AS payee_confirmed
+  ${ROW_FROM}`;
+
+const reviewRow = ({ ai_unsure: _sorted, payee_confirmed, ...t }: ReviewRowData, s: ReviewSettings): ReviewRow => ({ ...t, ...cardPolicy(t, payee_confirmed, s) });
+
+/**
+ * The 待確認 page's orders. The two date orders list the cards the AI is unsure of first, each part in date order; the
+ * two confidence orders put every card where its confidence is, and a card with none (not the AI's) last.
+ */
+const REVIEW_ORDER = {
+  new: "ai_unsure DESC, t.txn_date DESC, t.id DESC",
+  old: "ai_unsure DESC, t.txn_date ASC, t.id ASC",
+  low: "t.ai_confidence IS NULL, t.ai_confidence ASC, t.txn_date DESC, t.id DESC",
+  high: "t.ai_confidence IS NULL, t.ai_confidence DESC, t.txn_date DESC, t.id DESC",
+} as const;
+export type ReviewSort = keyof typeof REVIEW_ORDER;
+export const REVIEW_SORTS = Object.keys(REVIEW_ORDER) as ReviewSort[];
+export const REVIEW_LIMIT = 100;
+
+/** The 交易 waiting in 待確認, as the page's cards, in the order `sort` names (newest first when it names none). */
+export async function reviewQueue(db: D1Database, sort: string | undefined, s: ReviewSettings, limit = REVIEW_LIMIT): Promise<{ sort: ReviewSort; rows: ReviewRow[] }> {
+  const key: ReviewSort = sort && Object.hasOwn(REVIEW_ORDER, sort) ? (sort as ReviewSort) : "new";
+  const { results } = await db
+    .prepare(`${REVIEW_SQL} WHERE ${NEEDS_REVIEW} ORDER BY ${REVIEW_ORDER[key]} LIMIT ?`)
+    .bind(s.confidence_threshold, limit)
+    .all<ReviewRowData>();
+  return { sort: key, rows: results.map((r) => reviewRow(r, s)) };
+}
+
+/** One 交易 as a 待確認 card (after 請 AI 重新分類 replaced it); null when there is no such 交易. */
+export async function getReviewRow(db: D1Database, id: string, s: ReviewSettings): Promise<ReviewRow | null> {
+  const r = await db.prepare(`${REVIEW_SQL} WHERE t.id = ?`).bind(s.confidence_threshold, id).first<ReviewRowData>();
+  return r && reviewRow(r, s);
+}
+
+export interface ReviewInput {
+  /** The 會計科目 to file it under; empty or missing keeps the current one */
+  category_code?: string;
+  /** Changes the note only when given (an empty string clears it) */
+  note?: string;
+  /** Use this 會計科目 for the payee from now on: saved as a 規則 and applied to the payee's other 交易 in 待確認 */
+  make_rule?: boolean;
+}
+
+/**
+ * Files (if a 會計科目 is given), notes (if given) and confirms the 交易 in one commit with one audit entry, then, when
+ * asked, makes the payee a 規則. Refused, with nothing written, while it would stay on 待分類 and in a closed month,
+ * and when the 交易 is no longer as `decidedOn` says the caller saw it.
+ */
+export async function reviewTxn(db: D1Database, id: string, input: ReviewInput = {}, decidedOn?: DecidedOn): Promise<Txn> {
+  const { txn } = await correctCategory(db, id, { category_code: input.category_code || undefined, note: input.note }, { decidedOn });
+  if (input.make_rule) await upsertPayeeRule(db, txn.payee_norm, txn.category_code);
+  return txn;
+}
+
+/** What 確認全部有把握的 sends: the 有把握 cards the page shows, each with the 分類 it shows, as `id:分類,…`. */
+export const sureItems = (rows: ReviewRow[]) =>
+  rows
+    .filter((t) => t.ai_sure)
+    .map((t) => `${t.id}:${t.category_code}`)
+    .join(",");
+
+/**
+ * 確認全部有把握的 (docs/adr/0010-confirm-the-sure-cards-at-once.md): confirms the cards the page showed (`sent`, as
+ * `sureItems` wrote it), each on the 分類 it showed, through reviewTxn, so each is the same commit and audit entry as
+ * its own 確認. It makes no 規則. A card that changed since (another 分類, no longer 有把握, no longer waiting, a closed
+ * month, gone) or an item that is not one is skipped, not confirmed: the owner looks at it on its own. The write holds
+ * the card as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too.
+ */
+export async function confirmSure(db: D1Database, sent: string, s: ReviewSettings): Promise<{ confirmed: number; skipped: number }> {
+  const items = sent.split(",").filter(Boolean);
+  let confirmed = 0;
+  for (const item of items) {
+    const [id, category_code, ...rest] = item.split(":");
+    if (!id || !category_code || rest.length) continue;
+    const row = await getReviewRow(db, id, s);
+    if (!row || row.status !== "posted" || row.review_status !== "needs_review" || !row.ai_sure || row.category_code !== category_code) continue;
+    try {
+      const { status, txn_date, amount_cents, review_status, classified_by, ai_confidence, note } = row;
+      await reviewTxn(db, id, { category_code }, { status, txn_date, amount_cents, category_code, review_status, classified_by, ai_confidence, note });
+      confirmed++;
+    } catch (e) {
+      if (!(e instanceof LedgerError)) throw e;
+    }
+  }
+  return { confirmed, skipped: items.length - confirmed };
+}

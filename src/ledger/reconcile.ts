@@ -1,0 +1,143 @@
+import { conditionEnded, conditionHolds, conditionHoldsOnlyFor } from "../alerts";
+import { bookBalanceSql } from "./accounts";
+import { INTERNAL_TRANSFER } from "../category-roles";
+import { nearPayout, payoutArrivalDay } from "../classify/stripe-deposit";
+import { addDays, bizDate, fmtMoney, nowIso } from "../lib/util";
+import { effectiveCategorySql, type Txn } from "./write";
+
+interface OpenTransfer {
+  id: string;
+  account_id: string;
+  txn_date: string;
+  /** The day the source gave it: a 交易 that arrived after its month was closed is recorded today (txn_date) */
+  source_date: string;
+  amount_cents: number;
+  source: Txn["source"];
+  raw_json: string | null;
+}
+
+/**
+ * 內部轉帳配對：分類是內部轉帳、還沒配對的交易之間，
+ * (the 分類 is the effective one, so a 交易 of a closed month adjusted to 8000 is paired like any other, and the
+ * 5 days are counted between the days the source gave, so a side that arrived after its month was closed, recorded
+ * today, still meets the other; a Stripe payout is measured from the day it reaches the bank, by the rule that filed its
+ * Mercury side, nearPayout in src/classify/stripe-deposit.ts)
+ * 不同帳戶、金額相反、日期相差 5 天以內，而且候選剛好只有一個，才配成一對。
+ */
+export async function pairTransfers(db: D1Database, today = bizDate()): Promise<{ paired: number; unmatched: number }> {
+  // A pair one side of which is no longer a posted 內部轉帳 (the owner filed it as something else, say, as for a Stripe
+  // deposit put back in 待確認 with 8000 suggested) is a pair no more: both sides are unlinked, and the side
+  // still on 8000 looks for another side again below. The 分類 read is the effective one, so a 調整 away from 8000
+  // breaks the pair too.
+  const { results: broken } = await db
+    .prepare(
+      `SELECT t.id, t.linked_txn_id FROM transactions t
+       WHERE t.linked_txn_id IS NOT NULL AND (t.status != 'posted' OR ${effectiveCategorySql("t")} != '${INTERNAL_TRANSFER}')`,
+    )
+    .all<{ id: string; linked_txn_id: string }>();
+  for (const b of broken) {
+    await db
+      .prepare("UPDATE transactions SET linked_txn_id = NULL, updated_at = ? WHERE id IN (?, ?) AND linked_txn_id IN (?, ?)")
+      .bind(nowIso(), b.id, b.linked_txn_id, b.id, b.linked_txn_id)
+      .run();
+  }
+  const { results: open } = await db
+    .prepare(
+      `SELECT t.id, t.account_id, t.txn_date, t.source_date, t.amount_cents, t.source, t.raw_json FROM transactions t JOIN money_accounts a ON a.id = t.account_id
+       WHERE t.status = 'posted' AND ${effectiveCategorySql("t")} = '${INTERNAL_TRANSFER}' AND t.linked_txn_id IS NULL AND t.adjusts_txn_id IS NULL AND a.kind = 'bank'
+       ORDER BY t.txn_date, t.id`,
+    )
+    .all<OpenTransfer>();
+  const close = (a: OpenTransfer, b: OpenTransfer) => {
+    const arrives = payoutArrivalDay(a) ?? payoutArrivalDay(b);
+    if (arrives) return nearPayout(payoutArrivalDay(a) ? b.source_date : a.source_date, arrives);
+    return b.source_date >= addDays(a.source_date, -5) && b.source_date <= addDays(a.source_date, 5);
+  };
+  const near = (a: OpenTransfer, b: OpenTransfer) => a.id !== b.id && a.account_id !== b.account_id && a.amount_cents === -b.amount_cents && close(a, b);
+  const used = new Set<string>();
+  let paired = 0;
+  for (const a of open) {
+    if (used.has(a.id)) continue;
+    const cands = open.filter((b) => !used.has(b.id) && near(a, b));
+    if (cands.length !== 1) continue;
+    const b = cands[0];
+    // 對方也只能有 a 這一個候選，否則不明確，留給人看
+    if (open.filter((x) => !used.has(x.id) && near(b, x)).length !== 1) continue;
+    const now = nowIso();
+    await db.batch([
+      db.prepare("UPDATE transactions SET linked_txn_id = ?, updated_at = ? WHERE id = ?").bind(b.id, now, a.id),
+      db.prepare("UPDATE transactions SET linked_txn_id = ?, updated_at = ? WHERE id = ?").bind(a.id, now, b.id),
+    ]);
+    used.add(a.id).add(b.id);
+    paired++;
+  }
+  // Still unmatched after 7 days. Every other transfer_unmatched 警示 ends here: its transaction was paired,
+  // recategorized or voided.
+  const cutoff = addDays(today, -7);
+  const unmatched = new Map<string, string>();
+  for (const t of open) {
+    if (used.has(t.id) || t.txn_date > cutoff) continue;
+    unmatched.set(t.id, `${t.txn_date} 的內部轉帳 ${fmtMoney(t.amount_cents)} 超過 7 天沒有配到另一邊。如果對方不是公司自己的帳戶，請改分類。`);
+  }
+  await conditionHoldsOnlyFor(db, "transfer_unmatched", unmatched);
+  return { paired, unmatched: unmatched.size };
+}
+
+export interface BalanceRow {
+  account_id: string;
+  name: string;
+  /** deposit / credit / treasury */
+  subtype: string;
+  book_cents: number;
+  source_cents: number | null;
+  /** 銀行回報餘額的時間 */
+  source_balance_at: string | null;
+  /** The book balance agrees with the bank's latest reported balance now. */
+  matched: boolean;
+  /** The last day a stored 餘額核對 found them in agreement. */
+  last_matched: string | null;
+}
+
+/** SQL: the accounts 餘額核對 covers, the active bank accounts (deposit, credit card, Treasury). The one definition. */
+const RECONCILED_ACCOUNTS = "a.kind = 'bank' AND a.active = 1";
+/** SQL: a book balance agrees with the balance the bank reported; never when the bank reported none. The one definition of matched. */
+const matchedSql = (book: string, bank: string) => `(${bank} IS NOT NULL AND ${book} = ${bank})`;
+
+/**
+ * The current status of every account 餘額核對 covers: its 帳上餘額 (the opening balance plus every 已入帳 交易 of the
+ * account), the bank's latest reported balance, and whether they agree now. The close check and the pages read this;
+ * reconcileBalances stores it as the day's row of daily_balances.
+ */
+export async function bookBalances(db: D1Database): Promise<BalanceRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT r.*, ${matchedSql("r.book_cents", "r.source_cents")} AS matched,
+         (SELECT MAX(date) FROM daily_balances d WHERE d.account_id = r.account_id AND ${matchedSql("d.book_balance_cents", "d.source_balance_cents")}) AS last_matched
+       FROM (SELECT a.id AS account_id, a.name, a.subtype, a.source_balance_cents AS source_cents, a.source_balance_at, ${bookBalanceSql()} AS book_cents
+             FROM money_accounts a WHERE ${RECONCILED_ACCOUNTS}) r
+       ORDER BY r.name`,
+    )
+    .all<Omit<BalanceRow, "matched"> & { matched: number }>();
+  return results.map((r) => ({ ...r, matched: !!r.matched }));
+}
+
+/** 餘額核對：比對帳上餘額和銀行回報的餘額，寫入 daily_balances，不一致就記警示。 */
+export async function reconcileBalances(db: D1Database, today = bizDate()): Promise<BalanceRow[]> {
+  const rows = await bookBalances(db);
+  for (const r of rows) {
+    await db
+      .prepare(
+        `INSERT INTO daily_balances (date, account_id, book_balance_cents, source_balance_cents) VALUES (?, ?, ?, ?)
+         ON CONFLICT(date, account_id) DO UPDATE SET book_balance_cents = excluded.book_balance_cents, source_balance_cents = excluded.source_balance_cents`,
+      )
+      .bind(today, r.account_id, r.book_cents, r.source_cents)
+      .run();
+    if (r.matched) {
+      await conditionEnded(db, "balance_mismatch", r.account_id);
+    } else if (r.source_cents != null) {
+      await conditionHolds(db, "balance_mismatch", r.account_id,
+        `${r.name} 餘額不一致：帳上 ${fmtMoney(r.book_cents)}，銀行 ${fmtMoney(r.source_cents)}，差 ${fmtMoney(r.book_cents - r.source_cents)}。最後一次一致是 ${r.last_matched ?? "從未一致"}。`);
+    }
+  }
+  return rows;
+}

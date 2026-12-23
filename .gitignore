@@ -1,0 +1,10 @@
+node_modules
+.wrangler
+wrangler.deploy.json
+.dev.vars*
+!.dev.vars.example
+dist
+
+# Playwright
+test-results/
+playwright-report/

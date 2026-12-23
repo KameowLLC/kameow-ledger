@@ -1,0 +1,38 @@
+// What every page module shares. A page module (src/pages/<page>.tsx) holds one page, laid out the same way in each:
+// - its loader, `load…`: everything the page shows, read from the domain modules (no JSX);
+// - its view, `…View`: renders what the loader read (no reads of its own);
+// - its routes, `…Routes`: the page's GET, and the writes and fragments its controls send. A route parses the request,
+//   calls the domain module (where any sequencing of domain steps lives) and answers.
+// src/app.tsx mounts the modules after its middleware and error handler, so a module adds neither of its own.
+// View pieces more than one page uses are in src/views/.
+import { Hono, type Context } from "hono";
+import { html } from "hono/html";
+import type { Child } from "hono/jsx";
+import type { AiPorts } from "../ai";
+import type { Env } from "../env";
+import { getSettings } from "../settings";
+import { toCsv } from "../reports/csv";
+import type { MercurySource } from "../sync/mercury-source";
+import type { StripeConnect } from "../sync/stripe-source";
+import { Layout } from "../views/ui";
+
+/** The bindings, and the AI and Mercury that the middleware in src/app.tsx sets on every request. */
+export type AppEnv = { Bindings: Env; Variables: { ai: AiPorts; mercury: MercurySource; stripe: StripeConnect } };
+export type C = Context<AppEnv>;
+
+/** A page module's routes, mounted by src/app.tsx. */
+export const pageRoutes = () => new Hono<AppEnv>();
+
+// Hono 5 types every query value as possibly undefined; the page loaders take only the values that were sent
+export const sentQuery = (q: Record<string, string | undefined>): Record<string, string> =>
+  Object.fromEntries(Object.entries(q).filter((e): e is [string, string] => e[1] !== undefined));
+
+/** A whole page: the site's layout (sidebar, the company name and theme from 設定) around the page's body. */
+export const page = async (c: C, title: string, body: Child) => {
+  const s = await getSettings(c.env.DB);
+  return c.html(html`<!doctype html>${(<Layout title={title} path={c.req.path} company={s.company_name} theme={s.theme} envName={c.env.ENV_NAME}>{body}</Layout>)}`);
+};
+
+/** A CSV file to download. */
+export const csv = (c: C, name: string, rows: unknown[][]) =>
+  c.body(toCsv(rows), 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}"` });

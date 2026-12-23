@@ -1,0 +1,40 @@
+name: follow
+
+# Once an hour, moves app/ to the newest version of kameow-ledger that passed
+# its checks. If Cloudflare builds staging from this repository, staging gets it.
+# To stay on a version, disable this workflow on the Actions tab.
+on:
+  schedule:
+    - cron: "27 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write # to push the new version of app/
+
+concurrency: follow
+
+jobs:
+  follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Move app/ to the newest version that passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git clone --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY" .
+          repo=$(git config -f .gitmodules submodule.app.url | sed -E 's#^https://github.com/##; s#\.git$##')
+          old=$(git rev-parse HEAD:app)
+          # Pushes only: a pull request from a fork can come from a branch called main too
+          new=$(gh api "repos/$repo/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')
+          if [ "$(gh api "repos/$repo/compare/$old...$new" --jq .status)" != ahead ]; then
+            echo "app/ stays at ${old:0:7}: nothing newer has passed its checks."
+            exit 0
+          fi
+          git update-index --cacheinfo "160000,$new,app"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "chore: app/ at ${new:0:7}"
+          git push --quiet
+          echo "app/ moved from ${old:0:7} to ${new:0:7}."

@@ -1,0 +1,38 @@
+// Your settings: only the values that differ from app/wrangler.jsonc. Everything else comes from there, and a value you
+// add here takes the place of the one there. API keys do not belong in this file: see secrets.example.
+{
+  // ---- production ----
+  "name": "ledger",
+  "routes": [{ "pattern": "ledger.example.com", "custom_domain": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "ledger", "database_id": "REPLACE_WITH_D1_DATABASE_ID" }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-backups" }],
+  // "send_email": [{ "name": "EMAIL" }], // mail, with STATUS_EMAIL_FROM below
+  "vars": {
+    "SITE_URL": "https://ledger.example.com",
+    "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
+    "ACCESS_AUD": "",
+    "CF_ACCOUNT_ID": "",
+    "D1_DATABASE_ID": "REPLACE_WITH_D1_DATABASE_ID",
+    "STATUS_EMAIL_FROM": ""
+  },
+
+  // ---- staging: optional, and inherits nothing from production ----
+  "env": {
+    "staging": {
+      "name": "ledger-staging",
+      "routes": [{ "pattern": "ledger-staging.example.com", "custom_domain": true }],
+      "d1_databases": [
+        { "binding": "DB", "database_name": "ledger-staging", "database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID" }
+      ],
+      "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-staging-backups" }],
+      "vars": {
+        "SITE_URL": "https://ledger-staging.example.com",
+        "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
+        "ACCESS_AUD": "",
+        "CF_ACCOUNT_ID": "",
+        "D1_DATABASE_ID": "",
+        "STATUS_EMAIL_FROM": ""
+      }
+    }
+  }
+}

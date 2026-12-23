@@ -1,0 +1,279 @@
+// The 分類 engine sequences the stages: 固定對應 (src/classify/fixed.ts) → 規則 (src/rules.ts) → AI → the final check.
+import { classifierItem, type ClassifierItem, type ClassifierTxn, type HintBy } from "../ai-view";
+import { INTERNAL_TRANSFER, UNCATEGORIZED } from "../category-roles";
+import { answerDropped, applyClassification, assertTxnAction, autoClassifiableSql, effectiveCategorySql, getTxn, releaseToAiQueue, txnStateSql, type CommitWith, type Txn } from "../ledger/write";
+import { payeeHistorySql } from "../ledger/query";
+import { classifiedBy, isAi, type ClassifiedBy } from "../ledger/provenance";
+import { isLarge } from "../ledger/review";
+import { getCategories, type Category } from "../categories";
+import { getSettings, type Settings } from "../settings";
+import { conditionEnded, conditionHolds } from "../alerts";
+import { mercuryFacts } from "../sync/mercury-facts";
+import { carriesSalesTax, carriesSalesTaxSql, stripeFacts } from "../sync/stripe-facts";
+import { fixedCategory, stripeFixedCategory } from "./fixed";
+import { stripeDepositSide } from "./stripe-deposit";
+import { activeRules, recordHit, type ActiveRules, type Rule } from "../rules";
+import { LedgerError } from "../lib/errors";
+
+export interface AiResult {
+  id: string;
+  category_code: string;
+  confidence: number;
+  reason: string;
+}
+/** Classifies a batch of 交易. The items are what src/ai-view.ts lets leave; the 會計科目 are the active ones. */
+export type AiClassifier = (items: ClassifierItem[], categories: Category[]) => Promise<{ model: string; results: AiResult[] }>;
+
+interface Decision {
+  code: string;
+  /** Who decided: a 固定對應, a 規則 or the AI */
+  by: ClassifiedBy;
+  /** The 規則 says to confirm what it files */
+  autoConfirm?: boolean;
+  confidence?: number;
+  reason?: string;
+}
+
+/**
+ * The final check, on every automatic 分類. An AI 分類 always waits in 待確認: the AI suggests and the owner confirms
+ * (docs/adr/0009-ai-suggests-owner-confirms.md); the 設定 page's 信心度門檻 and 確認筆數 only shape the 待確認 page. A
+ * 固定對應 or a 規則 waits there too when its 會計科目 is one the owner always reviews, the amount reaches the 大額門檻,
+ * or the payee is one of the owner's names; otherwise it passes, confirmed when the 規則 says so. A 會計科目 that is not
+ * on the table or not active leaves the 交易 on 待分類.
+ */
+export function finalReview(txn: Pick<Txn, "amount_cents" | "payee_norm" | "payee_raw">, d: Decision, cats: Map<string, Category>, s: Pick<Settings, "large_amount_cents" | "owner_names">): { code: string; review: Txn["review_status"] } {
+  const cat = cats.get(d.code);
+  if (!cat || !cat.active) return { code: UNCATEGORIZED, review: "needs_review" };
+  const payee = `${txn.payee_norm ?? ""} ${txn.payee_raw ?? ""}`.toUpperCase();
+  const isOwner = s.owner_names.some((n) => n.trim() && payee.includes(n.trim().toUpperCase()));
+  if (isAi(d.by) || cat.always_review || isLarge(txn.amount_cents, s) || isOwner) {
+    return { code: d.code, review: "needs_review" };
+  }
+  return { code: d.code, review: d.autoConfirm ? "confirmed" : "auto" };
+}
+
+export interface ClassifyContext {
+  cats: Map<string, Category>;
+  settings: Settings;
+  rules: ActiveRules;
+}
+
+/**
+ * Passes a decision through the final check and writes it. The write holds the invariant itself (src/ledger/write.ts):
+ * false means the 交易 was no longer open to it, and nothing was written.
+ */
+const applyDecision = (db: D1Database, txn: Txn, d: Decision, ctx: ClassifyContext, request?: { hint?: string } & CommitWith): Promise<boolean> => {
+  const f = finalReview(txn, d, ctx.cats, ctx.settings);
+  return applyClassification(db, txn, { code: f.code, review: f.review, by: d.by, confidence: d.confidence, reason: d.reason }, request);
+};
+
+/**
+ * The one place an AI answer becomes a decision: the confidence clamped to 0–1 and the reason cut to 300 characters.
+ * null when the answer names a 會計科目 that is not active: not a usable answer, for the queue (it tries again later)
+ * and for 請 AI 重新分類 alike.
+ */
+function aiDecision(r: AiResult, model: string, ctx: ClassifyContext): Decision | null {
+  if (!ctx.cats.get(r.category_code)?.active) return null;
+  return {
+    code: r.category_code,
+    by: classifiedBy.ai(model),
+    confidence: Math.min(1, Math.max(0, Number(r.confidence) || 0)),
+    reason: String(r.reason).slice(0, 300),
+  };
+}
+
+export async function loadContext(db: D1Database): Promise<ClassifyContext> {
+  const [cats, settings, rules] = await Promise.all([getCategories(db), getSettings(db), activeRules(db)]);
+  return { cats: new Map(cats.map((c) => [c.code, c])), settings, rules };
+}
+
+/**
+ * What the first two stages decide for a 交易, from what is stored (what Mercury sent, in raw_json), so the answer is
+ * the same on arrival and when 規則 are re-applied: its 固定對應, which always wins; else the first 規則 that matches.
+ * null: neither stage applies, and the 交易 is left as it is. One nobody has classified goes to classifyQueueWithAI,
+ * a Treasury 交易 whose type has no 固定對應 included. A Mercury deposit from Stripe, once a Stripe account is in the
+ * ledger, is the Mercury side of a payout: 8000 when a payout matches it, else no 規則 (src/classify/stripe-deposit.ts).
+ */
+async function deterministicDecision(db: D1Database, txn: Txn, rules: ActiveRules): Promise<(Decision & { rule?: Rule }) | null> {
+  const fixed = txn.source === "stripe" ? stripeFixedCategory(stripeFacts(txn.raw_json)) : fixedCategory(mercuryFacts(txn.raw_json));
+  if (fixed) return { code: fixed, by: classifiedBy.fixed };
+  const side = await stripeDepositSide(db, txn);
+  if (side) return side === "payout" ? { code: INTERNAL_TRANSFER, by: classifiedBy.fixed } : null;
+  // A Stripe payment with sales tax gets no 規則 (and no AI): it waits for the owner (ADR 0011 §11)
+  if (carriesSalesTax(txn)) return null;
+  const rule = rules.ruleFor(txn);
+  if (rule) return { code: rule.category_code, by: classifiedBy.rule(rule.id), autoConfirm: !!rule.auto_confirm, rule };
+  return null;
+}
+
+/**
+ * An earlier version stored a Treasury 交易 whose type has no 固定對應 and no 規則 on 待分類 as "fixed", which kept it
+ * out of the AI's queue although nothing had filed it. Each such 交易 still open to automatic 分類 goes through the
+ * stages again: a 規則 that matches it now files it; otherwise it is handed back to the AI's queue
+ * (`releaseToAiQueue`), where it waits like any 待分類 交易. One in a closed month is left as it is.
+ */
+async function releaseHeldAsFixed(db: D1Database, ctx: ClassifyContext): Promise<void> {
+  const { results } = await db
+    .prepare(`SELECT * FROM transactions WHERE ${autoClassifiableSql()} AND classified_by = '${classifiedBy.fixed}' AND category_code = '${UNCATEGORIZED}'`)
+    .all<Txn>();
+  for (const t of results) {
+    if (await deterministicDecision(db, t, ctx.rules)) await classifyDeterministic(db, t.id, ctx);
+    else await releaseToAiQueue(db, t, "Treasury 的這個類型沒有固定對應，改送 AI 建議分類");
+  }
+}
+
+/**
+ * Classifies a 交易 by its 固定對應, then the 規則 (deterministicDecision): when it is first 已入帳, and again when
+ * a 規則 is added or changed while it waits in 待確認. Writes only a 分類 other than the one the 交易 has, and
+ * counts a hit for the 規則 that wrote it. Returns whether it wrote (a 交易 the owner decided, or in a closed month,
+ * is left as it is).
+ */
+export async function classifyDeterministic(db: D1Database, txnId: string, ctx: ClassifyContext): Promise<boolean> {
+  const txn = await getTxn(db, txnId);
+  if (!txn) return false;
+  const d = await deterministicDecision(db, txn, ctx.rules);
+  if (!d) return false;
+  const f = finalReview(txn, d, ctx.cats, ctx.settings);
+  if (f.code === txn.category_code && f.review === txn.review_status && d.by === txn.classified_by) return false;
+  if (!(await applyClassification(db, txn, { code: f.code, review: f.review, by: d.by }))) return false;
+  if (d.rule) await recordHit(db, d.rule);
+  return true;
+}
+
+/**
+ * After a 規則 is added or changed: classifies each 交易 still waiting in 待確認 again, in the same order as on
+ * arrival. Returns how many it filed anew.
+ */
+export async function reapplyRules(db: D1Database): Promise<number> {
+  const ctx = await loadContext(db);
+  const { results } = await db.prepare(`SELECT id FROM transactions WHERE review_status = 'needs_review' AND ${autoClassifiableSql()}`).all<{ id: string }>();
+  let hits = 0;
+  for (const r of results) if (await classifyDeterministic(db, r.id, ctx)) hits++;
+  return hits;
+}
+
+export const AI_MAX_ATTEMPTS = 3;
+
+type QueuedTxn = Txn & ClassifierTxn;
+
+/** The account columns a 交易 sent for 分類 carries; t is the transactions alias. */
+const ACCOUNT_COLS = `(SELECT name FROM money_accounts WHERE id = t.account_id) AS account_name,
+  (SELECT kind FROM money_accounts WHERE id = t.account_id) AS account_kind,
+  (SELECT subtype FROM money_accounts WHERE id = t.account_id) AS account_subtype`;
+
+/**
+ * The item sent to the AI for one 交易 (shaped by src/ai-view.ts), with the 會計科目 the owner confirmed for the same
+ * payee, most used first (`payeeHistorySql`, which the 待確認 page's 規則 pre-check counts too). Each confirmed 交易
+ * counts once, under its effective 分類: one a 調整 moved counts where the owner moved it, and the 調整's own rows do
+ * not count.
+ */
+async function buildAiItem(db: D1Database, t: QueuedTxn, hint = "", hintBy?: HintBy): Promise<ClassifierItem> {
+  const { results: hist } = await db
+    .prepare(
+      `SELECT code, COUNT(*) AS n FROM (
+         SELECT ${effectiveCategorySql("h")} AS code FROM transactions h WHERE ${payeeHistorySql("h", "?", "?")}
+       )
+       GROUP BY code ORDER BY n DESC LIMIT 5`,
+    )
+    .bind(t.payee_norm, t.id)
+    .all<{ code: string; n: number }>();
+  return classifierItem(t, hist.map((h) => h.code), hint, hintBy);
+}
+
+/**
+ * The owner pressed 請 AI 重新分類 (on 待確認 or a 交易's page), or confirmed the AI 指令's 提案 of it: asks the AI again
+ * however many times it was tried, with a hint if any. `hintBy`: who wrote the hint, the owner unless it says the AI,
+ * whose hint is sent as the AI's (`ClassifierItem.ai_hint`). Only for a 交易 that is 已入帳, not confirmed, in an open
+ * month and not a 調整 (`txnActions`' reclassify), checked before the call so no call is wasted. Like every AI 分類, the
+ * answer waits in 待確認 for the owner (`finalReview`). Returns the 交易 after. The owner's request is in the audit log
+ * with the 分類.
+ * If the owner confirmed or filed the 交易, or the month closed, while the AI was answering, the answer is dropped
+ * (409, `answerDropped`). `commitWith` commits with the answer (`applyClassification`).
+ */
+export async function reclassifyWithAI(db: D1Database, classify: AiClassifier, id: string, hint = "", opts: { hintBy?: HintBy } & CommitWith = {}): Promise<Txn> {
+  const t = await db
+    .prepare(
+      `SELECT t.*, ${ACCOUNT_COLS},
+         ${txnStateSql("t")}
+       FROM transactions t WHERE t.id = ?`,
+    )
+    .bind(id)
+    .first<QueuedTxn & { locked: number; effective_category_code: string }>();
+  if (!t) throw new LedgerError("找不到這筆交易", 404);
+  assertTxnAction(t, "reclassify");
+  if (carriesSalesTax(t)) throw new LedgerError("這筆 Stripe 收款含銷售稅，不送 AI 分類，請自己選分類（見 ADR 0011）");
+
+  const ctx = await loadContext(db);
+  const item = await buildAiItem(db, t, hint, opts.hintBy);
+  let out: Awaited<ReturnType<AiClassifier>>;
+  try {
+    out = await classify([item], [...ctx.cats.values()].filter((c) => c.active));
+  } catch (e) {
+    throw new LedgerError(`AI 分類失敗：${e instanceof Error ? e.message : String(e)}`);
+  }
+  const r = out.results.find((x) => x.id === t.id);
+  if (!r) throw new LedgerError("AI 沒有回這筆的結果，請再試一次");
+  const d = aiDecision(r, out.model, ctx);
+  if (!d) throw new LedgerError(`AI 回了不能用的分類 ${r.category_code}，請再試一次`);
+  if (!(await applyDecision(db, t, d, ctx, { hint: item.user_hint ?? item.ai_hint, commitWith: opts.commitWith }))) {
+    throw answerDropped();
+  }
+  return (await getTxn(db, id))!;
+}
+const BATCH_SIZE = 20;
+
+/**
+ * Sends the 已入帳 交易 nobody has classified to the AI in batches, one call per batch, so a history import does not
+ * flood the API; first it hands back the 交易 an earlier version held as "fixed" (`releaseHeldAsFixed`). When the AI
+ * fails, or its answer for a 交易 is missing or unusable, the 交易 stays on 待分類 and 待確認 and is tried again next
+ * time, up to 3 times. An answer for a 交易 that was filed or confirmed, or whose month closed, while the AI was
+ * answering is dropped (counted in neither classified nor failed).
+ */
+export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier, maxBatches = 5): Promise<{ classified: number; failed: number; remaining: number }> {
+  const ctx = await loadContext(db);
+  await releaseHeldAsFixed(db, ctx);
+  const activeCats = [...ctx.cats.values()].filter((c) => c.active);
+  let classified = 0;
+  let failed = 0;
+  /** How the last call to the AI went this round; null when nothing was sent. */
+  let lastCall: "answered" | "failed" | null = null;
+  // A Stripe payment with sales tax is never sent (ADR 0011 §11)
+  const queueSql = `FROM transactions t WHERE ${autoClassifiableSql("t")} AND t.classified_by IS NULL AND t.category_code = '${UNCATEGORIZED}'
+      AND t.ai_attempts < ${AI_MAX_ATTEMPTS} AND NOT ${carriesSalesTaxSql("t")}`;
+
+  for (let b = 0; b < maxBatches; b++) {
+    const { results: batch } = await db
+      .prepare(`SELECT t.*, ${ACCOUNT_COLS} ${queueSql} ORDER BY t.ai_attempts, t.txn_date LIMIT ${BATCH_SIZE}`)
+      .all<QueuedTxn>();
+    if (!batch.length) break;
+
+    const items: ClassifierItem[] = [];
+    for (const t of batch) items.push(await buildAiItem(db, t));
+
+    const ids = batch.map((t) => t.id);
+    const bump = () => db.prepare(`UPDATE transactions SET ai_attempts = ai_attempts + 1 WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).run();
+    let out: Awaited<ReturnType<AiClassifier>>;
+    try {
+      out = await classify(items, activeCats);
+    } catch (e) {
+      await bump();
+      failed += batch.length;
+      lastCall = "failed";
+      await conditionHolds(db, "ai_failed", null, `AI 分類失敗：${e instanceof Error ? e.message : String(e)}。交易已留在待確認。`);
+      break;
+    }
+    await bump();
+    lastCall = "answered";
+    const byId = new Map(out.results.map((r) => [r.id, r]));
+    for (const t of batch) {
+      const r = byId.get(t.id);
+      const d = r && aiDecision(r, out.model, ctx);
+      if (!d) failed++;
+      else if (await applyDecision(db, t, d, ctx)) classified++;
+    }
+  }
+  // The AI answered again: an earlier failure no longer holds. A round that sent nothing says nothing either way.
+  if (lastCall === "answered") await conditionEnded(db, "ai_failed", null);
+  const rem = await db.prepare(`SELECT COUNT(*) AS n ${queueSql}`).first<{ n: number }>();
+  return { classified, failed, remaining: rem?.n ?? 0 };
+}

@@ -1,0 +1,109 @@
+// Deploys this version of kameow-ledger with the settings of the private repository it is a submodule of. That
+// repository's deploy.sh runs it:
+//
+//   node app/deploy/deploy.mjs staging | production
+//
+// The private wrangler.jsonc has the shape of the one here and holds only the values that differ. Merged, the two are
+// app/wrangler.deploy.json, which wrangler reads. See docs/deployment.md.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { parseEnv } from "node:util";
+
+const APP = fileURLToPath(new URL("../", import.meta.url));
+const PRIVATE = fileURLToPath(new URL("../../", import.meta.url));
+
+/** JSON with comments and trailing commas, as wrangler reads it. Both patterns step over strings. */
+export const parse = (text) =>
+  JSON.parse(
+    text
+      .replace(/("(?:\\.|[^"\\])*")|\/\/.*|\/\*[^]*?\*\//g, "$1")
+      .replace(/("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g, "$1"),
+  );
+
+/** `own` over `base`: objects key by key, bindings by their name; any other list or value is replaced. */
+export function merge(base, own, path = "") {
+  if (Array.isArray(own)) {
+    if (!own[0]?.binding) return own;
+    const unknown = own.find((item) => !base?.some((b) => b.binding === item.binding));
+    if (unknown) throw new Error(`${path}: app/wrangler.jsonc has no binding ${unknown.binding}`);
+    return base.map((b) => merge(b, own.find((item) => item.binding === b.binding) ?? {}, path));
+  }
+  if (own === null || typeof own !== "object") return own;
+  const merged = { ...base };
+  for (const [key, value] of Object.entries(own)) merged[key] = merge(base?.[key], value, path ? `${path}.${key}` : key);
+  return merged;
+}
+
+/** The first example value left in the settings of `target`, if any. */
+export function exampleLeft({ env, ...production }, target) {
+  const settings = JSON.stringify(target === "staging" ? env.staging : production);
+  return settings.match(/REPLACE_WITH_\w+|([\w-]+[.@])*(?<![\w-])(example|yourteam\.cloudflareaccess)\.com(?![\w-])/)?.[0];
+}
+
+function stop(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function run(command, args, options) {
+  const { status, error } = spawnSync(command, args, { cwd: APP, stdio: "inherit", ...options });
+  if (error) stop(`${command}: ${error.message}`);
+  if (status !== 0) process.exit(status ?? 1);
+}
+
+const ask = (question) =>
+  new Promise((resolve) => {
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    terminal.on("close", () => resolve("")); // the input ended without an answer
+    terminal.question(question, (answer) => {
+      resolve(answer);
+      terminal.close();
+    });
+  });
+
+async function deploy(target) {
+  if (target !== "staging" && target !== "production") stop("usage: ./deploy.sh staging | production");
+
+  const own = `${PRIVATE}wrangler.jsonc`;
+  if (!existsSync(own)) stop(`${own} is missing. kameow-ledger is deployed from a private repository: see docs/deployment.md.`);
+  let config;
+  try {
+    config = merge(parse(readFileSync(`${APP}wrangler.jsonc`, "utf8")), parse(readFileSync(own, "utf8")));
+  } catch (error) {
+    stop(`Not deployed. wrangler.jsonc: ${error.message}`);
+  }
+  const left = exampleLeft(config, target);
+  if (left) stop(`Not deployed. The ${target} settings still have an example value: ${left}`);
+
+  const version = spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: APP, encoding: "utf8" }).stdout.trim();
+  console.log(`Version: ${version}`);
+  if (target === "production") {
+    // What staging was given, and nothing that is only in this folder
+    run("git", ["fetch", "--quiet", "origin", "main"], { cwd: PRIVATE });
+    if (spawnSync("git", ["diff", "--quiet", "FETCH_HEAD"], { cwd: PRIVATE }).status !== 0)
+      stop("Not deployed. Production gets what main has on GitHub, and this folder differs: pull, or commit and push, first.");
+    if ((await ask("Deploy it to production? [y/N] ")).trim().toLowerCase() !== "y") stop("Not deployed.");
+  }
+
+  writeFileSync(`${APP}wrangler.deploy.json`, `${JSON.stringify(config, null, 2)}\n`);
+  const wrangler = (args, input) =>
+    run(
+      process.execPath,
+      ["node_modules/wrangler/bin/wrangler.js", ...args, "--env", target === "staging" ? "staging" : "", "--config", "wrangler.deploy.json"],
+      input && { input, stdio: ["pipe", "inherit", "inherit"] },
+    );
+  run("npm", ["ci", "--no-audit", "--no-fund"]);
+  wrangler(["d1", "migrations", "apply", "DB", "--remote"]);
+  wrangler(["deploy", "--message", version]);
+
+  const file = `.secrets.${target}`;
+  if (!existsSync(PRIVATE + file)) return;
+  const keys = Object.entries(parseEnv(readFileSync(PRIVATE + file, "utf8"))).filter(([, value]) => value);
+  if (!keys.length) return;
+  wrangler(["secret", "bulk"], JSON.stringify(Object.fromEntries(keys)));
+  console.log(`The Worker now has ${keys.map(([name]) => name).join(", ")}. Delete ${file}.`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await deploy(process.argv[2]);

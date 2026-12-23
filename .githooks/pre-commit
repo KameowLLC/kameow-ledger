@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Stops a commit that contains a secret. CI runs the same scan, but by then the
+# secret is already on GitHub and can only be revoked; this hook is the one
+# place it can still be kept out.
+#
+# Enable once per clone with `make hooks`.
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so staged changes cannot be scanned for secrets." >&2
+  echo "  Install it (macOS: brew install gitleaks; others: https://github.com/gitleaks/gitleaks#installing)." >&2
+  echo "  To commit once without the scan: git commit --no-verify" >&2
+  exit 1
+fi
+
+args=(protect --staged --no-banner --redact)
+if [ -f .gitleaks.toml ]; then
+  args+=(--config=.gitleaks.toml)
+fi
+gitleaks "${args[@]}"

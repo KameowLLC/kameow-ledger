@@ -1,0 +1,94 @@
+// The Worker's configuration. Every hostname and ID here is an example: an installation's own are in its private
+// repository, and deploy/deploy.mjs merges them over this file (docs/deployment.md).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ledger",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // What a page is filtered by (a payee, an amount, dates) is in its URL, which the logs keep without the query
+  "observability": { "enabled": true, "redact_query_string": true },
+  "assets": { "directory": "./public" },
+  // docs/ai-guide.md 等 Markdown 檔案以文字匯入（AI 指令的系統說明）
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  // The site's address, with workers.dev off. The domain has to be in the same Cloudflare account
+  "routes": [{ "pattern": "ledger.example.com", "custom_domain": true }],
+  "workers_dev": false,
+  // 10:00 UTC = 懷俄明州凌晨 3 點（夏令時間為 4 點）
+  "triggers": { "crons": ["0 10 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ledger",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-backups" }],
+  // 「立刻同步」在背景跑（Cloudflare Workflows），部署時自動建立
+  "workflows": [
+    { "name": "ledger-sync", "binding": "SYNC", "class_name": "SyncWorkflow" },
+    // AI 指令的每一則訊息在背景回答，關掉頁面也會做完
+    { "name": "ledger-command", "binding": "COMMAND", "class_name": "CommandWorkflow" }
+  ],
+  // Mail is optional. An installation that sends it adds "send_email": [{ "name": "EMAIL" }] and STATUS_EMAIL_FROM
+  // (docs/deployment.md, Mail)
+  "vars": {
+    "BUSINESS_TZ": "America/Denver",
+    "AI_MODEL": "claude-opus-5-5",
+    // 設定頁選 OpenAI 時，AI 分類和偵測續約用的模型
+    "OPENAI_MODEL": "gpt-6.2-sol",
+    // Cloudflare Access：例如 yourteam.cloudflareaccess.com 與應用程式的 AUD
+    "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
+    "ACCESS_AUD": "",
+    // 每日備份用：帳號 ID 與 D1 資料庫 ID
+    "CF_ACCOUNT_ID": "",
+    "D1_DATABASE_ID": "",
+    // 每日狀態信（選用）：寄件人要在已啟用 Email Service 的網域上。收件人（你自己的信箱）是 secret STATUS_EMAIL_TO，
+    // 不寫在這裡，信箱才不會進 git
+    "STATUS_EMAIL_FROM": "",
+    // 網站網址（狀態信裡的連結）
+    "SITE_URL": "https://ledger.example.com"
+  },
+  // The API keys are secrets of the Worker: deploy/template/secrets.example lists them
+
+  // ---- staging：接 Mercury 沙盒，用自己的 Worker、D1、R2，不會碰到正式資料 ----
+  // Without CF_API_TOKEN, CF_ACCOUNT_ID and D1_DATABASE_ID, staging does not back up: it skips the daily backup, with no
+  // 警示.
+  // vars、D1、R2、workflows 不會沿用上面的設定，所以全部重寫一次。
+  "env": {
+    "staging": {
+      "name": "ledger-staging",
+      "routes": [{ "pattern": "ledger-staging.example.com", "custom_domain": true }],
+      "workers_dev": false,
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "ledger-staging",
+          "database_id": "REPLACE_WITH_STAGING_D1_DATABASE_ID",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-staging-backups" }],
+      // staging 也寄信，用來驗證寄信。收件人是 secret STATUS_EMAIL_TO
+      "send_email": [{ "name": "EMAIL" }],
+      "workflows": [
+        { "name": "ledger-staging-sync", "binding": "SYNC", "class_name": "SyncWorkflow" },
+        { "name": "ledger-staging-command", "binding": "COMMAND", "class_name": "CommandWorkflow" }
+      ],
+      "vars": {
+        "ENV_NAME": "staging",
+        "MERCURY_API_BASE": "https://api-sandbox.mercury.com/api/v1",
+        "BUSINESS_TZ": "America/Denver",
+        "AI_MODEL": "claude-opus-5-5",
+        "OPENAI_MODEL": "gpt-6.2-sol",
+        "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
+        "ACCESS_AUD": "",
+        "CF_ACCOUNT_ID": "",
+        "D1_DATABASE_ID": "",
+        "STATUS_EMAIL_FROM": "ledger-staging@example.com",
+        "SITE_URL": "https://ledger-staging.example.com"
+      }
+    }
+  }
+}
