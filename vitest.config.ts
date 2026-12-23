@@ -10,6 +10,11 @@ export default defineConfig(async () => {
         miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
       }),
     ],
-    test: { include: ["test/**/*.test.ts"] },
+    test: {
+      include: ["test/**/*.test.ts"],
+      // Only to stop a test that hangs. The default, 5 s, also stopped the one
+      // that imports 250 transactions: on GitHub three files share the machine.
+      testTimeout: 30_000,
+    },
   };
 });
