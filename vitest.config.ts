@@ -12,8 +12,9 @@ export default defineConfig(async () => {
     ],
     test: {
       include: ["test/**/*.test.ts"],
-      // Only to stop a test that hangs. The default, 5 s, also stopped the one
-      // that imports 250 transactions: on GitHub three files share the machine.
+      // Only to stop a test that hangs. GitHub's machines differ a lot: the test
+      // that imports 250 transactions took 1.5 s on one, and over 5 s, the
+      // default limit, on another.
       testTimeout: 30_000,
     },
   };
