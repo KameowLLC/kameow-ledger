@@ -71,7 +71,9 @@ test("a 分類 picked in the 交易 list goes back to the saved one when it is r
   await expect(pick).toHaveValue("6200");
 
   d1("DELETE FROM period_locks WHERE period = '2024-02'");
+  const saved = page.waitForResponse("**/transactions/e2e-send-row/category");
   await pick.selectOption("6210");
+  await saved;
   await expect(row.getByRole("alert")).toHaveCount(0);
   await page.reload();
   await expect(pick).toHaveValue("6210");
