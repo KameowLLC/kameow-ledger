@@ -7,6 +7,8 @@
 // or was checked for these subjects only; an event happened. This module decides whether that inserts, refreshes or
 // resolves a row.
 // A kind without an entry does not compile, and the types refuse a ref where a kind has no subject and vice versa.
+// What a 警示 says is a Message (src/i18n.ts), kept as one: it reads in the language of the day it is looked at.
+import { msg, said, stored, type Message, type Value } from "./i18n";
 import { CHANGED_SQL, auditEntry, commitChange, type Actor, type CommitWith } from "./lib/audit";
 import { nowIso, ulid } from "./lib/util";
 
@@ -14,15 +16,15 @@ export type Severity = "info" | "warning" | "error";
 
 export interface AlertPage {
   href: string;
-  label: string;
+  label: Message;
 }
 
 const PAGE = {
-  deadlines: { href: "/deadlines", label: "查看提醒事項" },
-  periods: { href: "/periods", label: "去關帳" },
-  settings: { href: "/settings", label: "去設定" },
-  reconciliation: { href: "/reconciliation", label: "查看對帳" },
-  accounts: { href: "/accounts", label: "查看帳戶" },
+  deadlines: { href: "/deadlines", label: msg("查看提醒事項") },
+  periods: { href: "/periods", label: msg("去關帳") },
+  settings: { href: "/settings", label: msg("去設定") },
+  reconciliation: { href: "/reconciliation", label: msg("查看對帳") },
+  accounts: { href: "/accounts", label: msg("查看帳戶") },
 } as const satisfies Record<string, AlertPage>;
 
 /** What a kind's ref names. "system": the kind is about the whole system and its ref is null. */
@@ -117,7 +119,10 @@ export interface Alert {
   id: string;
   kind: AlertKind;
   severity: Severity;
+  /** What it says, in the language of now */
   message: string;
+  /** The same as it is kept, in no language: what the owner decides on when they press 已處理 */
+  kept: string;
   /** Who the 警示 is about, as its kind's entry says: a transaction, account, job, deadline or month; null for the system. */
   ref: string | null;
   created_at: string;
@@ -131,7 +136,8 @@ function severityOf(kind: AlertKind, given: Severity | undefined): Severity {
 }
 
 /** Opens a 警示, or refreshes the open one for the same kind and subject: latest message and severity, first created_at. */
-async function upsert(db: D1Database, kind: AlertKind, ref: string | null, message: string, severity: Severity) {
+async function upsert(db: D1Database, kind: AlertKind, ref: string | null, says: Value, severity: Severity) {
+  const message = stored(says);
   const open = await db.prepare("SELECT id FROM alerts WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(kind, ref).first<{ id: string }>();
   if (open) {
     await db.prepare("UPDATE alerts SET message = ?, severity = ? WHERE id = ?").bind(message, severity, open.id).run();
@@ -141,7 +147,7 @@ async function upsert(db: D1Database, kind: AlertKind, ref: string | null, messa
 }
 
 /** The condition holds for this subject now. */
-export async function conditionHolds<K extends ConditionKind>(db: D1Database, kind: K, ref: Ref<K>, message: string, ...severity: SeverityArg<K>): Promise<void> {
+export async function conditionHolds<K extends ConditionKind>(db: D1Database, kind: K, ref: Ref<K>, message: Value, ...severity: SeverityArg<K>): Promise<void> {
   await upsert(db, kind, ref, message, severityOf(kind, (severity as readonly Severity[])[0]));
 }
 
@@ -149,8 +155,8 @@ export async function conditionHolds<K extends ConditionKind>(db: D1Database, ki
  * The condition begins to hold for these subjects (ref → message) with a write of the caller's: the statement for the
  * caller's batch, which runs when the one before it wrote (CHANGED_SQL). A 警示 already open stays as it is.
  */
-export function conditionBegins<K extends SubjectConditionKind>(db: D1Database, kind: K, subjects: ReadonlyMap<string, string>, ...severity: SeverityArg<K>): D1PreparedStatement {
-  const rows = [...subjects].map(([ref, message]) => ({ id: ulid(), ref, message }));
+export function conditionBegins<K extends SubjectConditionKind>(db: D1Database, kind: K, subjects: ReadonlyMap<string, Value>, ...severity: SeverityArg<K>): D1PreparedStatement {
+  const rows = [...subjects].map(([ref, message]) => ({ id: ulid(), ref, message: stored(message) }));
   const given = (field: keyof (typeof rows)[number]) => `json_extract(given.value, '$.${field}')`;
   return db
     .prepare(
@@ -182,7 +188,7 @@ export async function conditionTakenUp<K extends ConditionKind>(db: D1Database, 
 export async function conditionHoldsOnlyFor<K extends SubjectConditionKind>(
   db: D1Database,
   kind: K,
-  holding: ReadonlyMap<string, string>,
+  holding: ReadonlyMap<string, Value>,
   ...severity: SeverityArg<K>
 ): Promise<void> {
   await report(db, kind, holding, true, severityOf(kind, (severity as readonly Severity[])[0]));
@@ -195,21 +201,22 @@ export async function conditionHoldsOnlyFor<K extends SubjectConditionKind>(
 export async function conditionChecked<K extends SubjectConditionKind>(
   db: D1Database,
   kind: K,
-  checked: ReadonlyMap<string, string | null>,
+  checked: ReadonlyMap<string, Value | null>,
   ...severity: SeverityArg<K>
 ): Promise<void> {
   if (checked.size) await report(db, kind, checked, false, severityOf(kind, (severity as readonly Severity[])[0]));
 }
 
 /** One read of the open 警示 of a kind and one batch: refresh or open where a message is given, resolve where null (and, with endOthers, every subject not given). */
-async function report(db: D1Database, kind: AlertKind, given: ReadonlyMap<string, string | null>, endOthers: boolean, severity: Severity) {
+async function report(db: D1Database, kind: AlertKind, given: ReadonlyMap<string, Value | null>, endOthers: boolean, severity: Severity) {
   const { results: open } = await db.prepare("SELECT id, ref FROM alerts WHERE kind = ? AND resolved_at IS NULL").bind(kind).all<{ id: string; ref: string | null }>();
   const openId = new Map(open.map((a) => [a.ref, a.id]));
   const at = nowIso();
   const ends = open.filter((a) => (a.ref !== null && given.has(a.ref) ? given.get(a.ref) === null : endOthers));
   const stmts = ends.map((a) => db.prepare("UPDATE alerts SET resolved_at = ? WHERE id = ?").bind(at, a.id));
-  for (const [ref, message] of given) {
-    if (message === null) continue;
+  for (const [ref, says] of given) {
+    if (says === null) continue;
+    const message = stored(says);
     const id = openId.get(ref);
     stmts.push(
       id
@@ -221,7 +228,7 @@ async function report(db: D1Database, kind: AlertKind, given: ReadonlyMap<string
 }
 
 /** Something happened that the owner should see. Reported again for the same subject while still open, it refreshes the open one. */
-export async function eventHappened<K extends EventKind>(db: D1Database, kind: K, ref: Ref<K>, message: string): Promise<void> {
+export async function eventHappened<K extends EventKind>(db: D1Database, kind: K, ref: Ref<K>, message: Value): Promise<void> {
   await upsert(db, kind, ref, message, severityOf(kind, undefined));
 }
 
@@ -261,14 +268,14 @@ export async function openAlerts(db: D1Database, opts: { kinds?: readonly AlertK
        ORDER BY CASE severity WHEN 'error' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, created_at DESC LIMIT ?`,
     )
     .bind(...kinds, opts.limit ?? 30)
-    .all<Alert>();
-  return results;
+    .all<Omit<Alert, "kept">>();
+  return results.map((a) => ({ ...a, message: said(a.message), kept: a.message }));
 }
 
 /** The page where the owner deals with a 警示, from its kind's entry; null when there is none (or the kind is retired). */
 export function alertTarget(a: { kind: string; ref: string | null }): AlertPage | null {
   const page = Object.hasOwn(ALERT_KINDS, a.kind) ? (ALERT_KINDS[a.kind as AlertKind] as KindSpec).page : null;
-  if (page === "subject") return a.ref ? { href: `/transactions/${encodeURIComponent(a.ref)}`, label: "查看交易" } : null;
+  if (page === "subject") return a.ref ? { href: `/transactions/${encodeURIComponent(a.ref)}`, label: msg("查看交易") } : null;
   return page;
 }
 

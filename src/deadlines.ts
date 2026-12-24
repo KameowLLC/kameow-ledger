@@ -9,6 +9,7 @@
 // changes the 提醒事項 once. The AI 指令's 提案 for 提醒事項 (src/command/proposals.ts) are confirmed through the same
 // changes, with the 提案's claim in the same batch.
 // The unclosed-month 警示 belongs to 關帳 (src/ledger/periods.ts).
+import { msg, say, type Label, type Message, type Value } from "./i18n";
 import { choiceField, dayField, readForm, str, textField, type Form } from "./lib/form";
 import { LedgerError } from "./lib/errors";
 import { commitChange, guardedChange, rowAudit, type Actor, type CommitWith, type GuardedStatements } from "./lib/audit";
@@ -81,15 +82,26 @@ export const nextYear = (date: string) => addMonths(date, 12);
 interface BuiltIn {
   key: string;
   kind: Exclude<DeadlineKind, "custom">;
-  title: string;
   due_date: string;
-  note: string;
 }
 
-const NOTE_5472 =
-  "Form 5472 附在 pro forma Form 1120 一起送。逾期或漏報每份罰 $25,000。來不及的話，在期限前送 Form 7004 可以延到 10 月 15 日（在這裡按「已申請延期」）。";
-const NOTE_WY =
-  "在懷俄明州務卿網站線上申報，繳執照稅（最低 $60）。逾期 60 天州政府會撤銷公司登記。";
+/** The words of a built-in 提醒事項: its title, by the year in its key, and its note. */
+const BUILT_IN: Record<BuiltIn["kind"], { title: (year: number) => Message; note: Label }> = {
+  form_5472: {
+    title: (year) => msg("{year} 年度 Form 5472 + Form 1120（pro forma）", { year }),
+    note: "Form 5472 附在 pro forma Form 1120 一起送。逾期或漏報每份罰 $25,000。來不及的話，在期限前送 Form 7004 可以延到 10 月 15 日（在這裡按「已申請延期」）。",
+  },
+  wy_annual_report: {
+    title: (year) => msg("{year} 懷俄明州年報與執照稅", { year }),
+    note: "在懷俄明州務卿網站線上申報，繳執照稅（最低 $60）。逾期 60 天州政府會撤銷公司登記。",
+  },
+};
+const keyYear = (key: string) => Number(key.split(":")[1]);
+
+/** What a 提醒事項 is called: a built-in one by the system's words, any other as it was written. */
+const titleOf = (d: Pick<Deadline, "kind" | "key" | "title">): Value => (d.kind === "custom" ? d.title : BUILT_IN[d.kind].title(keyYear(d.key!)));
+/** A 提醒事項 as every reader gets it: a built-in one's title and note in the language of now, whatever its row was written with. */
+const inWords = (d: Deadline): Deadline => (d.kind === "custom" ? d : { ...d, title: say(BUILT_IN[d.kind].title(keyYear(d.key!))), note: say(BUILT_IN[d.kind].note) });
 
 /** 依成立日算出今年前後該有的內建期限。 */
 export function builtInDeadlines(formationDate: string, today: string): BuiltIn[] {
@@ -99,19 +111,20 @@ export function builtInDeadlines(formationDate: string, today: string): BuiltIn[
   // 稅務年度 = 日曆年。去年和今年度的申報（今年度的期限在明年 4 月）。
   for (const y of [ty - 1, ty]) {
     if (y < fy) continue;
-    out.push({ key: `form_5472:${y}`, kind: "form_5472", title: `${y} 年度 Form 5472 + Form 1120（pro forma）`, due_date: irsDueDate(`${y + 1}-04-15`), note: NOTE_5472 });
+    out.push({ key: `form_5472:${y}`, kind: "form_5472", due_date: irsDueDate(`${y + 1}-04-15`) });
   }
   // 懷俄明州年報：每年成立月份的 1 號，從成立隔年開始。
   for (const y of [ty, ty + 1]) {
     if (y <= fy) continue;
-    out.push({ key: `wy_annual_report:${y}`, kind: "wy_annual_report", title: `${y} 懷俄明州年報與執照稅`, due_date: `${y}-${formationDate.slice(5, 7)}-01`, note: NOTE_WY });
+    out.push({ key: `wy_annual_report:${y}`, kind: "wy_annual_report", due_date: `${y}-${formationDate.slice(5, 7)}-01` });
   }
   return out;
 }
 
-const keyYear = (key: string) => Number(key.split(":")[1]);
-
-/** 寫入內建期限。成立日改了的話，還沒完成、沒延期的期限會跟著改日期；變成不該存在的會刪掉。 */
+/**
+ * Writes the built-in ones that should exist. When the formation date changes, those neither done nor extended move with
+ * it, and one that should not exist any more is deleted.
+ */
 async function ensureBuiltIns(db: D1Database, formationDate: string, today: string) {
   const fy = Number(formationDate.slice(0, 4));
   const want = builtInDeadlines(formationDate, today);
@@ -121,7 +134,7 @@ async function ensureBuiltIns(db: D1Database, formationDate: string, today: stri
         `INSERT INTO deadlines (id, key, kind, title, due_date, note, category, created_at) VALUES (?, ?, ?, ?, ?, ?, 'tax', ?)
          ON CONFLICT(key) DO UPDATE SET due_date = excluded.due_date WHERE done_at IS NULL AND extended = 0`,
       )
-      .bind(ulid(), d.key, d.kind, d.title, d.due_date, d.note, nowIso()),
+      .bind(ulid(), d.key, d.kind, say(BUILT_IN[d.kind].title(keyYear(d.key))), d.due_date, say(BUILT_IN[d.kind].note), nowIso()),
   );
   const { results: open } = await db.prepare("SELECT id, key, kind FROM deadlines WHERE kind != 'custom' AND done_at IS NULL").all<{ id: string; key: string; kind: string }>();
   for (const d of open) {
@@ -135,12 +148,13 @@ export type Level = (typeof DEADLINE_ALERTS)[number];
 const LEVELS = DEADLINE_ALERTS;
 export { isDeadlineAlert };
 
-function levelMessage(d: Deadline, level: Level): string {
+function levelMessage(d: Deadline, level: Level): Message {
+  const says = { title: titleOf(d), date: d.due_date };
   return level === "deadline_overdue"
-    ? `${d.title}：到期日 ${d.due_date} 已經過了。辦完後到提醒事項頁標記完成。`
+    ? msg("{title}：到期日 {date} 已經過了。辦完後到提醒事項頁標記完成。", says)
     : level === "deadline_urgent"
-      ? `${d.title}：到期日 ${d.due_date}，剩 ${URGENT_DAYS} 天以內。`
-      : `${d.title}：到期日 ${d.due_date}，快到了。`;
+      ? msg("{title}：到期日 {date}，剩 {days} 天以內。", { ...says, days: URGENT_DAYS })
+      : msg("{title}：到期日 {date}，快到了。", says);
 }
 
 /**
@@ -175,7 +189,7 @@ export async function checkDeadlines(db: D1Database, today: string) {
     await conditionEnded(db, "setup_formation_date", null);
     await ensureBuiltIns(db, s.formation_date, today);
   } else {
-    await conditionHolds(db, "setup_formation_date", null, "到設定頁填公司成立日，系統才能算出 Form 5472 和懷俄明州年報的期限。");
+    await conditionHolds(db, "setup_formation_date", null, msg("到設定頁填公司成立日，系統才能算出 Form 5472 和懷俄明州年報的期限。"));
   }
   const results = await openDeadlines(db, today);
   const overdue = results.filter((d) => d.due.level === "deadline_overdue").length;
@@ -209,10 +223,10 @@ const ALL_COLUMNS = Object.keys({
 /** What a created 提醒事項's audit entry records. */
 const CREATED_COLUMNS: Column[] = ["id", "key", "kind", "title", "due_date", "note", "repeat_months", "category", "payee_norm"];
 
-/** 剩幾天的說法：頁面、狀態信、通知信都用這一句。 */
+/** How many days are left, as the pages, the status mail and the reminder mail all say it. */
 export function dueText(due: string, today: string): string {
   const n = daysUntil(due, today);
-  return n < 0 ? `逾期 ${-n} 天` : n === 0 ? "今天到期" : `還有 ${n} 天`;
+  return n < 0 ? say("逾期 {n} 天", { n: -n }) : n === 0 ? say("今天到期") : say("還有 {n} 天", { n });
 }
 
 export interface DueStatus {
@@ -239,13 +253,13 @@ export async function openDeadlines(db: D1Database, today: string, limit = 1000)
     getSettings(db),
     db.prepare("SELECT * FROM deadlines WHERE done_at IS NULL ORDER BY due_date LIMIT ?").bind(limit).all<Deadline>(),
   ]);
-  return results.map((d) => ({ ...d, due: dueStatus(d, today, reminder_days) }));
+  return results.map((d) => ({ ...inWords(d), due: dueStatus(d, today, reminder_days) }));
 }
 
 /** 最近完成的提醒事項，新的在前。 */
 export async function doneDeadlines(db: D1Database, limit = 50): Promise<Deadline[]> {
   const { results } = await db.prepare("SELECT * FROM deadlines WHERE done_at IS NOT NULL ORDER BY done_at DESC LIMIT ?").bind(limit).all<Deadline>();
-  return results;
+  return results.map(inWords);
 }
 
 // Notices: the 提醒事項通知信 (src/reminder-email.ts) tells the owner about each 提醒事項 once at each stage (it
@@ -291,7 +305,10 @@ export async function noticesSent(db: D1Database, sent: readonly Notice[], today
   if (stmts.length) await db.batch(stmts);
 }
 
-export const getDeadline = (db: D1Database, id: string) => db.prepare("SELECT * FROM deadlines WHERE id = ?").bind(id).first<Deadline>();
+export async function getDeadline(db: D1Database, id: string): Promise<Deadline | null> {
+  const d = await db.prepare("SELECT * FROM deadlines WHERE id = ?").bind(id).first<Deadline>();
+  return d && inWords(d);
+}
 
 async function mustGet(db: D1Database, id: string) {
   const d = await getDeadline(db, id);
@@ -368,19 +385,19 @@ export type DeadlineChange = { action: "complete" } | { action: "reopen" } | { a
  * it is so already (the change returns false and writes nothing). null when it would change it. The changes below
  * decide with this, and the AI 指令's 提案 card says it before the owner confirms.
  */
-export function changeBlocker(d: Deadline, c: DeadlineChange): { refused: string } | { already: string } | null {
+export function changeBlocker(d: Deadline, c: DeadlineChange): { refused: Message } | { already: Message } | null {
   switch (c.action) {
     case "complete":
-      return d.done_at ? { already: "已經完成了" } : null;
+      return d.done_at ? { already: msg("已經完成了") } : null;
     case "reopen":
-      return d.done_at ? null : { already: "還沒完成，不用改回未完成" };
+      return d.done_at ? null : { already: msg("還沒完成，不用改回未完成") };
     case "extend":
-      if (d.kind !== "form_5472") return { refused: "只有 Form 5472 可以申請延期" };
-      return d.done_at ? { already: "已經完成了" } : d.extended ? { already: "已經延期了" } : null;
+      if (d.kind !== "form_5472") return { refused: msg("只有 Form 5472 可以申請延期") };
+      return d.done_at ? { already: msg("已經完成了") } : d.extended ? { already: msg("已經延期了") } : null;
     case "category":
-      if (d.kind !== "custom") return { refused: "系統產生的提醒事項類別不能改" };
-      if (!DEADLINE_FIELDS.category.has(c.category)) return { refused: DEADLINE_FIELDS.category.problem(c.category)!.message };
-      return d.category === c.category ? { already: `已經是「${CATEGORY_LABEL[c.category]}」了` } : null;
+      if (d.kind !== "custom") return { refused: msg("系統產生的提醒事項類別不能改") };
+      if (!DEADLINE_FIELDS.category.has(c.category)) return { refused: DEADLINE_FIELDS.category.problem(c.category)!.said };
+      return d.category === c.category ? { already: msg("已經是「{category}」了", { category: CATEGORY_LABEL[c.category] }) } : null;
   }
 }
 
@@ -393,7 +410,7 @@ async function changing(db: D1Database, id: string, c: DeadlineChange, opts: Com
   const d = await mustGet(db, id);
   const blocker = changeBlocker(d, c);
   if (blocker && "refused" in blocker) throw new LedgerError(blocker.refused);
-  if (blocker && opts.commitWith?.length) throw new LedgerError(`${blocker.already}，沒有變更`, 409);
+  if (blocker && opts.commitWith?.length) throw new LedgerError(msg("{already}，沒有變更", { already: blocker.already }), 409);
   return blocker ? null : d;
 }
 

@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import { aiPorts } from "./ai";
 import { verifyAccess } from "./auth";
+import { browserLang, inLang, msg, say } from "./i18n";
 import { LedgerError, forLog } from "./lib/errors";
 import { accountsRoutes } from "./pages/accounts";
 import { activityRoutes } from "./pages/activity";
@@ -20,6 +21,7 @@ import { rulesRoutes } from "./pages/rules";
 import { settingsRoutes } from "./pages/settings";
 import { transactionsRoutes } from "./pages/transactions";
 import { txnDetailRoutes } from "./pages/txn-detail";
+import { getSettings } from "./settings";
 import { httpMercury } from "./sync/mercury-source";
 import { httpStripes } from "./sync/stripe-source";
 import { handleStripeWebhook } from "./stripe-webhook";
@@ -60,6 +62,9 @@ app.use("*", async (c, next) => {
 // A redirect answered to a form the script sent (src/views/send.tsx)
 app.use("*", sendRedirects);
 
+// The language of an answer before the settings are read (a refused sign-in): the browser's
+app.use("*", (c, next) => inLang(browserLang(c.req.header("Accept-Language")), next));
+
 // Sign-in (Cloudflare Access, or DEV_NO_AUTH on localhost only: src/auth.ts), then the site's own Origin on every
 // request that is not GET or HEAD. The Mercury and Stripe webhooks skip sign-in and check their sender's signature
 // instead (Cloudflare Access needs a Bypass for their paths too).
@@ -68,11 +73,14 @@ const STRIPE_WEBHOOK_PATH = /^\/webhooks\/stripe\/[^/]+$/;
 app.use("*", async (c, next) => {
   if ((c.req.path === WEBHOOK_PATH || STRIPE_WEBHOOK_PATH.test(c.req.path)) && c.req.method === "POST") return next();
   const auth = await verifyAccess(c.req.raw, c.env);
-  if (!auth.ok) return c.text(`403：${auth.reason}`, 403);
+  if (!auth.ok) return c.text(say("{name}：{value}", { name: 403, value: auth.reason }), 403);
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("Origin") !== new URL(c.req.url).origin) {
-    return c.text("403：來源不符", 403);
+    return c.text(say("{name}：{value}", { name: 403, value: msg("來源不符") }), 403);
   }
-  await next();
+  // Signed in: the owner's settings, read once for the request, and all it answers in their language
+  const settings = await getSettings(c.env.DB);
+  c.set("settings", settings);
+  await inLang(settings.language, next);
 });
 
 // ---- Error handler ----
@@ -81,7 +89,7 @@ app.onError((e, c) => {
   if (e instanceof LedgerError) return c.text(e.message, e.status);
   // Never the error itself: its message can name a payee and an amount
   console.error(forLog(e));
-  return c.text("伺服器發生錯誤", 500);
+  return c.text(say("伺服器發生錯誤"), 500);
 });
 
 // ---- Routes ----

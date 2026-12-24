@@ -1,6 +1,8 @@
-// 帳戶（money_accounts）的讀取：有哪些帳戶、帳上餘額怎麼算、帳戶類型怎麼稱呼、哪些可以記手動交易。
-// 銀行、信用卡、Treasury 的 kind 都是 bank（從 Mercury 同步、要做餘額核對），用 subtype 區分；股東代墊是 kind = owner。
-// A Stripe account is kind 'bank' too (synced from Stripe and reconciled), subtype 'stripe' (ADR 0011).
+// Reading the 帳戶 (money_accounts): which there are, how a 帳上餘額 is computed, what each type is called, and which take a
+// 手動交易. A bank account, a credit card and Treasury are all kind 'bank' (synced from Mercury and reconciled), told apart
+// by subtype; 股東代墊 is kind 'owner'. A Stripe account is kind 'bank' too, subtype 'stripe' (ADR 0011).
+// The names the ledger gives (股東代墊, Mercury 信用卡) read in the language of now, a bank's own name as it is.
+import { said, say } from "../i18n";
 
 export interface Account {
   id: string;
@@ -45,28 +47,31 @@ const COUNT_SQL = "(SELECT COUNT(*) FROM transactions WHERE account_id = a.id AN
 /** 全部帳戶（含停用的，排在後面）。asOf 有給的話，帳上餘額只算到那一天。 */
 export async function listAccounts(db: D1Database, opts: { asOf?: string } = {}): Promise<Account[]> {
   const stmt = db.prepare(`SELECT ${COLS}, ${bookBalanceSql(!!opts.asOf)} AS book_cents, ${COUNT_SQL} AS txn_count FROM money_accounts a ORDER BY a.active DESC, a.kind, a.name`);
-  return (await (opts.asOf ? stmt.bind(opts.asOf) : stmt).all<Account>()).results;
+  return (await (opts.asOf ? stmt.bind(opts.asOf) : stmt).all<Account>()).results.map(inWords);
 }
+const inWords = (a: Account): Account => ({ ...a, name: said(a.name) });
 
-export const getAccount = (db: D1Database, id: string) =>
-  db.prepare(`SELECT ${COLS}, ${bookBalanceSql()} AS book_cents, ${COUNT_SQL} AS txn_count FROM money_accounts a WHERE a.id = ?`).bind(id).first<Account>();
+export async function getAccount(db: D1Database, id: string): Promise<Account | null> {
+  const a = await db.prepare(`SELECT ${COLS}, ${bookBalanceSql()} AS book_cents, ${COUNT_SQL} AS txn_count FROM money_accounts a WHERE a.id = ?`).bind(id).first<Account>();
+  return a && inWords(a);
+}
 
 type Typed = Pick<Account, "kind" | "subtype">;
 
 /** 可以手動新增交易的帳戶：啟用中的手動帳戶（股東代墊）。銀行帳戶的交易一律來自同步，手動加會讓餘額核對不上。 */
 export const acceptsManualTxns = (a: Pick<Account, "source" | "active">) => a.source === "manual" && !!a.active;
 
-/** 帳戶類型的簡稱（表格用）。 */
+/** What an account's type is called in short, for a table. */
 export function accountTypeName(a: Typed): string {
-  if (a.kind === "owner") return "股東代墊";
-  return a.subtype === "credit" ? "信用卡" : a.subtype === "treasury" ? "Treasury" : a.subtype === "stripe" ? "Stripe" : "銀行";
+  if (a.kind === "owner") return say("股東代墊");
+  return a.subtype === "credit" ? say("信用卡") : a.subtype === "treasury" ? "Treasury" : a.subtype === "stripe" ? "Stripe" : say("銀行");
 }
 
-/** 帳戶類型的完整說法（交易明細頁，以及給 AI 看的 account_type）。 */
+/** An account's type in full: on 交易明細, and the account_type an AI is given. */
 export function accountTypeLabel(a: Typed): string {
-  if (a.kind === "owner") return "股東代墊（負責人用個人的錢替公司付款）";
-  if (a.subtype === "credit") return "公司信用卡";
-  if (a.subtype === "treasury") return "Mercury Treasury（貨幣市場基金帳戶）";
-  if (a.subtype === "stripe") return "Stripe 帳戶（客戶的刷卡付款先進到這裡，Stripe 扣掉手續費後撥款到 Mercury）";
-  return "公司銀行存款帳戶";
+  if (a.kind === "owner") return say("股東代墊（負責人用個人的錢替公司付款）");
+  if (a.subtype === "credit") return say("公司信用卡");
+  if (a.subtype === "treasury") return say("Mercury Treasury（貨幣市場基金帳戶）");
+  if (a.subtype === "stripe") return say("Stripe 帳戶（客戶的刷卡付款先進到這裡，Stripe 扣掉手續費後撥款到 Mercury）");
+  return say("公司銀行存款帳戶");
 }

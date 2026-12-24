@@ -13,7 +13,8 @@ import { carriesSalesTax, carriesSalesTaxSql, stripeFacts } from "../sync/stripe
 import { fixedCategory, stripeFixedCategory } from "./fixed";
 import { stripeDepositSide } from "./stripe-deposit";
 import { activeRules, recordHit, type ActiveRules, type Rule } from "../rules";
-import { LedgerError } from "../lib/errors";
+import { msg, stored, type Value } from "../i18n";
+import { LedgerError, saidBy } from "../lib/errors";
 
 export interface AiResult {
   id: string;
@@ -127,7 +128,7 @@ async function releaseHeld(db: D1Database, ctx: ClassifyContext): Promise<void> 
     if (released === MAX_RELEASED) break;
     const moved = (await deterministicDecision(db, t, ctx.rules))
       ? await classifyRow(db, t, ctx)
-      : await releaseToAiQueue(db, t, `${ruleIdOf(t.classified_by) ? "規則不再把交易留在待分類" : "Treasury 的這個類型沒有固定對應"}，改送 AI 建議分類`);
+      : await releaseToAiQueue(db, t, stored(ruleIdOf(t.classified_by) ? msg("規則不再把交易留在待分類，改送 AI 建議分類") : msg("Treasury 的這個類型沒有固定對應，改送 AI 建議分類")));
     if (moved) released++;
   }
 }
@@ -230,12 +231,12 @@ export async function reclassifyWithAI(db: D1Database, classify: AiClassifier, i
   try {
     out = await classify([item], [...ctx.cats.values()].filter((c) => c.active));
   } catch (e) {
-    throw new LedgerError(`AI 分類失敗：${e instanceof Error ? e.message : String(e)}`);
+    throw new LedgerError(msg("AI 分類失敗：{error}", { error: saidBy(e) }));
   }
   const r = out.results.find((x) => x.id === t.id);
   if (!r) throw new LedgerError("AI 沒有回這筆的結果，請再試一次");
   const d = aiDecision(r, out.model, ctx);
-  if (!d) throw new LedgerError(`AI 回了不能用的分類 ${r.category_code}，請再試一次`);
+  if (!d) throw new LedgerError(msg("AI 回了不能用的分類 {code}，請再試一次", { code: r.category_code }));
   if (!(await applyDecision(db, t, d, ctx, { hint: item.user_hint ?? item.ai_hint, commitWith: opts.commitWith }))) {
     throw answerDropped();
   }
@@ -256,14 +257,14 @@ export async function classifyQueueWithAI(
   db: D1Database,
   classify: AiClassifier,
   maxBatches = 5,
-): Promise<{ classified: number; failed: number; remaining: number; given_up: number; error?: string }> {
+): Promise<{ classified: number; failed: number; remaining: number; given_up: number; error?: Value }> {
   const ctx = await loadContext(db);
   await releaseHeld(db, ctx);
   const activeCats = [...ctx.cats.values()].filter((c) => c.active);
   let classified = 0;
   let failed = 0;
   let answered = false;
-  let error: string | undefined;
+  let error: Value | undefined;
   // A Stripe payment with sales tax is never sent (ADR 0011 §11)
   const unfiledSql = `FROM transactions t WHERE ${autoClassifiableSql("t")} AND t.classified_by IS NULL AND t.category_code = '${UNCATEGORIZED}' AND NOT ${carriesSalesTaxSql("t")}`;
 
@@ -294,8 +295,8 @@ export async function classifyQueueWithAI(
     } catch (e) {
       await bump();
       failed += batch.length;
-      error = e instanceof Error ? e.message : String(e);
-      await conditionHolds(db, "ai_failed", null, `AI 分類失敗：${error}。交易已留在待確認。`);
+      error = saidBy(e);
+      await conditionHolds(db, "ai_failed", null, msg("AI 分類失敗：{error}。交易已留在待確認。", { error }));
       break;
     }
     await bump();

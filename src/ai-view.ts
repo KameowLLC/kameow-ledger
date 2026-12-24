@@ -15,16 +15,18 @@
 // until that section changes with it (docs/adr/0001-what-the-ai-sees.md). The shapes are plain JSON-able data, not tied
 // to one AI provider.
 import { accountTypeLabel, type Account } from "./ledger/accounts";
+import { reasonOf } from "./ledger/provenance";
 import type { TxnRowData, TxnWithSurroundings } from "./ledger/query";
 import type { Category } from "./categories";
 import type { Deadline, OpenDeadline } from "./deadlines";
 import type { Txn } from "./ledger/write";
+import { named, said, say } from "./i18n";
 import { fmtDateTime, fmtDollars } from "./lib/util";
 import type { Charge, PayeeHistory, RecurringCheck, Subscription } from "./reports/subscriptions";
 import { AI_CONDITIONS, describeConditions, onlyCondition, type RuleChoices } from "./rule-conditions";
 import type { ActiveRules, Rule } from "./rules";
 import { MERCURY_STATUS_LABEL, mercuryFacts, type MercuryFacts } from "./sync/mercury-facts";
-import { stripeFacts } from "./sync/stripe-facts";
+import { descriptionInWords, stripeFacts } from "./sync/stripe-facts";
 
 /**
  * An amount as every AI payload carries it: US dollars as a JSON number, the double nearest the exact decimal, so
@@ -76,7 +78,7 @@ function commandBank(f: MercuryFacts): Record<string, string | boolean> {
   const put = (k: string, v: string | null) => {
     if (v) out[k] = v;
   };
-  if (!f.isTreasury) put("mercury_status", cut(f.status && (MERCURY_STATUS_LABEL[f.status] ?? f.status)));
+  if (!f.isTreasury) put("mercury_status", cut(named(MERCURY_STATUS_LABEL, f.status)));
   put("created_at", fmtDateTime(f.createdAt));
   put("posted_at", fmtDateTime(f.postedAt));
   if (f.status === "pending") put("estimated_delivery", fmtDateTime(f.estimatedDeliveryDate));
@@ -157,10 +159,10 @@ export function classifierItem(t: ClassifierTxn, confirmedHistory: string[], hin
     date: t.txn_date,
     amount_usd: usd(Math.abs(t.amount_cents)),
     direction: t.amount_cents >= 0 ? "in" : "out",
-    account: t.account_name,
+    account: said(t.account_name),
     account_type: accountTypeLabel({ kind: t.account_kind, subtype: t.account_subtype }),
     payee: t.payee_norm ?? "",
-    description: t.description ?? "",
+    description: descriptionInWords(t) ?? "",
     confirmed_history: confirmedHistory,
     ...(Object.keys(details).length ? { details } : {}),
     ...(!h ? {} : hintBy === "ai" ? { ai_hint: h } : { user_hint: h }),
@@ -175,7 +177,7 @@ export function classifierItem(t: ClassifierTxn, confirmedHistory: string[], hin
  */
 function commandCategory(t: TxnRowData, cats: Map<string, Category>): string {
   const now = `${t.effective_category_code} ${cats.get(t.effective_category_code)?.name ?? ""}`.trim();
-  return t.effective_category_code === t.category_code ? now : `${now}（已調整；原分類 ${t.category_code}）`;
+  return t.effective_category_code === t.category_code ? now : say("{category}（已調整；原分類 {code}）", { category: now, code: t.category_code });
 }
 
 /** A 交易 as the AI 指令's search lists it. Amounts are signed: money out is negative. */
@@ -209,7 +211,7 @@ export function commandTxnDetail(d: TxnWithSurroundings, cats: Map<string, Categ
     ...commandTxn(t, cats),
     source: t.source,
     account_type: d.accountType,
-    ai_reason: t.ai_reason,
+    ai_reason: reasonOf(t),
     ai_confidence: t.ai_confidence,
     locked: !!t.locked,
     can: d.can,

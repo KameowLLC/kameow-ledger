@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - First public version.
+- Every page can be read in English or in Traditional Chinese. The switch is at
+  the bottom of the sidebar (on a phone, the globe at the top right). The mails,
+  and what an AI answers, are in the language chosen.
 
 ### Changed
 
@@ -54,6 +57,9 @@ All notable changes to this project are documented here. The format follows
   those the new 規則 confirms go too, and one that still waits shows its new 分類.
   Confirming a 提案 also updates the other open ones of its conversation that it
   changes.
+- The 描述 of a Stripe payment for several products has a comma between them, not
+  「、」. A 規則 that compares the whole of such a 描述 has to be changed to match.
+- On a phone, the reminders on 總覽 are cards, as on 提醒事項.
 
 ### Fixed
 
@@ -168,3 +174,4 @@ All notable changes to this project are documented here. The format follows
   not confirmed.
 - 提醒事項: a button, or another 類別, leads back to the tab it was pressed on,
   with the list and the counts as they are now.
+- A reason the system gives for a 分類 no longer reads as the AI's.

@@ -1,10 +1,11 @@
 // The conditions a 規則 can have, each described once: the columns it is stored in, how it is read from the form,
-// how it matches a transaction, how it reads in Chinese, for a value picked from a list, where the list comes from,
+// how it matches a transaction, how it reads, for a value picked from a list, where the list comes from,
 // and how the AI 指令 gives it (`ai`). Storage (src/rules.ts), the form and the list on the 規則 page, the AI 指令's
 // 規則 tools (src/command/) and what they show the AI (src/ai-view.ts), the 紀錄 labels and the "at least one
 // condition" message all derive from RULE_CONDITIONS: a new condition is one entry here, one column in a migration,
 // and a row in test/rule-conditions.test.ts.
 import { z } from "zod";
+import { capital, dots, inLang, labels, listOf, msg, said, say, toSay, type Label, type Message } from "./i18n";
 import type { Txn } from "./ledger/write";
 import { LedgerError, allOf } from "./lib/errors";
 import { readParts, str, textField, type Form } from "./lib/form";
@@ -14,7 +15,7 @@ import { stripeFacts } from "./sync/stripe-facts";
 
 const MATCH = z.enum(["equals", "contains"]);
 type MatchType = z.infer<typeof MATCH>;
-export const MATCH_LABEL: Record<MatchType, string> = { contains: "包含", equals: "等於" };
+export const MATCH_LABEL = labels<MatchType>({ contains: "包含", equals: "等於" });
 
 /** The columns of `rules` that hold its conditions. Null means the condition is not set. */
 export type RuleConditions = {
@@ -53,7 +54,7 @@ export function ruleFacts(txn: Matchable): RuleFacts {
   return { counterpartyId: null, kind: null, cardId: null, glCodes: [], stripeProducts: f.part === "gross" ? f.products.map((p) => p.id) : [] };
 }
 
-/** A value offered in the form's list: what is stored, what the owner reads, and on how many transactions it is. */
+/** A value offered in the form's list: what is stored, what the owner reads (in the language of now), and on how many transactions it is. */
 export interface Choice {
   value: string;
   name: string;
@@ -70,11 +71,11 @@ export const sameValue = (a: string | null | undefined, b: string | null | undef
 /** How the form shows a condition. */
 export type ConditionInput =
   /** A text box with 包含／等於 in front. */
-  | { kind: "text"; type: "payee_type" | "desc_type"; value: "payee_value" | "desc_value"; max: number; placeholder?: string }
+  | { kind: "text"; type: "payee_type" | "desc_type"; value: "payee_value" | "desc_value"; max: number; placeholder?: Message }
   /** A list of choices after 不限; hint follows the label. */
-  | { kind: "pick"; name: TextColumn; hint?: string }
+  | { kind: "pick"; name: TextColumn; hint?: Message }
   /** Two amounts in dollars. */
-  | { kind: "range"; bounds: { name: string; label: string; column: "amount_min_cents" | "amount_max_cents" }[] };
+  | { kind: "range"; bounds: { name: string; label: Message; column: "amount_min_cents" | "amount_max_cents" }[] };
 
 /** How the AI 指令 gives a condition, and what its tools say of it (`AI_CONDITIONS`). */
 export interface AiPart {
@@ -92,9 +93,9 @@ export interface AiPart {
 
 export interface Condition {
   /** What the owner reads: the form's label and the start of the condition's sentence. */
-  label: string;
+  label: Message;
   /** The columns it is stored in, each with the label 紀錄 shows a change of it under. */
-  columns: Partial<Record<Column, string>>;
+  columns: Partial<Record<Column, Message>>;
   /** 方向 and 金額範圍 only narrow what another condition picks: a 規則 needs one condition that does not. */
   narrowsOnly?: true;
   input: ConditionInput;
@@ -114,22 +115,23 @@ export interface Condition {
 }
 
 /** A condition's text from the form; null when it is left empty. */
-const textOf = (form: Form, name: string, max: number, label: string) => textField(label, max).read(form[name]) || null;
+const textOf = (form: Form, name: string, max: number, label: Label) => textField(label, max).read(form[name]) || null;
 
-/** Free text compared with the transaction's payee or description; stored upper-case. */
-function text({ label, type, value, field, placeholder, ai }: {
-  label: string;
+/** Free text compared with the transaction's payee or description; stored upper-case. `inside`: the label within a sentence. */
+function text({ label, inside, type, value, field, placeholder, ai }: {
+  label: Label;
+  inside: Label;
   type: "payee_type" | "desc_type";
   value: "payee_value" | "desc_value";
   field: (t: Matchable) => string | null;
-  placeholder?: string;
+  placeholder?: Label;
   ai?: AiPart;
 }): Condition {
   const max = 200;
   return {
-    label,
-    columns: { [type]: `${label}比對方式`, [value]: label },
-    input: { kind: "text", type, value, max, placeholder },
+    label: toSay(label),
+    columns: { [type]: msg("{field}比對方式", { field: toSay(label) }), [value]: toSay(label) },
+    input: { kind: "text", type, value, max, placeholder: placeholder && toSay(placeholder) },
     parse: (form) => {
       const v = textOf(form, value, max, label)?.toUpperCase() ?? null;
       const t = str(form[type]) || "contains";
@@ -143,24 +145,26 @@ function text({ label, type, value, field, placeholder, ai }: {
       const v = caseKey(r[value]!);
       return r[type] === "equals" ? f === v : f.includes(v);
     },
-    describe: (r) => `${label}${MATCH_LABEL[r[type] ?? "contains"]}「${r[value]}」`,
+    describe: (r) => {
+      const parts = { field: toSay(inside), value: r[value]! };
+      return r[type] === "equals" ? say("{field}等於「{value}」", parts) : say("{field}包含「{value}」", parts);
+    },
     ai,
   };
 }
 
-/** Joins a label and a word, with a space after Latin text: GL code 是, Mercury 對象是. */
-const spaced = (label: string, word: string) => `${label}${/[A-Za-z0-9]$/.test(label) ? " " : ""}${word}`;
-
 /**
  * A value of the transaction's Mercury or Stripe data, picked from those seen on the ledger. named: the list's name is
  * shown instead of the stored ID (fallback when the ID is no longer on the ledger). every: the condition holds when the
- * transaction has at least one value and every one is the picked value; otherwise when any one is.
+ * transaction has at least one value and every one is the picked value; otherwise when any one is. inside: the label
+ * within a sentence, where it is another word there.
  */
 function pick(o: {
-  label: string;
+  label: Label;
+  inside?: Label;
   column: "gl_code" | "txn_kind" | "counterparty_id" | "card_id" | "stripe_product_id";
   max: number;
-  hint?: string;
+  hint?: Label;
   values: (f: RuleFacts) => (string | null)[];
   every?: true;
   choices: (db: D1Database) => Promise<Choice[]>;
@@ -168,9 +172,9 @@ function pick(o: {
   ai?: AiPart;
 }): Condition {
   return {
-    label: o.label,
-    columns: { [o.column]: o.label },
-    input: { kind: "pick", name: o.column, hint: o.hint },
+    label: toSay(o.label),
+    columns: { [o.column]: toSay(o.label) },
+    input: { kind: "pick", name: o.column, hint: o.hint && toSay(o.hint) },
     parse: (form) => ({ [o.column]: textOf(form, o.column, o.max, o.label) }),
     isSet: (r) => !!r[o.column],
     matches: (r, _txn, facts) => {
@@ -180,7 +184,9 @@ function pick(o: {
     },
     describe: (r, choices) => {
       const v = r[o.column]!;
-      return `${spaced(o.label, "是")}「${o.named ? (choices.find((c) => sameValue(c.value, v))?.name ?? o.named(v)) : v}」`;
+      const parts = { field: toSay(o.inside ?? o.label), value: o.named ? (choices.find((c) => sameValue(c.value, v))?.name ?? o.named(v)) : v };
+      // Chinese has a space between a label that ends in Latin text and what follows it: GL code 是, Mercury 對象是
+      return /[A-Za-z0-9]$/.test(o.label) ? say("{field} 是「{value}」", parts) : say("{field}是「{value}」", parts);
     },
     choices: o.choices,
     ai: o.ai,
@@ -239,10 +245,10 @@ async function stripeProductChoices(db: D1Database): Promise<Choice[]> {
     .slice(0, 300);
 }
 
-const cardShort = (id: string) => `卡片 …${id.replace(/-/g, "").slice(-4)}`;
+const cardShort = (id: string) => say("卡片 …{digits}", { digits: id.replace(/-/g, "").slice(-4) });
 
-export const DIRECTION_LABEL = { out: "流出", in: "流入" } as const;
-const DIRECTIONS: Choice[] = Object.entries(DIRECTION_LABEL).map(([value, name]) => ({ value, name }));
+export const DIRECTION_LABEL = labels<"out" | "in">({ out: "流出", in: "流入" });
+const DIRECTION_IS = labels<"out" | "in">({ out: "方向是流出", in: "方向是流入" });
 
 function money(v: unknown) {
   if (!str(v)) return null;
@@ -261,7 +267,7 @@ const aiCents = (about: string) => CENTS.describe(about);
  * Reads a value the AI gives by its name on the condition's list (the case rule), since it is not sent the ID. A name
  * that no value has, or that several share, is refused: the owner can pick the value on the card of a 提案 made without it.
  */
-const byName = (field: string, column: TextColumn, refuse: { unknown: (name: string) => string; shared: (name: string, n: number) => string }): AiPart["columns"] =>
+const byName = (field: string, column: TextColumn, refuse: { unknown: (name: string) => Message; shared: (name: string, n: number) => Message }): AiPart["columns"] =>
   (given, choices) => {
     const name = str(given[field]);
     if (!name) return { [column]: null };
@@ -273,14 +279,14 @@ const byName = (field: string, column: TextColumn, refuse: { unknown: (name: str
 /** In the order the form shows them and a 規則 reads. */
 export const RULE_CONDITIONS = {
   payee: text({
-    label: "對象", type: "payee_type", value: "payee_value", field: (t) => t.payee_norm, placeholder: "例如：GITHUB",
+    label: "對象", inside: "對象##句中", type: "payee_type", value: "payee_value", field: (t) => t.payee_norm, placeholder: "例如：GITHUB",
     ai: {
       fields: { payee_type: aiMatch("對象的比對方式：equals 等於、contains 包含"), payee_value: aiText(200, "對象（交易上的對象名稱）") },
       how: "payee_value，交易上的對象名稱，不分大小寫；payee_type equals 等於、contains 包含，預設 contains",
     },
   }),
   desc: text({
-    label: "描述", type: "desc_type", value: "desc_value", field: (t) => t.description,
+    label: "描述", inside: "描述##句中", type: "desc_type", value: "desc_value", field: (t) => t.description,
     ai: { fields: { desc_type: aiMatch("描述的比對方式"), desc_value: aiText(200, "描述") }, how: "desc_value、desc_type" },
   }),
   gl_code: pick({
@@ -291,7 +297,7 @@ export const RULE_CONDITIONS = {
     },
   }),
   txn_kind: pick({
-    label: "交易類型", column: "txn_kind", max: 100, values: (f) => [f.kind],
+    label: "交易類型", inside: "交易類型##句中", column: "txn_kind", max: 100, values: (f) => [f.kind],
     ai: { fields: { txn_kind: aiText(100, "Mercury 的交易類型，例如 outgoingPayment、debitCardTransaction") }, how: "Mercury 的 kind，例如 outgoingPayment" },
     choices: async (db) => {
       const { results } = await db
@@ -311,12 +317,12 @@ export const RULE_CONDITIONS = {
     },
   }),
   card: pick({
-    label: "卡片", column: "card_id", max: 200, values: (f) => [f.cardId], named: cardShort,
+    label: "卡片", inside: "卡片##句中", column: "card_id", max: 200, values: (f) => [f.cardId], named: cardShort,
     choices: async (db) => {
       const { results } = await db
         .prepare(`SELECT ${mercurySql.cardId(RAW)} AS card, MAX(a.name) AS account, COUNT(*) AS n FROM transactions t JOIN money_accounts a ON a.id = t.account_id WHERE ${LIVE} AND card IS NOT NULL GROUP BY card ORDER BY n DESC LIMIT 100`)
         .all<{ card: string; account: string; n: number }>();
-      return byCase(results.map((r) => ({ value: r.card, name: `${r.account}・${cardShort(r.card)}`, n: r.n })), 100);
+      return byCase(results.map((r) => ({ value: r.card, name: dots(said(r.account), cardShort(r.card)), n: r.n })), 100);
     },
   }),
   // By product ID, so a product renamed in Stripe keeps its 規則 (ADR 0011 §8)
@@ -326,38 +332,38 @@ export const RULE_CONDITIONS = {
     ai: {
       fields: { stripe_product: aiText(200, "Stripe 商品的名稱（list_rules 的 stripe_products）") },
       columns: byName("stripe_product", "stripe_product_id", {
-        unknown: (name) => `帳上沒有叫「${name}」的 Stripe 商品（list_rules 的 stripe_products）`,
-        shared: (name, n) => `有 ${n} 個 Stripe 商品叫「${name}」，不提這個條件，請負責人在卡片上選`,
+        unknown: (name) => msg("帳上沒有叫「{name}」的 Stripe 商品（list_rules 的 stripe_products）", { name }),
+        shared: (name, n) => msg("有 {n} 個 Stripe 商品叫「{name}」，不提這個條件，請負責人在卡片上選", { n, name }),
       }),
       how: "stripe_product，list_rules 的 stripe_products 裡的名稱；收款的商品都是這一個才符合",
       list: { name: "stripe_products", item: "name", about: "帳上 Stripe 收款的商品：名稱（最近一筆收款上的名稱）和幾筆收款" },
     },
   }),
   direction: {
-    label: "方向",
-    columns: { direction: "方向" },
+    label: msg("方向"),
+    columns: { direction: msg("方向") },
     narrowsOnly: true,
     input: { kind: "pick", name: "direction" },
     parse: (form) => {
       const d = str(form.direction) || null;
-      if (d && !DIRECTIONS.some((c) => c.value === d)) throw new LedgerError("方向只能是流出或流入");
+      if (d && !Object.hasOwn(DIRECTION_LABEL, d)) throw new LedgerError("方向只能是流出或流入");
       return { direction: d as RuleConditions["direction"] };
     },
     isSet: (r) => r.direction != null,
     matches: (r, txn) => (r.direction === "in" ? txn.amount_cents > 0 : txn.amount_cents < 0),
-    describe: (r) => `方向是${DIRECTION_LABEL[r.direction!]}`,
-    choices: async () => DIRECTIONS,
+    describe: (r) => say(DIRECTION_IS[r.direction!]),
+    choices: async () => Object.entries(DIRECTION_LABEL).map(([value, name]) => ({ value, name: say(name) })),
     ai: { fields: { direction: z.enum(["in", "out", ""]).optional().describe("out 流出、in 流入") }, how: "direction：out 流出、in 流入" },
   },
   amount: {
-    label: "金額範圍",
-    columns: { amount_min_cents: "金額下限", amount_max_cents: "金額上限" },
+    label: msg("金額範圍"),
+    columns: { amount_min_cents: msg("金額下限"), amount_max_cents: msg("金額上限") },
     narrowsOnly: true,
     input: {
       kind: "range",
       bounds: [
-        { name: "amount_min", label: "金額下限（美元，選填）", column: "amount_min_cents" },
-        { name: "amount_max", label: "金額上限（美元，選填）", column: "amount_max_cents" },
+        { name: "amount_min", label: msg("金額下限（美元，選填）"), column: "amount_min_cents" },
+        { name: "amount_max", label: msg("金額上限（美元，選填）"), column: "amount_max_cents" },
       ],
     },
     parse: (form) => ({ amount_min_cents: money(form.amount_min), amount_max_cents: money(form.amount_max) }),
@@ -370,25 +376,15 @@ export const RULE_CONDITIONS = {
       return (r.amount_min_cents == null || abs >= r.amount_min_cents) && (r.amount_max_cents == null || abs <= r.amount_max_cents);
     },
     describe: ({ amount_min_cents: min, amount_max_cents: max }) =>
-      min != null && max != null ? `金額在 ${fmtMoney(min)} 到 ${fmtMoney(max)} 之間` : min != null ? `金額至少 ${fmtMoney(min)}` : `金額不超過 ${fmtMoney(max!)}`,
+      min != null && max != null
+        ? say("金額在 {min} 到 {max} 之間", { min: fmtMoney(min), max: fmtMoney(max) })
+        : min != null ? say("金額至少 {min}", { min: fmtMoney(min) }) : say("金額不超過 {max}", { max: fmtMoney(max!) }),
     ai: { fields: { amount_min_cents: aiCents("金額下限，美分"), amount_max_cents: aiCents("金額上限，美分") }, how: "美分，不分正負", off: "金額給 null" },
   },
 } satisfies Record<string, Condition>;
 
 export type ConditionKey = keyof typeof RULE_CONDITIONS;
 const ENTRIES = Object.entries(RULE_CONDITIONS) as [ConditionKey, Condition][];
-
-const orList = (xs: string[], last: string) => (xs.length > 1 ? `${xs.slice(0, -1).join("、")}${last}${xs.at(-1)}` : xs.join(""));
-const selecting = ENTRIES.filter(([, c]) => !c.narrowsOnly).map(([, c]) => c.label);
-/** xs as 「A、B和C」 between two texts; nothing when there is none. */
-const andList = (before: string, xs: string[], after = "") => (xs.length ? `${before}${orList(xs, "和")}${after}` : "");
-/** Conditions in words, the ones that only narrow last, between two texts. */
-const listed = <C extends Condition>(cs: C[], word: (c: C) => string, before: string, after?: string) =>
-  cs.filter((c) => !c.narrowsOnly).map(word).join("、") + andList(before, cs.filter((c) => c.narrowsOnly).map(word), after);
-const labelOf = (c: Condition) => c.label;
-
-/** The conditions, for text that lists them: 對象、描述、…、卡片，加上方向和金額範圍. */
-export const CONDITION_LIST = listed(ENTRIES.map(([, c]) => c), labelOf, "，加上");
 
 /** A 規則's conditions from the form. Throws LedgerError on the values its conditions cannot take. */
 export const conditionsFromForm = (form: Form): RuleConditions => Object.assign({ ...NO_CONDITIONS }, ...readParts(...ENTRIES.map(([, c]) => () => c.parse(form))));
@@ -423,7 +419,10 @@ const picksOut = (r: RuleConditions) => ENTRIES.some(([, c]) => !c.narrowsOnly &
 
 /** Why a 規則 with these conditions cannot be saved, or null: it needs one that picks transactions out, and each has to hold together. */
 export const conditionsProblem = (r: RuleConditions): LedgerError | null =>
-  allOf([picksOut(r) ? null : new LedgerError(`至少要設一個條件：${orList(selecting, "或")}`), ...ENTRIES.map(([, c]) => c.problem?.(r))]);
+  allOf([
+    picksOut(r) ? null : new LedgerError(msg("至少要設一個條件：{names}", { names: listOf(ENTRIES.filter(([, c]) => !c.narrowsOnly).map(([, c]) => c.label), "或") })),
+    ...ENTRIES.map(([, c]) => c.problem?.(r)),
+  ]);
 
 /** All the conditions a 規則 sets hold for the transaction. A 規則 with nothing that picks transactions out matches none. */
 export const conditionsMatch = (r: RuleConditions, txn: Matchable, facts: RuleFacts): boolean =>
@@ -443,32 +442,43 @@ export async function ruleChoices(db: D1Database): Promise<RuleChoices> {
   return Object.fromEntries(ENTRIES.map(([k], i) => [k, lists[i]])) as RuleChoices;
 }
 
-/** One sentence per condition the 規則 sets. choices turn IDs into the names the form shows. */
+/** The 規則 as a sentence, a piece for each condition it sets. choices turn IDs into the names the form shows. */
 export const describeConditions = (r: RuleConditions, choices?: RuleChoices): string[] =>
-  ENTRIES.filter(([, c]) => c.isSet(r)).map(([k, c]) => c.describe(r, choices?.[k] ?? []));
+  ENTRIES.filter(([, c]) => c.isSet(r)).map(([k, c]) => c.describe(r, choices?.[k] ?? [])).map((piece, i) => (i ? piece : capital(piece)));
 
 /** The whole 規則 in one line: 對象等於「GITHUB」，且 方向是流出，且 金額不超過 $50.00. */
-export const describeRule = (r: RuleConditions, choices?: RuleChoices) => describeConditions(r, choices).join("，且 ");
+export const describeRule = (r: RuleConditions, choices?: RuleChoices) => describeConditions(r, choices).join(say("，且 "));
 
 /**
  * The label 紀錄 shows a change of each condition column under, in the order the conditions read. The 規則
  * vocabulary of the audit module (src/lib/audit.ts) is built on it. That every column has one is checked in
  * test/rule-conditions.test.ts: the compiler cannot see through the merge.
  */
-export const CONDITION_COLUMN_LABEL = Object.assign({}, ...ENTRIES.map(([, c]) => c.columns)) as Record<Column, string>;
+export const CONDITION_COLUMN_LABEL = Object.assign({}, ...ENTRIES.map(([, c]) => c.columns)) as Record<Column, Message>;
 
 // ---- the conditions as the AI 指令's 規則 tools take them and speak of them: only the ones with an `ai` part ----
+// What an AI is told of them is in Chinese, as the rest of its instructions.
+
+const nameOf = (c: Condition) => inLang("zh-Hant", () => say(c.label));
+/** xs as 「A、B和C」 between two texts; nothing when there is none. */
+const andList = (before: string, xs: string[], after = "") => (xs.length ? `${before}${inLang("zh-Hant", () => say(listOf(xs, "和")))}${after}` : "");
+/** Conditions in words, the ones that only narrow last, between two texts. */
+const listed = <C extends Condition>(cs: C[], word: (c: C) => string, before: string, after?: string) =>
+  cs.filter((c) => !c.narrowsOnly).map(word).join("、") + andList(before, cs.filter((c) => c.narrowsOnly).map(word), after);
+
+/** The conditions, for text that lists them: 對象、描述、…、卡片，加上方向和金額範圍. */
+export const CONDITION_LIST = listed(ENTRIES.map(([, c]) => c), nameOf, "，加上");
 
 const FOR_AI = ENTRIES.flatMap(([key, c]) => (c.ai ? [{ ...c, key, ai: c.ai }] : []));
-const NOT_FOR_AI = ENTRIES.filter(([, c]) => !c.ai).map(([, c]) => c.label);
+const NOT_FOR_AI = ENTRIES.filter(([, c]) => !c.ai).map(([, c]) => nameOf(c));
 
 export const AI_CONDITIONS = {
   /** What propose_rule and propose_rule_edit take for them. The type does not name them: `aiConditionsForm` reads them. */
   fields: Object.assign({}, ...FOR_AI.map((c) => c.ai.fields)) as Record<never, z.ZodType>,
   /** Their labels, as in CONDITION_LIST. */
-  list: listed(FOR_AI, labelOf, "，加上"),
+  list: listed(FOR_AI, nameOf, "，加上"),
   /** Each with how it is given: 對象（payee_value，…）、…；方向（…）和金額範圍（…）只能縮小範圍. */
-  how: listed(FOR_AI, (c) => (c.ai.how ? `${c.label}（${c.ai.how}）` : c.label), "；", "只能縮小範圍"),
+  how: listed(FOR_AI, (c) => (c.ai.how ? `${nameOf(c)}（${c.ai.how}）` : nameOf(c)), "；", "只能縮小範圍"),
   /** The sentence that names the others, which it cannot set; empty when there are none. */
   cannot: andList("", NOT_FOR_AI, `${["這個", "這兩個"][NOT_FOR_AI.length - 1] ?? "這些"}條件你不能設，負責人可以在卡片上選。`),
   /** How propose_rule_edit takes one off. */

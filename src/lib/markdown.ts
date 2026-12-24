@@ -6,6 +6,8 @@
 // description, an uploaded invoice), so a link out of the site could carry ledger data away in one click. An
 // outside URL is shown as text after the link text, in full and not clickable.
 
+import { say } from "../i18n";
+
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const ULID = /\b([0-9A-HJKMNP-TV-Z]{26})\b/g;
 
@@ -24,13 +26,13 @@ function isSitePath(url: string): boolean {
 }
 
 function inline(src: string): string {
-  // 先把行內程式碼和連結拿出來放佔位符，避免裡面的符號被當成格式
+  // Inline code and links are taken out first, with a marker in their place, so nothing in them is read as formatting
   const held: string[] = [];
   const hold = (html: string) => `\u0000${held.push(html) - 1}\u0000`;
   let s = src.replace(/`([^`\n]+)`/g, (_, code: string) => hold(`<code>${esc(code)}</code>`));
   s = s.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text: string, url: string) => {
     if (isSitePath(url)) return hold(`<a href="${esc(url)}">${esc(text)}</a>`);
-    if (/^https?:\/\//i.test(url)) return hold(`${esc(text)}（${esc(url)}）`);
+    if (/^https?:\/\//i.test(url)) return hold(esc(say("{name}（{note}）", { name: text, note: url })));
     return m;
   });
   s = esc(s);

@@ -104,7 +104,7 @@ describe("排程工作的紀錄", () => {
     expect(statsSummary('{"open":4,"soon":1,"overdue":0,"unclosed":2}')).toBe("未完成 4・快到期 1・沒關帳的月份 2");
     expect(statsSummary('{"key":"backups/x.sql.gz","size_bytes":1024,"sha256":"ab"}')).toBe("大小（位元組） 1024");
     expect(statsSummary('{"sent":true,"reason":"sent","week":"2026-03-16","backup_date":"2026-03-16","size_bytes":2048,"attached":false}')).toBe("寄出 是・大小（位元組） 2048・附上檔案 否");
-    expect(statsSummary("[1,2,3]")).toBe("3 筆");
+    expect(statsSummary("[1,2,3]")).toBe("3 個帳戶"); // 餘額核對's: one for each account
     expect(statsSummary("{broken")).toBe("");
     expect(statsSummary(null)).toBe("");
   });

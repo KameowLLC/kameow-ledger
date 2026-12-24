@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { said, say, type Message } from "../src/i18n";
 import { runSync } from "../src/jobs";
 import { checkClose } from "../src/ledger/periods";
 import { bookBalances } from "../src/ledger/reconcile";
@@ -88,7 +89,7 @@ describe("Stripe accounts", () => {
       expect(stripeAccounts(raw).accounts).toEqual([]);
       await syncStripe(db(), raw, untouched);
       const a = await one<{ message: string; severity: string }>("SELECT message, severity FROM alerts WHERE kind = 'stripe_config' AND resolved_at IS NULL");
-      expect(a!.message).toMatch(problem);
+      expect(said(a!.message)).toMatch(problem);
       expect(a!.message).not.toMatch(/rk_test|sk_test|secret/);
       expect(a!.severity).toBe("error");
     }
@@ -121,9 +122,10 @@ describe("Stripe accounts", () => {
     const broken: StripeConnect = (a) => (a.key === "rk_test_sponsor" ? httpStripe(a.key, (async () => new Response("{}", { status: 401 })) as typeof fetch) : stripes(a));
     const r = await runSync(envWith({ STRIPE_ACCOUNTS: TWO }), { mercury: memoryMercury(), stripe: broken, ai: noAi });
     expect(r.stripe!.ok).toBe(false);
-    expect(r.stripe!.error).toContain("Example Sponsor");
-    expect(r.stripe!.error).toContain("401");
-    expect(r.stripe!.error).not.toContain("rk_test");
+    const error = say(r.stripe!.error as Message);
+    expect(error).toContain("Example Sponsor");
+    expect(error).toContain("401");
+    expect(error).not.toContain("rk_test");
     expect(await count("money_accounts WHERE id = 'stripe_acct_test2'")).toBe(1);
     expect(r.sync.ok).toBe(true); // Mercury still ran
   });

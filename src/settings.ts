@@ -3,6 +3,7 @@
 import { checkDeadlines } from "./deadlines";
 import { checkbox, choiceField, dayField, moneyField, numberField, readSent, str, textField, type Form, type FormField } from "./lib/form";
 import { AI_PROVIDERS, type AiProvider } from "./ai/providers";
+import { LANGS, inLang, msg, type Lang } from "./i18n";
 import { EMAIL_MODE_LABEL, THEME_LABEL } from "./labels";
 import { nowIso } from "./lib/util";
 import { CHANGED_SQL, auditEntry, commitChange, type Actor, type DecidedOn } from "./lib/audit";
@@ -30,6 +31,8 @@ export interface Settings {
   company_name: string;
   /** Appearance: system = follow the system, light, dark */
   theme: Theme;
+  /** The language of the pages, the mails and what an AI writes for the owner (src/i18n.ts); the switch in the sidebar */
+  language: Lang;
   /** Send a separate email when a 提醒事項 is coming due */
   reminder_email: boolean;
   /** Send the archive email (the month's profit and loss and 交易 CSV) on closing a month */
@@ -56,6 +59,7 @@ export const DEFAULT_SETTINGS: Settings = {
   email_mode: "attention",
   company_name: "",
   theme: "system",
+  language: "zh-Hant",
   reminder_email: true,
   archive_email: true,
   ai_provider: "claude",
@@ -78,6 +82,15 @@ const settingsOf = (stored: Map<string, string>): Settings => {
 /** Every setting: the saved value, or the default for one never saved. */
 export const getSettings = async (db: D1Database): Promise<Settings> => settingsOf(await storedSettings(db));
 
+/**
+ * Runs `fn` in the owner's language, for what no request of theirs starts: the daily schedule, a step of a Workflow, a
+ * webhook. What the program writes into the books (a 調整's description) and what it asks an AI for are in it.
+ */
+export const inOwnersLang = async <T>(db: D1Database, fn: () => Promise<T>): Promise<T> => inLang((await getSettings(db)).language, fn);
+
+/** What the 設定 page's form decides on (`shown`): every setting it has. The language is switched beside it, not in it. */
+export const settingsShown = ({ language: _, ...s }: Settings) => s;
+
 /** At most this many owner names (the 分類 uses them to recognise 股東往來) */
 export const MAX_OWNER_NAMES = 20;
 
@@ -85,8 +98,9 @@ export const MAX_OWNER_NAMES = 20;
 export const SETTING_FIELDS = {
   company_name: textField("公司名稱", 100),
   theme: choiceField("外觀", Object.keys(THEME_LABEL) as Theme[]),
+  language: choiceField<Lang>("語言", Object.keys(LANGS) as Lang[]),
   formation_date: dayField("公司成立日", { empty: "", past: true }),
-  owner_names: { label: "你的姓名和個人帳戶名稱", read: (v) => str(v).split(/\r?\n/).map((s) => s.trim()).filter(Boolean) } as FormField<string[]>,
+  owner_names: { label: msg("你的姓名和個人帳戶名稱"), read: (v) => str(v).split(/\r?\n/).map((s) => s.trim()).filter(Boolean) } as FormField<string[]>,
   ai_provider: choiceField<AiProvider>("AI 分類、偵測續約和 AI 指令用哪一家的 AI", AI_PROVIDERS),
   large_amount: moneyField("大額門檻"),
   confidence_threshold: numberField("AI 信心度門檻", { min: 0, max: 1, integer: false }),

@@ -3,6 +3,7 @@
 // out as plain text and HTML.
 // Production uses Cloudflare's send_email binding (env.EMAIL); tests swap in a fake binding that records what was sent.
 import type { Env } from "./env";
+import { labels, say } from "./i18n";
 
 export interface Mail {
   subject: string;
@@ -23,10 +24,10 @@ function base64Utf8(text: string): string {
   return btoa(bin);
 }
 
-/** 寄一封信給主人。寄失敗會丟出錯誤。 */
+/** Sends the owner a mail; throws when it cannot. */
 export type Mailer = (mail: Mail) => Promise<void>;
 
-/** 寄信給主人的寄件器；沒設定寄信（binding、寄件人、收件人缺一個）時是 null。 */
+/** What sends the owner a mail; null when mail is not set up (no binding, sender or recipient). */
 export function ownerMailer(env: Env): Mailer | null {
   const { EMAIL, STATUS_EMAIL_FROM: from, STATUS_EMAIL_TO: to } = env;
   if (!EMAIL || !from || !to) return null;
@@ -40,12 +41,12 @@ export function ownerMailer(env: Env): Mailer | null {
 
 export const emailConfigured = (env: Env) => ownerMailer(env) !== null;
 
-/** 沒寄出的原因 */
+/** Why a mail was not sent, or that it was */
 export type MailReason =
   | "sent" | "not_configured" | "off" | "nothing_to_report" | "already_sent_today" | "nothing_due" | "not_locked"
   | "already_sent_this_week" | "no_backup" | "staging_no_backup";
 
-const REASON_TEXT: Record<MailReason, string> = {
+const REASON_TEXT = labels<MailReason>({
   sent: "已寄出",
   not_configured: "還沒設定寄信",
   off: "設定頁把這種信關掉了",
@@ -56,7 +57,7 @@ const REASON_TEXT: Record<MailReason, string> = {
   already_sent_this_week: "這週已經寄過了",
   no_backup: "這週還沒有成功的備份",
   staging_no_backup: "staging 不備份，沒有備份可寄",
-};
+});
 
 /** What came of sending one of the mails: the same shape for every mail, each may add a few fields. */
 export interface MailResult<R extends MailReason = MailReason> {
@@ -65,12 +66,12 @@ export interface MailResult<R extends MailReason = MailReason> {
   subject?: string;
 }
 
-/** 給頁面顯示的一句話。 */
-export const mailResultText = (r: MailResult) => (r.sent ? `已寄出：${r.subject ?? ""}` : `沒有寄出：${REASON_TEXT[r.reason]}`);
+/** What came of it, in a sentence for a page. */
+export const mailResultText = (r: MailResult) => (r.sent ? say("已寄出：{subject}", { subject: r.subject ?? "" }) : say("沒有寄出：{reason}", { reason: REASON_TEXT[r.reason] }));
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** 網站上某一頁的網址；沒設定 SITE_URL 時是空字串。 */
+/** The address of a page of the site; "" when SITE_URL is not set. */
 export const siteLink = (siteUrl: string | undefined, path = "/") => (siteUrl ? siteUrl.replace(/\/+$/, "") + path : "");
 
 export interface Section {
@@ -78,11 +79,11 @@ export interface Section {
   lines: string[];
 }
 
-/** 把段落排成信件內容。內容一律跳脫，交易對象或備註裡的 HTML 不會被當成標籤。 */
+/** Sections laid out as a mail. All of it is escaped, so HTML in a payee or a 備註 is text. */
 export function renderEmail(sections: Section[], link?: { label: string; url: string }): { text: string; html: string } {
   const text = [
     ...sections.map((s) => `■ ${s.title}\n${s.lines.map((l) => `- ${l}`).join("\n")}`),
-    link?.url ? `${link.label}：${link.url}` : "",
+    link?.url ? say("{name}：{value}", { name: link.label, value: link.url }) : "",
   ].filter(Boolean).join("\n\n") + "\n";
   const html =
     `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#1c1b19">` +

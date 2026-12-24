@@ -80,11 +80,11 @@ describe("a field described once", () => {
   });
 
   it("a form is read whole: one refusal says everything wrong with it; the fields not sent can be left out", () => {
-    const fields = { name: textField("名稱", 5, { required: true }), days: numberField("天數", { min: 7, max: 120 }) };
+    const fields = { name: textField("名稱", 5, { required: true }), days: numberField("提前提醒天數", { min: 7, max: 120 }) };
     expect(readForm({ name: "a", days: "30", other: "x" }, fields)).toEqual({ name: "a", days: 30 });
-    expect(refusal(() => readForm({ name: "", days: "3" }, fields))).toBe("名稱要填，最多 5 字；天數要是 7 到 120 的整數");
+    expect(refusal(() => readForm({ name: "", days: "3" }, fields))).toBe("名稱要填，最多 5 字；提前提醒天數要是 7 到 120 的整數");
     expect(readSent({ days: "30" }, fields)).toEqual({ days: 30 });
-    expect(refusal(() => readSent({ days: "" }, fields))).toBe("天數要是 7 到 120 的整數");
+    expect(refusal(() => readSent({ days: "" }, fields))).toBe("提前提醒天數要是 7 到 120 的整數");
   });
 });
 
@@ -193,7 +193,7 @@ describe("提醒事項、規則和會計科目表單", () => {
   it("規則: what is wrong with it as a whole is said in one go too", async () => {
     const res = await post("/rules", { direction: "out", amount_min: "50", amount_max: "20", category_code: "9999" });
     expect([res.status, await res.text()]).toEqual([
-      400, "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品；金額下限不能大於上限；規則要選一個分類，不能是待分類",
+      400, "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或 Stripe 商品；金額下限不能大於上限；規則要選一個分類，不能是待分類",
     ]);
   });
 
@@ -244,7 +244,7 @@ describe("a limit the page states is held by the server too", () => {
 
   it("every page's control carries the limits its field describes", async () => {
     const control = (page: string, name: string) => new RegExp(`<(?:input|textarea)[^>]*name="${name}"[^>]*>`).exec(page)?.[0] ?? "";
-    const pages: [string, Record<string, { label: string; input?: object }>][] = [
+    const pages: [string, Record<string, { label: unknown; input?: object }>][] = [
       ["/settings", SETTING_FIELDS], ["/transactions", TXN_FIELDS], ["/categories", COA_FIELDS], ["/deadlines", DEADLINE_FIELDS], ["/rules", RULE_FIELDS],
     ];
     let seen = 0;

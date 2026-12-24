@@ -1,17 +1,20 @@
 // Queries on 交易: what a 交易 row looks like, the list's filters, the exports, so that no caller writes a WHERE of its
 // own. The 待確認 cards are src/ledger/review.ts.
 // One 交易 with what surrounds it (`txnWithSurroundings`) is read here once for the 交易明細 page and the AI's get_txn.
+import { msg, said, say } from "../i18n";
 import { auditHistory, type AuditRow } from "../lib/audit";
 import { LedgerError } from "../lib/errors";
 import { listReceipts, type Receipt } from "../receipts";
 import { mercuryFacts } from "../sync/mercury-facts";
+import { STRIPE_DESCRIPTION, descriptionInWords } from "../sync/stripe-facts";
 import { accountTypeLabel, type Account } from "./accounts";
 import { countedNow, ownTxnSql } from "./readings";
 import { txnActions, txnStateSql, type Txn, type TxnAction } from "./write";
 
 /**
  * A 交易 as the lists and exports show it: the 交易, its account's name, its month's lock and its effective 分類
- * (`txnStateSql`: what the action rules read), and its number of 收據.
+ * (`txnStateSql`: what the action rules read), and its number of 收據. The account names and the descriptions the ledger
+ * gives (股東代墊, Stripe 手續費) read in the language of now.
  */
 export type TxnRowData = Txn & { account_name: string; locked: number; effective_category_code: string; receipts: number };
 
@@ -20,6 +23,7 @@ export const ROW_COLS = `t.*, a.name AS account_name,
   (SELECT COUNT(*) FROM receipts r WHERE r.txn_id = t.id) AS receipts`;
 export const ROW_FROM = "FROM transactions t JOIN money_accounts a ON a.id = t.account_id";
 const ROW_SQL = `SELECT ${ROW_COLS} ${ROW_FROM}`;
+export const rowInWords = <R extends Pick<TxnRowData, "account_name" | "source" | "description">>(r: R): R => ({ ...r, account_name: said(r.account_name), description: descriptionInWords(r) });
 
 /** 「待確認」的定義：已入帳、還沒確認分類。t 是 transactions 的別名。 */
 export const NEEDS_REVIEW = "t.status = 'posted' AND t.review_status = 'needs_review'";
@@ -37,8 +41,8 @@ export interface TxnFilter {
   to?: string;
   category?: string;
   account?: string;
-  /** Every account with this name: how the AI 指令 names an account, as it never sees account ids */
-  account_name?: string;
+  /** Several accounts, by id with a comma between: those of one name, which is how the AI 指令 says which */
+  accounts?: string;
   /** 在對象、描述、備註裡找這段文字 */
   q?: string;
   direction?: string;
@@ -57,10 +61,12 @@ function whereOf(q: TxnFilter) {
   if (DAY.test(q.to ?? "")) add("t.txn_date <= ?", q.to);
   if (q.category) add("t.category_code = ?", q.category);
   if (q.account) add("t.account_id = ?", q.account);
-  if (q.account_name) add("t.account_id IN (SELECT id FROM money_accounts WHERE name = ?)", q.account_name);
+  if (q.accounts) add("t.account_id IN (SELECT value FROM json_each(?))", JSON.stringify(q.accounts.split(",")));
   if (q.q) {
     const like = `%${q.q.replace(/[\\%_]/g, "\\$&")}%`;
-    add("(t.payee_raw LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\')", like, like, like);
+    // A description the ledger gives is found by the words it is shown with
+    const given = Object.values(STRIPE_DESCRIPTION).filter((d) => say(d).toLowerCase().includes(q.q!.toLowerCase()));
+    add("(t.payee_raw LIKE ? ESCAPE '\\' OR t.description LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\' OR t.description IN (SELECT value FROM json_each(?)))", like, like, like, JSON.stringify(given));
   }
   if (q.direction === "in") add("t.amount_cents > 0");
   if (q.direction === "out") add("t.amount_cents < 0");
@@ -74,7 +80,10 @@ function whereOf(q: TxnFilter) {
   return { where: where.length ? "WHERE " + where.join(" AND ") : "", binds };
 }
 
-export const getTxnRow = (db: D1Database, id: string) => db.prepare(`${ROW_SQL} WHERE t.id = ?`).bind(id).first<TxnRowData>();
+export async function getTxnRow(db: D1Database, id: string): Promise<TxnRowData | null> {
+  const r = await db.prepare(`${ROW_SQL} WHERE t.id = ?`).bind(id).first<TxnRowData>();
+  return r && rowInWords(r);
+}
 
 export interface TxnPage {
   rows: TxnRowData[];
@@ -103,7 +112,7 @@ export async function listTxns(db: D1Database, q: TxnFilter, page = 1, pageSize 
       .bind(...f.binds)
       .first<TxnPage["totals"]>(),
   ]);
-  return { rows: rows.results.slice(0, pageSize), hasNext: rows.results.length > pageSize, totals: totals ?? { n: 0, inflow: 0, outflow: 0, adjustments: 0 } };
+  return { rows: rows.results.slice(0, pageSize).map(rowInWords), hasNext: rows.results.length > pageSize, totals: totals ?? { n: 0, inflow: 0, outflow: 0, adjustments: 0 } };
 }
 
 /** How many 交易 a filter finds: the figure on a tab of the 交易 page. */
@@ -115,13 +124,13 @@ export async function countTxns(db: D1Database, q: TxnFilter): Promise<number> {
 /** All the 交易 a filter finds, oldest first (at most `limit` of them, when given). */
 async function txnsOldestFirst(db: D1Database, q: TxnFilter, limit = -1): Promise<TxnRowData[]> {
   const f = whereOf(q);
-  return (await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ?`).bind(...f.binds, limit).all<TxnRowData>()).results;
+  return (await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ?`).bind(...f.binds, limit).all<TxnRowData>()).results.map(rowInWords);
 }
 
 /** All the 交易 a filter finds, oldest first, for an export. Refused when there are more than `limit`: never a part of them. */
 export async function exportTxns(db: D1Database, q: TxnFilter, limit = EXPORT_LIMIT): Promise<TxnRowData[]> {
   const found = await txnsOldestFirst(db, q, limit + 1);
-  if (found.length > limit) throw new LedgerError(`一次最多匯出 ${limit} 筆，選一段比較短的期間再匯出`);
+  if (found.length > limit) throw new LedgerError(msg("一次最多匯出 {limit} 筆，選一段比較短的期間再匯出", { limit }));
   return found;
 }
 
@@ -217,7 +226,7 @@ export async function txnWithSurroundings(db: D1Database, id: string, opts: { hi
     .bind(id)
     .first<TxnRowData & { account_kind: Account["kind"]; account_subtype: Account["subtype"] }>();
   if (!found) return null;
-  const { account_kind: kind, account_subtype: subtype, ...t } = found;
+  const { account_kind: kind, account_subtype: subtype, ...t } = rowInWords(found);
   const [related, relatedMercury, receipts, history] = await Promise.all([
     relatedTxns(db, t),
     relatedMercuryTxns(db, t),

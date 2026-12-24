@@ -1,7 +1,8 @@
-// Mercury webhook：交易一建立或更新就寫入帳上，不用等每日同步。
-// 簽章規則以 https://docs.mercury.com/reference/webhooks 為準：
-//   Mercury-Signature: t=<Unix 秒>,v1=<hex HMAC-SHA256(secret, "<t>.<原始 body>")>
-// 處理成功才回 200 並記下事件 ID；失敗回 500 讓 Mercury 重試（最多約一天）。每日同步仍照跑，當作最後的保底。
+// The Mercury webhook: a 交易 is on the ledger as soon as it is made or changed, without waiting for the daily sync.
+// Signed as https://docs.mercury.com/reference/webhooks says:
+//   Mercury-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>
+// Answered 200, with the event's id recorded, only once it is dealt with; a failure answers 500 and Mercury tries again
+// (for about a day). The daily sync still runs, as the backstop.
 // The signature, replay, the record and the caps are the delivery's (src/webhook-delivery.ts); this file is Mercury's
 // part: its secret, its event, and reading the 交易 again from Mercury.
 import type { Env } from "./env";
@@ -18,16 +19,16 @@ interface MercuryEvent {
 
 /** Handles one delivery. A 交易 event is read again from `mercury` (the site's Mercury: its API in production). */
 export async function handleMercuryWebhook(env: Env, body: string, signature: string | null, mercury: MercurySource, nowSec?: number): Promise<WebhookResult> {
-  // Mercury 的「Verify endpoint」送的是空內容、沒有簽章的 POST，只要求回 200。空內容什麼都不會做，直接回 200。
+  // Mercury's 'Verify endpoint' sends an empty POST without a signature and only wants a 200: nothing is done with it
   if (!body.trim()) return noteUnprocessed(env.DB, "verify", { status: 200, message: "驗證請求" }, "mercury");
   const secret = env.MERCURY_WEBHOOK_SECRET;
   return receive<null, MercuryEvent>(env.DB, {
     source: "mercury",
-    // 還沒設密鑰：回 200 但什麼都不做。Mercury 建立 webhook 時會先送驗證請求、要求 200，
-    // 而密鑰要建立成功後才拿得到。這段期間的事件不會寫入，每日同步會補上。
+    // No secret yet: answered 200 and nothing is done. Mercury sends a check that wants a 200 while a webhook is being
+    // made, and gives the secret only once it is. What happens meanwhile is not recorded; the daily sync brings it.
     secrets: secret ? [{ secret, key: null }] : [],
     noSecret: "webhook 還沒設定密鑰，事件沒有處理",
-    // 簽章對、但不是交易事件（例如 Mercury 的驗證或測試請求）：回 200，不記錄
+    // Signed, but about no 交易 (a check or a test of Mercury's): answered 200, not recorded
     event: (b) => {
       try {
         const ev = JSON.parse(b) as MercuryEvent | null;
@@ -39,7 +40,7 @@ export async function handleMercuryWebhook(env: Env, body: string, signature: st
     ingest: async (_key, ev) => ({
       type: `${ev.resourceType}.${ev.operationType ?? ""}`,
       txnIds: typeof ev.resourceId === "string" ? [ev.resourceId] : [],
-      // 餘額事件等：餘額每天同步時更新
+      // About a balance, say: those are brought up to date by the daily sync
       outcome: ev.resourceType === "transaction" && typeof ev.resourceId === "string" ? await ingestMercuryTxnById(env.DB, mercury, ev.resourceId) : "ignored",
     }),
     failure: (_key, ev) => `webhook ${ev.id}`,

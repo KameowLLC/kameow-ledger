@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openAlerts } from "../src/alerts";
 import { app } from "../src/app";
 import { memoryMercury, type MercurySource, type MercuryTxn } from "../src/sync/mercury-source";
 import { pruneWebhookEvents, signWebhook, MAX_UNPROCESSED_PER_DAY } from "../src/webhook-delivery";
@@ -116,7 +117,7 @@ describe("處理事件（經過 POST /webhooks/mercury）", () => {
     expect(await count("transactions")).toBe(0);
     // The log says which event failed and where in the code, never what the error says of the 交易 (payee, amount, day)
     const log = logged.mock.calls.flat().join("\n");
-    expect(log).toMatch(/^webhook e1 failed: Error\n +at /);
+    expect(log).toMatch(/^webhook e1 failed: Failure\n +at /);
     for (const x of ["GitHub", "49.00", "2026-03-10", "2026-03-11", "正數"]) expect(log, x).not.toContain(x);
   });
 
@@ -149,9 +150,9 @@ describe("和每日補抓做一樣的檢查", () => {
     const r = await deliver(mercury(mtx("t1", { postedAt: "not a date", createdAt: "not a date" })), event("e1", "t1"));
     expect(r).toMatchObject({ status: 200, message: "bad_date" });
     expect(await count("transactions")).toBe(0);
-    const alert = await one<{ ref: string; message: string }>("SELECT ref, message FROM alerts WHERE kind = 'bad_source_date' AND resolved_at IS NULL");
-    const message = "Mercury 交易的日期「not a date」看不懂，沒有寫入：Checking，GitHub，-$49.00。需要調整同步程式。";
-    expect(alert).toEqual({ ref: "t1", message });
+    const alert = (await openAlerts(db())).find((a) => a.kind === "bad_source_date");
+    const message = "Mercury 交易的日期「not a date」看不懂，沒有寫入：Checking、GitHub、-$49.00。需要調整同步程式。";
+    expect(alert).toMatchObject({ ref: "t1", message });
     expect(await html("/")).toContain(message);
   });
 });

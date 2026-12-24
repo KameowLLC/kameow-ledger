@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { openAlerts } from "../src/alerts";
+import { said } from "../src/i18n";
 import { pairTransfers, reconcileBalances } from "../src/ledger/reconcile";
 import { getTxn, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
 import { buildOwner5472, buildReport } from "../src/reports/report";
@@ -112,13 +113,13 @@ describe("餘額核對", () => {
     await bankReports("chk", 2703);
     await reconcileBalances(db(), "2026-03-14");
     const first = await db().prepare("SELECT id, created_at, message FROM alerts WHERE kind = 'balance_mismatch' AND ref = 'chk' AND resolved_at IS NULL").first<{ id: string; created_at: string; message: string }>();
-    expect(first!.message).toContain("差 -$27.03");
+    expect(said(first!.message)).toContain("差 -$27.03");
     await bankReports("chk", 901);
     await reconcileBalances(db(), "2026-03-15");
     const { results } = await db().prepare("SELECT id, created_at, message FROM alerts WHERE kind = 'balance_mismatch' AND ref = 'chk' AND resolved_at IS NULL").all<{ id: string; created_at: string; message: string }>();
     expect(results).toHaveLength(1);
     expect(results[0]).toMatchObject({ id: first!.id, created_at: first!.created_at });
-    expect(results[0].message).toContain("差 -$9.01");
+    expect(said(results[0].message)).toContain("差 -$9.01");
   });
 });
 

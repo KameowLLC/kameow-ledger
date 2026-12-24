@@ -56,7 +56,7 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
   it("a failed backup raises job_failed; with no success in the last 2 days, backup_stale too", async () => {
     await runBackupJob(E, denied);
     expect(await count("alerts WHERE kind = 'job_failed' AND ref = 'daily_backup' AND severity = 'error'")).toBe(1);
-    expect((await openAlerts(db())).find((a) => a.kind === "backup_stale")?.message).toBe("超過 2 天沒有成功的備份（上次：從未成功）。");
+    expect((await openAlerts(db())).find((a) => a.kind === "backup_stale")?.message).toBe("超過 2 天沒有成功的備份（從未成功）。");
   });
 
   it("backup_stale counts 2 days from the last success: a failure the day after one is not stale yet", async () => {
@@ -69,7 +69,7 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
   });
 
   it("a backup that succeeds clears backup_stale", async () => {
-    await conditionHolds(db(), "backup_stale", null, "超過 2 天沒有成功的備份（上次：從未成功）。");
+    await conditionHolds(db(), "backup_stale", null, "超過 2 天沒有成功的備份（從未成功）。");
     await runBackupJob(E, d1api("CREATE TABLE t (id TEXT);\n".repeat(50), 0));
     expect(await count("sync_runs WHERE job = 'daily_backup' AND status = 'ok'")).toBe(1);
     expect(await backupAlerts()).toBe(0);
@@ -84,7 +84,7 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
       await runBackupJob(envWith(backups, { ENV_NAME, CF_API_TOKEN: undefined }), noCall);
       const backup = (await openAlerts(db())).filter((a) => a.kind === "job_failed" || a.kind === "backup_stale");
       expect(Object.fromEntries(backup.map((a) => [a.kind, [a.severity, a.message]]))).toEqual({
-        backup_stale: ["error", "超過 2 天沒有成功的備份（上次：從未成功）。"],
+        backup_stale: ["error", "超過 2 天沒有成功的備份（從未成功）。"],
         job_failed: ["error", "每日備份執行失敗：沒有設定 CF_API_TOKEN"],
       });
       expect(backup).toHaveLength(2);
@@ -93,7 +93,7 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
 
   it("staging without CF_API_TOKEN: skipped with a log line, no run recorded, and the 警示 a failing backup left are cleared", async () => {
     await runJob(db(), "daily_backup", async () => { throw new Error("沒有設定 CF_API_TOKEN、CF_ACCOUNT_ID 或 D1_DATABASE_ID"); });
-    await conditionHolds(db(), "backup_stale", null, "超過 2 天沒有成功的備份（上次：從未成功）。");
+    await conditionHolds(db(), "backup_stale", null, "超過 2 天沒有成功的備份（從未成功）。");
     expect(await backupAlerts()).toBe(2);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     await runBackupJob(STAGING, noCall);

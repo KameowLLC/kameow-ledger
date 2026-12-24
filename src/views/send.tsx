@@ -10,6 +10,7 @@
 // htmx sends the form, public/app.js shows a refusal; without scripts the browser sends the form as any other.
 import type { MiddlewareHandler } from "hono";
 import type { Child, FC } from "hono/jsx";
+import { say } from "../i18n";
 import { SHOWN } from "../lib/audit";
 
 interface SendProps {
@@ -68,10 +69,10 @@ export const SendButton: FC<{ to?: string; confirm?: string; class?: string; chi
 export const Reason: FC = () => <div class="reason" role="alert" hidden></div>;
 
 /** What the script says when the answer has no reason in it, on the page's body */
-export const SEND_TEXTS = {
-  "data-no-answer": "沒有收到回應，不確定有沒有存到。重新整理看看現在的樣子，沒有的話再送一次。",
-  "data-no-reason": "伺服器發生錯誤",
-};
+export const sendTexts = () => ({
+  "data-no-answer": say("沒有收到回應，不確定有沒有存到。重新整理看看現在的樣子，沒有的話再送一次。"),
+  "data-no-reason": say("伺服器發生錯誤"),
+});
 
 /**
  * A redirect, as a sent form needs it: htmx would put the new page inside the open one, so the browser is told to load it

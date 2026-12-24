@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   addCustomDeadline, addMonths, builtInDeadlines, checkDeadlines, completeDeadline, deleteCustomDeadline, extendDeadline, doneDeadlines, dueStatus, dueText, getDeadline, irsDueDate, nextYear, openDeadlines, reopenDeadline, setDeadlineCategory, type Deadline,
 } from "../src/deadlines";
+import { said } from "../src/i18n";
 import { auditHistory } from "../src/lib/audit";
 import { addDays, bizDate } from "../src/lib/util";
 import { count, db, freshDb, html, one, post, setSetting } from "./helpers";
@@ -10,7 +11,7 @@ import { count, db, freshDb, html, one, post, setSetting } from "./helpers";
 beforeEach(freshDb);
 
 const byKey = (key: string) => one<Deadline>("SELECT * FROM deadlines WHERE key = ?", key);
-const openAlerts = (ref: string) => env.DB.prepare("SELECT kind, severity, message FROM alerts WHERE ref = ? AND resolved_at IS NULL").bind(ref).all<{ kind: string; severity: string; message: string }>().then((r) => r.results);
+const openAlerts = (ref: string) => env.DB.prepare("SELECT kind, severity, message FROM alerts WHERE ref = ? AND resolved_at IS NULL").bind(ref).all<{ kind: string; severity: string; message: string }>().then((r) => r.results.map((a) => ({ ...a, message: said(a.message) })));
 
 describe("日期計算", () => {
   it("IRS 期限遇週末和華盛頓特區解放日順延", () => {

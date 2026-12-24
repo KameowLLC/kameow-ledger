@@ -14,6 +14,7 @@ import { provenanceLabel } from "../ledger/provenance";
 import type { ManualTxnInput } from "../ledger/write";
 import { CONDITION_COLUMN_LABEL, DIRECTION_LABEL, MATCH_LABEL } from "../rule-conditions";
 import type { RuleInput } from "../rules";
+import { LANGS, labels, listOf, msg, named, said, say, toSay, type Label, type Lang, type Message, type Said } from "../i18n";
 import type { Settings } from "../settings";
 import { LedgerError, changedMeanwhile } from "./errors";
 import { str, type Form } from "./form";
@@ -28,18 +29,20 @@ export type Action =
 
 /**
  * How a field's value reads beyond plain text: a time (in Mountain time), a switch stored as true/false or 1/0
- * (是／否), a file path (never shortened), or a stored code, in the words the pages have for it. Money needs no mark: a
- * field whose name ends in _cents holds cents (AGENTS.md rule 5) and reads in dollars.
+ * (是／否), a file path (never shortened), a text the system may have written (`ours`: in the language of now; whatever
+ * is recorded there is written with stored(), src/i18n.ts), or a stored code, in the words the pages have for it. Money
+ * needs no mark: a field whose name ends in _cents holds cents (AGENTS.md rule 5) and reads in dollars.
  */
-type Reads = "time" | "yesno" | "whole" | ((code: string) => string);
+type Reads = "time" | "yesno" | "whole" | "ours" | ((code: string) => string);
 /** Recorded for tracing, not shown. */
 const INTERNAL = null;
 /** A field an entry records: the label it reads under, or a label and how its value reads, or INTERNAL. */
-type Field = string | { label: string; reads: Reads } | typeof INTERNAL;
-const time = (label: string) => ({ label, reads: "time" }) as const;
-const yesNo = (label: string) => ({ label, reads: "yesno" }) as const;
-const whole = (label: string) => ({ label, reads: "whole" }) as const;
-const coded = (name: string, words: Readonly<Record<string, string>>) => ({ label: name, reads: (code: string) => label(words, code) }) as const;
+type Field = Said | { label: Said; reads: Reads } | typeof INTERNAL;
+const time = (label: Label) => ({ label, reads: "time" }) as const;
+const yesNo = (label: Label) => ({ label, reads: "yesno" }) as const;
+const whole = (label: Label) => ({ label, reads: "whole" }) as const;
+const ours = (label: Label) => ({ label, reads: "ours" }) as const;
+const coded = (label: Said, words: Readonly<Record<string, Message>>) => ({ label, reads: (code: string) => named(words, code) }) as const;
 
 /** A vocabulary with a field for every key of K (the type a writer records), and room for more. */
 type Covers<K extends PropertyKey> = Record<K, Field> & Record<string, Field>;
@@ -49,6 +52,8 @@ type Covers<K extends PropertyKey> = Record<K, Field> & Record<string, Field>;
 /** A new setting is one line here: the compiler asks for it. */
 const SETTINGS = {
   company_name: "公司名稱",
+  /** Each by its own name, whatever the language of now */
+  language: { label: "語言", reads: (code: string) => (Object.hasOwn(LANGS, code) ? LANGS[code as Lang] : code) },
   theme: coded("外觀", THEME_LABEL),
   owner_names: "股東姓名",
   large_amount_cents: "大額門檻",
@@ -64,7 +69,7 @@ const SETTINGS = {
 } satisfies Covers<keyof Settings>;
 
 const TRANSACTION = {
-  account_id: "帳戶",
+  account_id: "帳戶##一個",
   txn_date: "記帳日",
   amount_cents: "金額",
   payee: "對象",
@@ -73,7 +78,7 @@ const TRANSACTION = {
   status: coded("狀態", STATUS_LABEL),
   review_status: coded("確認狀態", REVIEW_LABEL),
   note: "備註",
-  reason: "原因",
+  reason: ours("原因"),
   by: { label: "分類依據", reads: provenanceLabel },
   confidence: "AI 信心度",
   hint: "補充說明",
@@ -95,9 +100,9 @@ const RULE = {
   category_code: "分類",
   priority: "優先",
   auto_confirm: yesNo("直接確認"),
-  active: yesNo("啟用"),
+  active: yesNo("啟用##狀態"),
   /** Where the change came from: GL code 對照, 待確認頁. */
-  from: "來源",
+  from: ours("來源"),
   // Entries written before migration 0013: one match field, and the amount bounds in cents as min / max.
   match_field: "比對欄位",
   match_type: "比對方式",
@@ -107,12 +112,12 @@ const RULE = {
 } satisfies Covers<keyof RuleInput>;
 
 const CATEGORY = {
-  name: "名稱",
+  name: ours("名稱"),
   kind: coded("類型", KIND_LABEL),
-  description: "說明",
-  irs_ref: "IRS 對應",
+  description: ours("說明"),
+  irs_ref: ours("IRS 對應"),
   always_review: yesNo("一律人工確認"),
-  active: yesNo("啟用"),
+  active: yesNo("啟用##狀態"),
   sort_order: "排序",
 } satisfies Covers<keyof CategoryEdit | "kind">;
 
@@ -142,7 +147,7 @@ const FIELDS = {
   period: { reason: "原因" },
   rule: RULE,
   settings: SETTINGS,
-  alert: { message: "訊息" },
+  alert: { message: ours("訊息") },
   system: {},
 } satisfies Record<Entity, Record<string, Field>>;
 
@@ -179,19 +184,15 @@ export function auditEntry(db: D1Database, e: AuditEntry, when?: { sql: string; 
  * src/ledger/write.ts (AGENTS.md rule 1), and only a 提醒事項 and a 規則 are deleted through one.
  */
 const GUARDED_TABLE = {
-  transaction: { table: "transactions", key: "id", meanwhile: "這筆交易", same: "這筆交易" },
-  deadline: { table: "deadlines", key: "id", meanwhile: "這個提醒事項", same: "這個提醒事項" },
-  category: { table: "categories", key: "code", meanwhile: "這個會計科目", same: "會計科目" },
-  rule: { table: "rules", key: "id", meanwhile: "這條規則", same: "規則" },
-} as const;
+  transaction: { table: "transactions", key: "id", name: "這筆交易" },
+  deadline: { table: "deadlines", key: "id", name: "這個提醒事項" },
+  category: { table: "categories", key: "code", name: "這個會計科目" },
+  rule: { table: "rules", key: "id", name: "這條規則" },
+} as const satisfies Record<string, { table: string; key: string; name: Label }>;
 export type GuardedEntity = keyof typeof GUARDED_TABLE;
 /** What a commit is about: a row of a guarded table, the settings (src/settings.ts, one row per setting) or a 警示 (src/alerts.ts). */
 type CommittedEntity = GuardedEntity | "settings" | "alert";
-const NAMED: Record<CommittedEntity, { meanwhile: string; same: string }> = {
-  ...GUARDED_TABLE,
-  settings: { meanwhile: "設定", same: "設定" },
-  alert: { meanwhile: "這個警示", same: "這個警示" },
-};
+const NAMED: Record<CommittedEntity, { name: Label }> = { ...GUARDED_TABLE, settings: { name: "設定##主詞" }, alert: { name: "這個警示" } };
 
 /**
  * One side of a guarded change's audit entry: the values given, or fields read from the row as the batch runs
@@ -281,7 +282,7 @@ export const newRows = (entity: CommittedEntity, statements: D1PreparedStatement
  * changed. The audit entries come first, so they read the row as it was; the change comes last.
  */
 export function guardedChange<E extends GuardedEntity>(db: D1Database, c: GuardedChange<E>): GuardedStatements {
-  if (c.set === null && c.entity !== "deadline" && c.entity !== "rule") throw new Error("guardedChange: only a 提醒事項 or a 規則 is deleted (a 交易 is never deleted)");
+  if (c.set === null && c.entity !== "deadline" && c.entity !== "rule") throw new Error("guardedChange: only a deadline or a rule is deleted (a transaction never is)");
   const { table, key } = GUARDED_TABLE[c.entity];
   const where = `${key} = ? AND (${c.chained ? CHANGED_SQL : c.guard})`;
   const binds = [c.id, ...(c.chained ? [] : (c.binds ?? []))];
@@ -392,15 +393,15 @@ export interface CommitOptions extends CommitWith {
  */
 export async function commitChange(db: D1Database, g: GuardedStatements, opts: CommitOptions = {}): Promise<Outcome> {
   const own = opts.commitWith ?? [];
-  const named = NAMED[g.entity];
+  const { name } = NAMED[g.entity];
   if (!g.statements.length) {
-    if (own.length) throw new LedgerError(`${named.same}已經是這樣了，沒有變更`, 409);
+    if (own.length) throw new LedgerError(msg("{what}已經是這樣了，沒有變更", { what: msg(name) }), 409);
     return "nothing_to_change";
   }
   const stale = changedSince(g.entity, opts.decidedOn ?? {}, g.now ?? {});
   if (stale) throw stale;
   if (g.changed(await db.batch([...g.statements, ...own]))) return "changed";
-  if (own.length || opts.refuseMeanwhile) throw opts.meanwhile ?? changedMeanwhile(named.meanwhile);
+  if (own.length || opts.refuseMeanwhile) throw opts.meanwhile ?? changedMeanwhile(name);
   return "changed_meanwhile";
 }
 
@@ -424,7 +425,7 @@ export function changesSince(entity: CommittedEntity, was: DecidedOn, now: Recor
  */
 export function changedSince(entity: CommittedEntity, was: DecidedOn, now: Record<string, unknown>): LedgerError | null {
   const changes = changesSince(entity, was, now);
-  return changes.length ? changedMeanwhile(NAMED[entity].meanwhile, changes) : null;
+  return changes.length ? changedMeanwhile(NAMED[entity].name, changes) : null;
 }
 
 /** Writes one audit entry on its own (when no other write goes with it). */
@@ -447,31 +448,38 @@ export async function auditHistory(db: D1Database, entity: Entity, id: string, l
   return results;
 }
 
-export const ACTOR_LABEL: Record<Actor, string> = { user: "你", system: "系統", ai: "AI" };
-export const ACTION_LABEL: Record<Action, string> = {
-  create: "新增", update: "修改", delete: "刪除", confirm: "確認", void: "作廢", adjust: "調整", lock: "關帳", unlock: "解除關帳",
-  complete: "完成", reopen: "重新打開", extend: "延期", categorize: "改類別", receipt_add: "上傳收據", receipt_delete: "刪除收據",
-  source_update: "銀行更新", sync: "按下立刻同步", resolve: "解除警示", reclassify: "請 AI 重新分類", classify: "自動分類",
-  activate: "啟用", deactivate: "停用",
+export const ACTOR_LABEL = labels<Actor>({ user: "你", system: "系統", ai: "AI" });
+// Each has a note for what it is here: in English 新增 is Add on a button, and Added in 紀錄
+const ACTION_LABEL = labels<Action>({
+  create: "新增##紀錄", update: "修改##紀錄", delete: "刪除##紀錄", confirm: "確認##紀錄", void: "作廢##紀錄", adjust: "調整##紀錄", lock: "關帳##紀錄", unlock: "解除關帳##紀錄",
+  complete: "完成##紀錄", reopen: "重新打開##紀錄", extend: "延期##紀錄", categorize: "改類別##紀錄", receipt_add: "上傳收據##紀錄", receipt_delete: "刪除收據##紀錄",
+  source_update: "銀行更新", sync: "按下立刻同步", resolve: "解除##紀錄", reclassify: "請 AI 重新分類##紀錄", classify: "自動分類##紀錄",
+  activate: "啟用##紀錄", deactivate: "停用##紀錄",
+});
+const ENTITY_LABEL: Record<Entity, Message | null> = {
+  transaction: msg("交易##一筆"), deadline: msg("提醒事項##一件"), category: msg("科目##一個"), period: msg("月份##一個"), rule: msg("規則##一條"), settings: msg("設定##紀錄"), alert: msg("警示##一則"), system: null,
 };
-export const ENTITY_LABEL: Record<Entity, string> = {
-  transaction: "交易", deadline: "提醒事項", category: "科目", period: "月份", rule: "規則", settings: "設定", alert: "警示", system: "",
-};
+/** The actions whose words name what they were done with already */
+const WHOLE_ACTIONS: ReadonlySet<string> = new Set<Action>(["receipt_add", "receipt_delete"]);
 
-/** A stored value's name; a value an old entry carries that the map does not know reads as it is. */
-export const label = <K extends string>(map: Record<K, string>, v: string | null | undefined): string => (v != null && Object.hasOwn(map, v) ? map[v as K] : (v ?? ""));
+/** What was done, for 紀錄: 「修改規則」. On the page of the thing itself, without an entity: 「修改」 */
+export function actionInWords(action: string, entity?: string): string {
+  const done = named(ACTION_LABEL, action);
+  const thing = entity === undefined || WHOLE_ACTIONS.has(action) ? "" : named(ENTITY_LABEL, entity);
+  return thing ? say("{action}{thing}", { action: done, thing }) : done;
+}
 
-const EMPTY = "（空）";
 const isEmpty = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.length === 0);
 const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 function valueText(key: string, reads: Reads | null, v: unknown): string {
-  if (isEmpty(v)) return EMPTY;
+  if (isEmpty(v)) return say("（空）");
   if (key.endsWith("_cents") && typeof v === "number") return fmtMoney(v);
-  if (reads === "yesno") return v ? "是" : "否";
+  if (reads === "yesno") return v ? say("是") : say("否");
   if (reads === "time" && typeof v === "string") return fmtDateTime(v) ?? v;
+  if (reads === "ours") return said(text(v));
   if (typeof reads === "function") return reads(text(v));
-  return Array.isArray(v) ? v.map(text).join("、") : text(v);
+  return Array.isArray(v) ? say(listOf(v.map(text))) : text(v);
 }
 
 /** How long a value may be in a list (LineOptions.short). */
@@ -516,17 +524,20 @@ export function changeLines(row: Pick<AuditRow, "entity" | "before_json" | "afte
   const has = (side: Record<string, unknown> | null, k: string): side is Record<string, unknown> => side != null && Object.hasOwn(side, k);
   const lines: string[] = [];
   for (const k of new Set([...Object.keys(vocabulary), ...Object.keys(after ?? {}), ...Object.keys(before ?? {})])) {
-    const field = Object.hasOwn(vocabulary, k) ? vocabulary[k] : k;
+    const field: Field | undefined = Object.hasOwn(vocabulary, k) ? vocabulary[k] : undefined;
     if (field === INTERNAL) continue;
-    const [name, reads] = typeof field === "string" ? [field, null] : [field.label, field.reads];
+    const [name, reads] = field === undefined ? [k, null] : typeof field === "object" && "reads" in field ? [toSay(field.label), field.reads] : [toSay(field), null];
     const cuts = short && reads !== "whole";
     if (has(before, k) && has(after, k)) {
       if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
       const sides: [string, string] = [valueText(k, reads, before[k]), valueText(k, reads, after[k])];
-      lines.push(`${name}：${(cuts ? cutBoth(...sides) : sides).join(" → ")}`);
+      const [was, is] = cuts ? cutBoth(...sides) : sides;
+      lines.push(say("{name}：{before} → {after}", { name, before: was, after: is }));
     } else {
       const v = has(after, k) ? after[k] : has(before, k) ? before[k] : undefined;
-      if (!isEmpty(v)) lines.push(`${name}：${cuts ? cut(valueText(k, reads, v)) : valueText(k, reads, v)}`);
+      if (isEmpty(v)) continue;
+      const value = valueText(k, reads, v);
+      lines.push(say("{name}：{value}", { name, value: cuts ? cut(value) : value }));
     }
   }
   return lines;

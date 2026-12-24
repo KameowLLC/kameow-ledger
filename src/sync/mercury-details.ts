@@ -1,10 +1,12 @@
 // The 交易明細 page's 銀行資料: what Mercury's raw data says about a 交易, for the owner. It is wider than what the AI
 // sees, and never feeds an AI: what leaves for the AI is decided in src/ai-view.ts, whose rows are marked here.
 import { mercuryAiDetails } from "../ai-view";
+import { listOf, named, say, type Label } from "../i18n";
 import { fmtDateTime } from "../lib/util";
 import { MERCURY_STATUS_LABEL, mercuryFacts } from "./mercury-facts";
 
 export interface DetailRow {
+  /** Both in the language of now */
   label: string;
   value: string;
   /** An outside link (Mercury's addresses only) */
@@ -22,11 +24,11 @@ export function mercuryDetailRows(rawJson: string | null): DetailRow[] {
   const f = mercuryFacts(rawJson);
   const ai = mercuryAiDetails(rawJson);
   const rows: DetailRow[] = [];
-  const add = (label: string, value: string | null, extra: Partial<DetailRow> = {}) => {
-    if (value) rows.push({ label, value, ...extra });
+  const add = (label: Label, value: string | null, extra: Partial<DetailRow> = {}) => {
+    if (value) rows.push({ label: say(label), value, ...extra });
   };
   add("交易類型", ai.kind ?? null, { ai: true });
-  if (!f.isTreasury) add("Mercury 狀態", (f.status && MERCURY_STATUS_LABEL[f.status]) ?? f.status);
+  if (!f.isTreasury) add("Mercury 狀態", named(MERCURY_STATUS_LABEL, f.status));
   add("建立時間", fmtDateTime(f.createdAt));
   add("入帳時間", fmtDateTime(f.postedAt));
   if (f.status === "pending") add("預計完成", fmtDateTime(f.estimatedDeliveryDate));
@@ -43,11 +45,11 @@ export function mercuryDetailRows(rawJson: string | null): DetailRow[] {
   add("Mercury 會計科目", ai.gl_code ?? null, { ai: true });
   add("商家類別", ai.merchant_category ?? null, { ai: true });
   add("幣別", ai.currency ?? null, { ai: true });
-  add("外幣換算", f.exchange.map(([k, v]) => `${k}: ${v}`).join("、") || null);
+  add("外幣換算", say(listOf(f.exchange.map(([k, v]) => `${k}: ${v}`))));
   add("支票號碼", f.checkNumber);
   add("相關交易", ai.related ?? null, { ai: true });
-  if (f.attachments.length) add("Mercury 上的附件", f.attachments.join("、"));
-  if (f.missingReceipt) add("收據", "Mercury 標示這筆缺收據");
-  if (f.dashboardLink) add("Mercury", "在 Mercury 開啟", { href: f.dashboardLink });
+  add("Mercury 上的附件", say(listOf(f.attachments)));
+  if (f.missingReceipt) add("收據##一個", say("Mercury 標示這筆缺收據"));
+  if (f.dashboardLink) rows.push({ label: "Mercury", value: say("在 {site} 開啟", { site: "Mercury" }), href: f.dashboardLink });
   return rows;
 }

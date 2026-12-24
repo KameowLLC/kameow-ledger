@@ -1,7 +1,9 @@
-// 每日狀態信：每天排程跑完後寄。預設只在有警示時寄，另外每週一固定寄一封，沒收到信就表示系統可能停了。
+// The daily status mail, sent when the daily schedule has run. By default only when there is a 警示, and every Monday
+// whatever there is, so that no mail means the system may have stopped.
 import { triage, type Severity } from "./alerts";
 import { ownerMailer, renderEmail, siteLink, type MailResult, type Section } from "./email";
 import type { Env } from "./env";
+import { labels, say } from "./i18n";
 import { getSettings, orgName, type Settings } from "./settings";
 import { bizDate, fmtMoney, monthStart, periodOf } from "./lib/util";
 import { buildReport } from "./reports/report";
@@ -10,16 +12,15 @@ import { loadStatus, syncSummary, type StatusEnv } from "./status";
 
 export type EmailMode = Settings["email_mode"];
 
-
 export interface StatusContent {
   subject: string;
   text: string;
   html: string;
-  /** 有未處理的 warning 或 error 警示，值得今天就寄。開了提醒通知信時，提醒事項的警示不算（它們有自己的信） */
+  /** A warning or an error is open, which is worth a mail today. A 提醒事項's 警示 does not count while its own mail is on */
   attention: boolean;
 }
 
-const SEVERITY: Record<Severity, string> = { error: "錯誤", warning: "注意", info: "提醒" };
+const SEVERITY = labels<Severity>({ error: "錯誤", warning: "注意", info: "提醒" });
 
 export async function buildStatus(env: StatusEnv, today: string, siteUrl = ""): Promise<StatusContent> {
   const db = env.DB;
@@ -27,32 +28,32 @@ export async function buildStatus(env: StatusEnv, today: string, siteUrl = ""): 
   const { alerts, review, upcoming, lastSync, backup } = status;
   const { urgent, attention } = triage(alerts, settings.reminder_email);
   const org = orgName(settings);
-  const subject = urgent ? `${org}：${urgent} 件要處理（${today}）` : `${org}：一切正常（${today}）`;
+  const subject = urgent ? say("{org}：{n} 件要處理（{date}）", { org, n: urgent, date: today }) : say("{org}：一切正常（{date}）", { org, date: today });
 
   const sections: Section[] = [];
-  if (alerts.length) sections.push({ title: "需要你處理", lines: alerts.map((a) => `【${SEVERITY[a.severity]}】${a.message}`) });
+  if (alerts.length) sections.push({ title: say("需要你處理"), lines: alerts.map((a) => say("【{severity}】{message}", { severity: SEVERITY[a.severity], message: a.message })) });
   const soon = upcoming.filter((d) => d.due.days <= 60);
-  if (soon.length) sections.push({ title: "近期提醒事項", lines: soon.map((d) => `${d.due_date} ${d.title}（${d.due.text}）`) });
+  if (soon.length) sections.push({ title: say("近期提醒事項"), lines: soon.map((d) => say("{date} {title}（{left}）", { date: d.due_date, title: d.title, left: d.due.text })) });
   sections.push({
-    title: `${periodOf(today)} 本月至今`,
+    title: say("{period} 本月至今", { period: periodOf(today) }),
     lines: [
-      `收入 ${fmtMoney(report.totals.income_cents)}、費用 ${fmtMoney(report.totals.expense_cents)}、淨利 ${fmtMoney(report.totals.net_cents)}`,
-      `待確認 ${review} 筆`,
+      say("收入 {income}、費用 {expenses}、淨利 {net}", { income: fmtMoney(report.totals.income_cents), expenses: fmtMoney(report.totals.expense_cents), net: fmtMoney(report.totals.net_cents) }),
+      say("待確認 {n} 筆", { n: review }),
     ],
   });
   sections.push({
-    title: "系統狀態",
+    title: say("系統狀態"),
     lines: [
-      `上次同步：${syncSummary(lastSync)}`,
-      backup.off ? `備份：${backup.off}` : `上次成功備份：${backup.last ? bizDate(backup.last.at) : "沒有"}`,
+      say("上次同步：{result}", { result: syncSummary(lastSync) }),
+      backup.off ? say("備份：{status}", { status: backup.off }) : backup.last ? say("上次成功備份：{date}", { date: bizDate(backup.last.at) }) : say("還沒有成功的備份"),
     ],
   });
 
-  const { text, html } = renderEmail(sections, { label: "打開帳本", url: siteLink(siteUrl) });
+  const { text, html } = renderEmail(sections, { label: say("打開帳本"), url: siteLink(siteUrl) });
   return { subject, text, html, attention };
 }
 
-/** 依設定決定今天要不要寄。週一一定寄（關閉時除外），讓你知道系統還在跑。 */
+/** Whether the setting has it sent today. Always on a Monday (unless it is off), so the owner knows the system runs. */
 export function shouldSend(mode: EmailMode, attention: boolean, today: string): boolean {
   if (mode === "off") return false;
   if (mode === "daily") return true;
@@ -61,11 +62,11 @@ export function shouldSend(mode: EmailMode, attention: boolean, today: string): 
 }
 
 export interface SendStats extends MailResult<"sent" | "not_configured" | "off" | "nothing_to_report" | "already_sent_today"> {
-  /** 寄的是哪一天的狀態信（懷俄明州時間）；同一天只寄一次就是看這個 */
+  /** The day the mail is about (Wyoming time): it is sent once for each */
   date: string;
 }
 
-/** 寄狀態信。force = 設定頁的測試信：不看設定、不看今天寄過沒。 */
+/** Sends the status mail. `force`: the 設定 page's test mail, whatever the setting says and also when today's was sent. */
 export async function sendStatusEmail(env: Env, today = bizDate(), force = false): Promise<SendStats> {
   const send = ownerMailer(env);
   if (!send) return { sent: false, reason: "not_configured", date: today };

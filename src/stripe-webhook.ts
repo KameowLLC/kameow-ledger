@@ -48,6 +48,6 @@ export async function handleStripeWebhook(env: Env, account: string, body: strin
       return { type: r.type ?? "unknown", txnIds: r.balanceTxns, outcome: r.outcome };
     },
     // The account's name only: never its key
-    failure: (config) => `Stripe webhook for 「${config.name}」`,
+    failure: (config) => `Stripe webhook for "${config.name}"`,
   }, body, signature, nowSec);
 }

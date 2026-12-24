@@ -55,7 +55,7 @@ describe("提案 for 規則: proposing", () => {
     const before = await rules();
     const { tools, proposals } = commandTools(db(), { today: TODAY });
     const add = (over: object) => call(tools, "propose_rule", { ...SAAS, ...over });
-    expect(await add({ payee_value: "" })).toEqual({ error: "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品" });
+    expect(await add({ payee_value: "" })).toEqual({ error: "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或 Stripe 商品" });
     expect(await add({ category_code: "6065" })).toEqual({ error: "分類不存在或已停用" });
     expect(await add({ amount_min_cents: 5000, amount_max_cents: 100 })).toEqual({ error: "金額下限不能大於上限" });
     expect(tools.find((t) => t.name === "propose_rule")!.input.safeParse({ ...SAAS, payee_type: "regex" }).success).toBe(false);
@@ -85,8 +85,8 @@ describe("提案 for 規則: proposing", () => {
     const edit = (input: object) => call(tools, "propose_rule_edit", { id, ...input });
     expect(await edit({ id: "nope", category_code: "6210" })).toEqual({ error: "找不到這條規則" });
     expect(await edit({})).toEqual({ error: "沒有要改的欄位" });
-    expect(await edit({ category_code: "6200", payee_value: "github" })).toEqual({ error: "已經是這樣了" });
-    expect(await edit({ payee_value: "" })).toEqual({ error: "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品" });
+    expect(await edit({ category_code: "6200", payee_value: "github" })).toEqual({ error: "這條規則已經是這樣了" });
+    expect(await edit({ payee_value: "" })).toEqual({ error: "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或 Stripe 商品" });
     expect(await edit({ category_code: "6065" })).toEqual({ error: "分類不存在或已停用" });
     expect(await edit({ category_code: "6210", amount_max_cents: 2000 })).toMatchObject({ ok: true, proposal: "P1", will: "條件改成「對象等於「GITHUB」，且 金額不超過 $20.00」、分類改成 6210 AI 服務" });
     expect(await edit({ payee_type: "contains", auto_confirm: false, priority: 50 })).toMatchObject({ ok: true, proposal: "P2" });
@@ -103,13 +103,13 @@ describe("提案 for 規則: proposing", () => {
     await mapGlCode(db(), "500 - Office", "6060");
     const before = await rules();
     const { tools, proposals } = commandTools(db(), { today: TODAY });
-    expect(await call(tools, "propose_rule_switch", { id, active: true })).toEqual({ error: "已經啟用了" });
+    expect(await call(tools, "propose_rule_switch", { id, active: true })).toEqual({ error: "這條規則已經啟用了" });
     expect(await call(tools, "propose_rule_switch", { id: "nope", active: false })).toEqual({ error: "找不到這條規則" });
     expect(await call(tools, "propose_rule_switch", { id, active: false })).toMatchObject({ ok: true, proposal: "P1", will: "停用「對象等於「GITHUB」 → 6200 軟體與雲端服務」；已經分好的交易不會變" });
 
     const map = (input: object) => call(tools, "propose_gl_mapping", input);
-    expect(await map({ gl_code: "500 - Office", category_code: "6060" })).toEqual({ error: "已經是這樣了" });
-    expect(await map({ gl_code: "700 - Travel", category_code: null })).toEqual({ error: "已經是這樣了" });
+    expect(await map({ gl_code: "500 - Office", category_code: "6060" })).toEqual({ error: "GL code 對照已經是這樣了" });
+    expect(await map({ gl_code: "700 - Travel", category_code: null })).toEqual({ error: "GL code 對照已經是這樣了" });
     expect(await map({ gl_code: "500 - Office", category_code: "6065" })).toEqual({ error: "分類不存在或已停用" });
     expect(await map({ gl_code: " ", category_code: "6060" })).toEqual({ error: "GL code 不對" });
     expect(await map({ gl_code: "500 - office", category_code: "6990" })).toMatchObject({ ok: true, proposal: "P2", will: "GL code「500 - Office」從對照到 6060 辦公費用改成對照到 6990 其他費用", warnings: [] });
@@ -259,8 +259,8 @@ describe("提案 for 規則: the card and its confirmation", () => {
     let card = await html(`/command/${conversationId}`);
     expect(card).toContain("已經有一條條件一樣的規則（分到 6210 AI 服務，優先順序 100），可能重複");
     expect(card).toContain("找不到這條規則，確認時會失敗");
-    expect(card).toContain("已經停用了，確認不會有變更");
-    expect(card).toContain("已經是這樣了，確認不會有變更");
+    expect(card).toContain("這條規則已經停用了，確認不會有變更");
+    expect(card).toContain("GL code 對照已經是這樣了，確認不會有變更");
     await db().prepare("UPDATE categories SET active = 0 WHERE code = '6200'").run();
     card = await html(`/command/${conversationId}`);
     expect(card).toContain("分類不存在或已停用，確認時會失敗");
@@ -271,7 +271,7 @@ describe("提案 for 規則: the card and its confirmation", () => {
     const r2 = await post(`/command/proposals/${edit.id}/confirm`, ruleForm({ ...GITHUB, payee_value: "GITLAB", category_code: "6210" }));
     expect([r2.status, await r2.text()]).toEqual([404, "找不到這條規則"]);
     const r3 = await post(`/command/proposals/${off.id}/confirm`, {});
-    expect([r3.status, await r3.text()]).toEqual([409, "規則已經停用了，沒有變更"]);
+    expect([r3.status, await r3.text()]).toEqual([409, "這條規則已經停用了，沒有變更"]);
     const r4 = await post(`/command/proposals/${map.id}/confirm`, { category_code: "6060" });
     expect([r4.status, await r4.text()]).toEqual([409, "GL code 對照已經是這樣了，沒有變更"]);
     expect(await rules()).toEqual(before);
@@ -312,10 +312,10 @@ describe("提案 for 規則: the card and its confirmation", () => {
     const id = await saveRule(db(), GITHUB);
     const { conversationId, proposals: [p] } = await proposed(["propose_rule_edit", { id, category_code: "6210" }]);
     await saveRule(db(), { ...GITHUB, category_code: "6210" }, id);
-    expect(await html(`/command/${conversationId}`)).toContain("已經是這樣了，確認不會有變更");
+    expect(await html(`/command/${conversationId}`)).toContain("這條規則已經是這樣了，確認不會有變更");
     const before = await rules();
     const res = await post(`/command/proposals/${p.id}/confirm`, ruleForm({ ...GITHUB, category_code: "6210" }));
-    expect([res.status, await res.text()]).toEqual([409, "規則已經是這樣了，沒有變更"]);
+    expect([res.status, await res.text()]).toEqual([409, "這條規則已經是這樣了，沒有變更"]);
     expect(await rules()).toEqual(before);
   });
 

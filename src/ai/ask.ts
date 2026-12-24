@@ -3,7 +3,8 @@
 // prompt and the schema.
 import type { z } from "zod";
 import type { Env } from "../env";
-import { LedgerError } from "../lib/errors";
+import { labels, listOf, msg } from "../i18n";
+import { Failure, LedgerError } from "../lib/errors";
 
 /** One question with a structured answer: a system prompt, one user message, and the shape the answer must have. */
 export interface Ask<T> {
@@ -43,13 +44,13 @@ export interface PrimaryAi {
 export const modelIn = (env: Env, p: PrimaryAi): string => env[p.model.variable] || p.model.default;
 
 /** The errors an answer can end in, worded once for every adapter and every page that shows them. */
-export const AI_FAILED = {
+export const AI_FAILED = labels({
   refusal: "AI 拒絕回答這個請求",
   truncated: "AI 的回答太長被截斷了",
   malformed: "AI 回傳的內容不完整",
   /** The request was tried twice and neither answered in time */
   timeout: "AI 太久沒有回應",
-} as const;
+});
 
 /** An answer that came back but cannot be used; `why` lets a caller add what the owner can do about it. */
 export class AiFailedError extends LedgerError {
@@ -69,7 +70,8 @@ const ERROR_CODE = /^[\w.-]{1,60}$/;
  * that does not read as one is left out for the same reason.
  */
 export function httpFailed(provider: Pick<PrimaryAi, "name">, status: number, ...codes: unknown[]): Error {
-  const named = codes.filter((c) => typeof c === "string" && ERROR_CODE.test(c));
-  return new Error(`${provider.name} 回應 HTTP ${status}${named.length ? `（${named.join("，")}）` : ""}`);
+  const why = codes.filter((c): c is string => typeof c === "string" && ERROR_CODE.test(c));
+  const says = msg("{name} 回應 HTTP {status}", { name: provider.name, status });
+  return new Failure(why.length ? msg("{name}（{note}）", { name: says, note: listOf(why) }) : says);
 }
-export const missingKey = (name: string) => new LedgerError(`沒有設定 ${name}`);
+export const missingKey = (name: string) => new LedgerError(msg("沒有設定 {name}", { name }));

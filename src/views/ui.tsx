@@ -2,14 +2,16 @@ import type { Child, FC } from "hono/jsx";
 import { APP_NAME, type Theme } from "../settings";
 import type { Category } from "../categories";
 import { UNCATEGORIZED } from "../category-roles";
+import { reasonInWords } from "../ledger/provenance";
 import type { TxnRowData } from "../ledger/query";
 import { txnActions, txnShown, type Txn } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
+import { LANGS, dots, lang, say, type Label, type Lang } from "../i18n";
 import { REVIEW_LABEL, STATUS_LABEL } from "../labels";
 import { fmtMoney } from "../lib/util";
-import { Reason, SEND_TEXTS, Send } from "./send";
+import { Reason, Send, sendTexts } from "./send";
 
-// 線條圖示（24×24、stroke = currentColor）
+// Line icons (24×24, stroke = currentColor)
 const ICONS: Record<string, string> = {
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
   list: "M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01",
@@ -22,6 +24,7 @@ const ICONS: Record<string, string> = {
   reconcile: "M3 7h5l7 10h6M3 17h5l2.5-3.5M15 7h6M18 4l3 3-3 3M18 14l3 3-3 3",
   bank: "M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18",
   history: "M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
   spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
   gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z",
 };
@@ -33,7 +36,7 @@ export const Icon: FC<{ name: string }> = ({ name }) => (
 );
 
 // Sidebar groups: [path, label, icon]. Every entry is a page that exists.
-const NAV: [string, string, string][][] = [
+const NAV: [string, Label, string][][] = [
   [
     ["/", "總覽", "home"],
     ["/command", "AI 指令", "spark"],
@@ -57,46 +60,62 @@ const NAV: [string, string, string][][] = [
   ],
 ];
 
+/**
+ * The language of every page, and of the mails (設定's language), on every page. Each language is by its own name, so it
+ * can be found from a page in one the owner cannot read.
+ */
+const LanguageSwitch: FC = () => (
+  <Send to="/language" on="change" class="lang">
+    <Icon name="globe" />
+    <select name="language" aria-label={say("語言")}>
+      {(Object.keys(LANGS) as Lang[]).map((l) => <option value={l} lang={l} selected={l === lang()}>{LANGS[l]}</option>)}
+    </select>
+  </Send>
+);
+
 /** `envName` marks every page of an environment that has a name (staging); `sandbox`: its 交易 are the Mercury sandbox's. */
 export const Layout: FC<{ title: string; path: string; company?: string; theme?: Theme; envName?: string; sandbox?: boolean; children?: Child }> = ({ title, path, company, theme = "system", envName, sandbox, children }) => {
   const envTag = envName?.trim();
   const org = company?.trim() || APP_NAME;
   return (
-    <html lang="zh-Hant" data-theme={theme === "system" ? undefined : theme}>
+    <html lang={lang()} data-theme={theme === "system" ? undefined : theme}>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
         <meta name="color-scheme" content={theme === "system" ? "light dark" : theme} />
-        <title>{envTag ? `[${envTag}] ` : ""}{title}｜{org}</title>
+        <title>{envTag ? `[${envTag}] ` : ""}{say("{title}｜{org}", { title, org })}</title>
         <link rel="stylesheet" href="/style.css" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <script src="/htmx.min.js" defer></script>
         <script src="/app.js" defer></script>
       </head>
-      <body {...SEND_TEXTS}>
+      <body {...sendTexts()}>
         <div class="shell">
           <aside class="side">
             <div class="side-in">
-              <a class="org" href="/" title={org === APP_NAME ? APP_NAME : `${org}・${APP_NAME}`}>
-                <span class="org-name">{org}</span>
-              </a>
-              {envTag && <div class="env-tag" title={sandbox ? "資料來自 Mercury 沙盒，不是正式帳本" : undefined}>{envTag}</div>}
-              <nav aria-label="主選單">
-                {NAV.map((group) => (
-                  <div class="nav-group">
-                    {group.map(([href, label, icon]) => {
-                      const on = href === "/" ? path === "/" : path.startsWith(href);
-                      return (
-                        <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>
-                          <Icon name={icon} />
-                          <span>{label}</span>
-                        </a>
-                      );
-                    })}
-                  </div>
-                ))}
-              </nav>
+              <div class="side-pages">
+                <a class="org" href="/" title={org === APP_NAME ? APP_NAME : dots(org, APP_NAME)}>
+                  <span class="org-name">{org}</span>
+                </a>
+                {envTag && <div class="env-tag" title={sandbox ? say("資料來自 Mercury 沙盒，不是正式帳本") : undefined}>{envTag}</div>}
+                <nav aria-label={say("主選單")}>
+                  {NAV.map((group) => (
+                    <div class="nav-group">
+                      {group.map(([href, label, icon]) => {
+                        const on = href === "/" ? path === "/" : path.startsWith(href);
+                        return (
+                          <a href={href} class={on ? "on" : ""} aria-current={on ? "page" : undefined}>
+                            <Icon name={icon} />
+                            <span>{say(label)}</span>
+                          </a>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </nav>
+              </div>
+              <LanguageSwitch />
             </div>
           </aside>
           <main>{children}</main>
@@ -106,7 +125,7 @@ export const Layout: FC<{ title: string; path: string; company?: string; theme?:
   );
 };
 
-/** 頁首：左邊標題和副標，右邊操作按鈕。 */
+/** The head of a page: its title and a line under it on the left, its buttons on the right. */
 export const PageHead: FC<{ title: Child; sub?: Child; back?: [string, string]; children?: Child }> = ({ title, sub, back, children }) => (
   <div class="ph">
     <div class="ph-text">
@@ -118,7 +137,7 @@ export const PageHead: FC<{ title: Child; sub?: Child; back?: [string, string]; 
   </div>
 );
 
-/** 開啟彈出視窗的按鈕（放在 PageHead 右上角）。 */
+/** The button that opens a dialog (in the PageHead, on the right). */
 export const OpenDialog: FC<{ target: string; ghost?: boolean; children?: Child }> = ({ target, ghost, children }) => (
   <button type="button" class={ghost ? "ghost" : undefined} data-open={target} aria-haspopup="dialog">{children}</button>
 );
@@ -128,17 +147,17 @@ export const OpenDialog: FC<{ target: string; ghost?: boolean; children?: Child 
  * refused stands under its title. `open`: it opens with the page (a 「新增」 link on another page). `also`: a button
  * beside its own, at the foot's other end (刪除這條規則). `shown`: what an 編輯 dialog starts from (`Send`).
  */
-export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; also?: Child; shown?: Record<string, unknown>; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, also, shown, children }) => (
+export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; also?: Child; shown?: Record<string, unknown>; children?: Child }> = ({ id, title, action, submit = say("新增"), open, replace, also, shown, children }) => (
   <dialog id={id} class="modal" aria-labelledby={`${id}-title`} data-autoopen={open ? "1" : undefined}>
     <Send to={action} replace={replace} shown={shown}>
       <div class="modal-head">
         <h2 id={`${id}-title`}>{title}</h2>
-        <button type="button" class="ghost modal-x" data-close aria-label="關閉">×</button>
+        <button type="button" class="ghost modal-x" data-close aria-label={say("關閉")}>×</button>
       </div>
       <Reason />
       <div class="modal-body">{children}</div>
       <div class="modal-foot">
-        <button type="button" class="ghost" data-close>取消</button>
+        <button type="button" class="ghost" data-close>{say("取消")}</button>
         <button type="submit">{submit}</button>
         {also && <div class="modal-also">{also}</div>}
       </div>
@@ -185,10 +204,10 @@ export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; 
 
 export const StatusChips: FC<{ t: Txn }> = ({ t }) => (
   <>
-    {t.status !== "posted" ? <span class="chip">{STATUS_LABEL[t.status]}</span>
-      : t.review_status === "needs_review" ? <a class="chip warn" href={`/review?first=${t.id}`} title="到待確認頁處理">{REVIEW_LABEL.needs_review}</a>
-      : <span class={t.review_status === "confirmed" ? "chip ok" : "chip"}>{REVIEW_LABEL[t.review_status]}</span>}
-    {t.adjusts_txn_id && <span class="chip">調整</span>}
+    {t.status !== "posted" ? <span class="chip">{say(STATUS_LABEL[t.status])}</span>
+      : t.review_status === "needs_review" ? <a class="chip warn" href={`/review?first=${t.id}`} title={say("到待確認頁處理")}>{say(REVIEW_LABEL.needs_review)}</a>
+      : <span class={t.review_status === "confirmed" ? "chip ok" : "chip"}>{say(REVIEW_LABEL[t.review_status])}</span>}
+    {t.adjusts_txn_id && <span class="chip">{say("調整")}</span>}
   </>
 );
 
@@ -197,25 +216,25 @@ export const TxnRow: FC<{ t: TxnRowData; cats: Category[] }> = ({ t, cats }) => 
   <tr id={`t-${t.id}`}>
     <td class="small" style="white-space:nowrap">{t.txn_date}</td>
     <td>
-      <a href={`/transactions/${t.id}`}>{t.payee_raw || "（無對象）"}</a>
-      <div class="muted small">{t.account_name}{t.description && `・${t.description}`}</div>
+      <a href={`/transactions/${t.id}`}>{t.payee_raw || say("（無對象）")}</a>
+      <div class="muted small">{dots(t.account_name, t.description)}</div>
     </td>
     <td>
       {txnActions(t).edit ? (
         <Send to={`/transactions/${t.id}/category`} replace={`#t-${t.id}`} on="change" shown={txnShown(t)}>
-          <CategorySelect id={`t-${t.id}-category`} cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "aria-label": "分類" }} />
+          <CategorySelect id={`t-${t.id}-category`} cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "aria-label": say("分類") }} />
         </Send>
       ) : (
         <span class="small">
           {t.category_code} {cats.find((c) => c.code === t.category_code)?.name}
-          {t.effective_category_code !== t.category_code && <span class="muted">（已調整為 {t.effective_category_code}）</span>}
+          {t.effective_category_code !== t.category_code && <span class="muted">{say("（已調整為 {code}）", { code: t.effective_category_code })}</span>}
         </span>
       )}
     </td>
     <td>
       <StatusChips t={t} />
-      {!!t.locked && t.status === "posted" && <span class="chip">已關帳</span>}
-      {t.receipts > 0 && <span class="chip">收據 {t.receipts}</span>}
+      {!!t.locked && t.status === "posted" && <span class="chip">{say("已關帳")}</span>}
+      {t.receipts > 0 && <span class="chip">{say("收據 {n}", { n: t.receipts })}</span>}
     </td>
     <td class="num amt"><Money cents={t.amount_cents} signed /></td>
   </tr>
@@ -239,13 +258,13 @@ export const Field: FC<{ label: string; id: string; children?: Child }> = ({ lab
  * 待確認 card); without it, 交易明細 reloads.
  */
 export const ReclassifyDialog: FC<{ t: TxnRowData; replace?: string }> = ({ t, replace }) => (
-  <Dialog id={`ai-${t.id}`} title="請 AI 重新分類" action={`/transactions/${t.id}/reclassify`} submit="重新分類" replace={replace}>
+  <Dialog id={`ai-${t.id}`} title={say("請 AI 重新分類")} action={`/transactions/${t.id}/reclassify`} submit={say("重新分類")} replace={replace}>
     <p class="small muted" style="margin-top:0">
-      {t.payee_raw || "（無對象）"}・{fmtMoney(t.amount_cents)}・{t.txn_date}
-      {t.ai_reason && <><br />目前 AI：{t.ai_reason}</>}
+      {dots(t.payee_raw || say("（無對象）"), fmtMoney(t.amount_cents), t.txn_date)}
+      {t.ai_reason && <><br />{reasonInWords(t, { before: true })}</>}
     </p>
-    <Field label="給 AI 的補充說明（選填）" id={`ai-${t.id}-hint`}>
-      <textarea id={`ai-${t.id}-hint`} name="hint" rows={3} maxlength={HINT_MAX} placeholder="例如：這是換匯手續費；這是付給會計師的年費"></textarea>
+    <Field label={say("給 AI 的補充說明（選填）")} id={`ai-${t.id}-hint`}>
+      <textarea id={`ai-${t.id}-hint`} name="hint" rows={3} maxlength={HINT_MAX} placeholder={say("例如：這是換匯手續費；這是付給會計師的年費")}></textarea>
     </Field>
     {!replace && <input type="hidden" name="from" value="detail" />}
   </Dialog>

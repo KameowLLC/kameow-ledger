@@ -7,6 +7,7 @@
 // 提醒事項 keeps one, the owner turned one down) is the 提醒事項 module's (src/deadlines.ts).
 import { payeeSummary, type PayeeSummary } from "./ai-view";
 import { addMonths, renewalSkips, type DeadlineCategory, type RENEWAL_REPEATS } from "./deadlines";
+import { say } from "./i18n";
 import { fmtMoney } from "./lib/util";
 import { payeeHistory, type PayeeHistory } from "./reports/subscriptions";
 
@@ -76,7 +77,7 @@ export async function renewalReminder(db: D1Database, j: RenewalJudgement, today
       due_date: nextDueAfter(last.date, j.repeat_months, today),
       repeat_months: j.repeat_months,
       category: j.category,
-      note: `上次 ${last.date} 扣 ${fmtMoney(last.cents)}；近 13 個月 ${h.charges.length} 筆，${amount}`,
+      note: say("上次 {date} 扣 {last}；近 13 個月 {n} 筆，{amounts}", { date: last.date, last: fmtMoney(last.cents), n: h.charges.length, amounts: amount }),
       payee_norm: h.payee,
     },
   };

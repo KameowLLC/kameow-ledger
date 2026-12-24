@@ -2,6 +2,7 @@ import { conditionEnded, conditionHolds, conditionHoldsOnlyFor } from "../alerts
 import { bookBalanceSql, readToBalanceSql } from "./accounts";
 import { INTERNAL_TRANSFER } from "../category-roles";
 import { nearPayout, payoutArrivalDay } from "../classify/stripe-deposit";
+import { kept, msg, said, type Message } from "../i18n";
 import { addDays, bizDate, fmtMoney, nowIso } from "../lib/util";
 import { countedNow } from "./readings";
 import type { Txn } from "./write";
@@ -75,10 +76,10 @@ export async function pairTransfers(db: D1Database, today = bizDate()): Promise<
   // Still unmatched after 7 days. Every other transfer_unmatched 警示 ends here: its transaction was paired,
   // recategorized or voided.
   const cutoff = addDays(today, -7);
-  const unmatched = new Map<string, string>();
+  const unmatched = new Map<string, Message>();
   for (const t of open) {
     if (used.has(t.id) || t.txn_date > cutoff) continue;
-    unmatched.set(t.id, `${t.txn_date} 的內部轉帳 ${fmtMoney(t.amount_cents)} 超過 7 天沒有配到另一邊。如果對方不是公司自己的帳戶，請改分類。`);
+    unmatched.set(t.id, msg("{date} 的內部轉帳 {amount} 超過 7 天沒有配到另一邊。如果對方不是公司自己的帳戶，請改分類。", { date: t.txn_date, amount: fmtMoney(t.amount_cents) }));
   }
   await conditionHoldsOnlyFor(db, "transfer_unmatched", unmatched);
   return { paired, unmatched: unmatched.size };
@@ -118,7 +119,10 @@ const RECONCILED_ACCOUNTS = "a.kind = 'bank' AND a.active = 1";
  * account), the bank's latest reported balance, and what comparing them says now. The close check and the pages read
  * this; reconcileBalances stores it as the day's row of daily_balances.
  */
-export async function bookBalances(db: D1Database): Promise<BalanceRow[]> {
+export const bookBalances = async (db: D1Database): Promise<BalanceRow[]> => (await balancesAsKept(db)).map((r) => ({ ...r, name: said(r.name) }));
+
+/** The same rows, each account's name as the database has it. */
+async function balancesAsKept(db: D1Database): Promise<BalanceRow[]> {
   const { results } = await db
     .prepare(
       `SELECT r.account_id, r.name, r.subtype, r.book_cents, r.source_cents, r.source_balance_at,
@@ -140,7 +144,7 @@ export async function bookBalances(db: D1Database): Promise<BalanceRow[]> {
  * not be read: a 交易 the webhook recorded meanwhile is not in the balance from before. Returns the accounts it checked.
  */
 export async function reconcileBalances(db: D1Database, today = bizDate(), since = ""): Promise<BalanceRow[]> {
-  const rows = (await bookBalances(db)).filter((r) => r.result !== "unread" && (r.source_balance_at ?? "") >= since);
+  const rows = (await balancesAsKept(db)).filter((r) => r.result !== "unread" && (r.source_balance_at ?? "") >= since);
   for (const r of rows) {
     await db
       .prepare(
@@ -153,8 +157,10 @@ export async function reconcileBalances(db: D1Database, today = bizDate(), since
       await conditionEnded(db, "balance_mismatch", r.account_id);
     } else if (r.result === "mismatched") {
       const bank = r.source_cents!;
-      await conditionHolds(db, "balance_mismatch", r.account_id,
-        `${r.name} 餘額不一致：帳上 ${fmtMoney(r.book_cents)}，銀行 ${fmtMoney(bank)}，差 ${fmtMoney(r.book_cents - bank)}。最後一次一致是 ${r.last_matched ?? "從未一致"}。`);
+      const says = { account: kept(r.name), book: fmtMoney(r.book_cents), bank: fmtMoney(bank), difference: fmtMoney(r.book_cents - bank) };
+      await conditionHolds(db, "balance_mismatch", r.account_id, r.last_matched
+        ? msg("{account} 餘額不一致：帳上 {book}，銀行 {bank}，差 {difference}。最後一次一致是 {date}。", { ...says, date: r.last_matched })
+        : msg("{account} 餘額不一致：帳上 {book}，銀行 {bank}，差 {difference}。從未一致過。", says));
     }
   }
   return rows;

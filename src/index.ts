@@ -7,7 +7,7 @@ export { CommandWorkflow } from "./command/workflow";
 
 export default {
   fetch: app.fetch,
-  // 每天一次（見 wrangler.jsonc 的 cron）：補抓、分類、配對、核對，最後備份。
+  // Once a day (the cron in wrangler.jsonc)
   async scheduled(_ctrl: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runDaily(env));
   },

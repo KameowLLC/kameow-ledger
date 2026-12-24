@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Category } from "../src/categories";
 import { CARD_FIELDS, PROPOSAL_KINDS, type Proposal, type ProposalKind, type ProposalNow, type ProposalRow } from "../src/command/proposals";
+import { say } from "../src/i18n";
 import { ProposalCard } from "../src/pages/command";
 
 const cats = [
@@ -63,7 +64,7 @@ describe("提案 cards", () => {
       txn_reclassify: "請 AI 重新分類 2026-03-10 Example Host -$24.00",
       receipt: "附收據 檔案 1 → 2026-03-10 Example Host -$24.00",
     });
-    for (const [kind, title] of Object.entries(titles)) expect(title, kind).toContain(PROPOSAL_KINDS[kind as ProposalKind].name);
+    for (const [kind, title] of Object.entries(titles)) expect(title, kind).toContain(say(PROPOSAL_KINDS[kind as ProposalKind].name));
   });
 
   it("an open card is its kind's body in the one shell: title, the fields its confirmation reads, warnings, its button and 不要", async () => {

@@ -6,6 +6,7 @@
 // recordHit counts it. What each condition is: src/rule-conditions.ts.
 import { UNCATEGORIZED } from "./category-roles";
 import { reapplyRules } from "./classify/engine";
+import type { Label } from "./i18n";
 import { asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith } from "./lib/audit";
 import { LedgerError, allOf } from "./lib/errors";
 import { numberField, pickField, readForm, readParts, type Form } from "./lib/form";
@@ -118,7 +119,7 @@ const HOLDS = [...COLS, "active"] as const satisfies (keyof Rule)[];
  * with nothing written when the 規則 changed since it was read or since the owner saw it (`decidedOn`), and, with
  * statements of the caller's, when nothing changes. Returns whether it changed the 規則.
  */
-async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit: { action: "update" | "activate" | "deactivate"; from?: string }, opts: CommitWith): Promise<boolean> {
+async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit: { action: "update" | "activate" | "deactivate"; from?: Label }, opts: CommitWith): Promise<boolean> {
   const g = asReadChange(db, { entity: "rule", id: old.id, read: old, holds: HOLDS, next, audit: { actor: "user", action: audit.action, ...(audit.from ? { after: { from: audit.from } } : {}) } });
   return (await commitChange(db, g, { ...opts, refuseMeanwhile: true })) === "changed";
 }
@@ -159,7 +160,7 @@ export async function removeRule(db: D1Database, id: string, opts: CommitWith = 
  * 交易 awaiting confirmation, and is refused while its 會計科目 is one it cannot use (turned off since, or 待分類); turning
  * it off leaves the 交易 it filed as they are. Held as `changeRule` holds it.
  */
-export async function setRuleActive(db: D1Database, id: string, active: boolean, from?: string, opts: CommitWith = {}): Promise<boolean> {
+export async function setRuleActive(db: D1Database, id: string, active: boolean, from?: Label, opts: CommitWith = {}): Promise<boolean> {
   const old = await mustGet(db, id);
   const problem = active ? await switchOnProblem(db, old) : null;
   if (problem) throw problem;
@@ -233,7 +234,7 @@ async function findSingle(db: D1Database, is: (r: Rule) => boolean, column: "gl_
  * Points the 規則 findSingle found at draft's 會計科目, or creates draft when there is none; false when it points there
  * already. The 規則 found is changed only if it is still as it was read: refused (409) with nothing written otherwise.
  */
-async function upsertSingle(db: D1Database, existing: Rule | null, draft: RuleInput, from: string, opts: CommitWith = {}): Promise<boolean> {
+async function upsertSingle(db: D1Database, existing: Rule | null, draft: RuleInput, from: Label, opts: CommitWith = {}): Promise<boolean> {
   if (existing) {
     if (existing.category_code === draft.category_code) return false;
     await changeRule(db, existing, { category_code: draft.category_code }, { action: "update", from }, opts);
@@ -277,7 +278,7 @@ export async function upsertPayeeRule(db: D1Database, payeeNorm: string | null, 
   await upsertSingle(db, cur, { ...NO_CONDITIONS, payee_type: "equals", payee_value: payeeNorm, priority: 100, category_code: code, auto_confirm: 1 }, "待確認頁");
 }
 
-/** 用這個科目的啟用中規則（停用科目前檢查）。 */
+/** The active 規則 that file under this 會計科目 (checked before it is turned off). */
 export const activeRulesUsing = async (db: D1Database, code: string) =>
   (await db.prepare("SELECT * FROM rules WHERE category_code = ? AND active = 1").bind(code).all<Rule>()).results;
 

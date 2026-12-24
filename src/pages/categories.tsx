@@ -2,9 +2,10 @@
 // the AI classifies by), its normal side, its IRS 對應 and how many 交易 use it; editing one in place, and adding one in a dialog.
 import type { FC } from "hono/jsx";
 import {
-  COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, getCategory, newCategoryFromForm, normalSide,
-  postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
+  COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, categoryShown, createCategory, deactivationBlocker, editOf, getCategories, getCategory, newCategoryFromForm, normalSide,
+  postedCountByCategory, updateCategory, type Category, type CategoryEdit, type CategoryInWords, type NewKind,
 } from "../categories";
+import { labels, lang, say, type Label } from "../i18n";
 import { KIND_LABEL } from "../labels";
 import { shownBy } from "../lib/audit";
 import { LedgerError } from "../lib/errors";
@@ -13,17 +14,17 @@ import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
 // The page's tabs: [query value, name, the types it holds]
-const COA_TABS: [string, string, Category["kind"][]][] = [
+const COA_TABS: [string, Label, Category["kind"][]][] = [
   ["asset", "資產", ["asset"]],
   ["equity", "權益", ["equity"]],
   ["income", "收入", ["income"]],
   ["expense", "費用", ["expense"]],
   ["other", "其他", ["transfer", "suspense"]],
 ];
-const SIDE_LABEL = { debit: "借方", credit: "貸方" } as const;
+const SIDE_LABEL = labels({ debit: "借方", credit: "貸方" });
 
 export interface CategoriesPage {
-  cats: Category[];
+  cats: CategoryInWords[];
   /** 已入帳 交易 per 會計科目 */
   used: Awaited<ReturnType<typeof postedCountByCategory>>;
 }
@@ -39,10 +40,10 @@ export async function loadCategories(db: D1Database): Promise<CategoriesPage> {
  */
 export const NewCoaFields: FC<{ id: string; type?: NewKind; code?: string }> = ({ id, type, code }) => (
   <div class="row">
-    <Field label="類型" id={`${id}-kind`}>
-      <select id={`${id}-kind`} name="kind">{Object.entries(NEW_KINDS).map(([v, k]) => <option value={v} selected={v === type}>{k.label}（代碼{k.hint}）</option>)}</select>
+    <Field label={say("類型")} id={`${id}-kind`}>
+      <select id={`${id}-kind`} name="kind">{Object.entries(NEW_KINDS).map(([v, k]) => <option value={v} selected={v === type}>{say("{label}（代碼{hint}）", { label: k.label, hint: k.hint })}</option>)}</select>
     </Field>
-    <Field label="代碼（4 位數）" id={`${id}-code`}><input id={`${id}-code`} type="text" name="code" value={code} required pattern="\d{4}" maxlength={4} inputmode="numeric" /></Field>
+    <Field label={say("代碼（4 位數）")} id={`${id}-code`}><input id={`${id}-code`} type="text" name="code" value={code} required pattern="\d{4}" maxlength={4} inputmode="numeric" /></Field>
   </div>
 );
 
@@ -55,24 +56,25 @@ export const NewCoaFields: FC<{ id: string; type?: NewKind; code?: string }> = (
 export const CoaFields: FC<{ id: string; e?: CategoryEdit; active?: { locked: boolean }; narrow?: boolean }> = ({ id, e, active, narrow }) => {
   const more = (
     <>
-      <Field label={`${F.irs_ref.label}（選填）`} id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} {...F.irs_ref.input} /></Field>
-      <Field label={`${F.sort_order.label}（小的在前）`} id={`${id}-sort_order`}>
+      <Field label={say("{label}（選填）", { label: F.irs_ref.label })} id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} {...F.irs_ref.input} /></Field>
+      <Field label={say("{label}（小的在前）", { label: F.sort_order.label })} id={`${id}-sort_order`}>
         <input id={`${id}-sort_order`} name="sort_order" value={String(e?.sort_order ?? NEW_SORT_ORDER)} {...F.sort_order.input} />
       </Field>
     </>
   );
   return (
     <>
-      <Field label={F.name.label} id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} {...F.name.input} /></Field>
-      <Field label={`${F.description.label}（AI 會照這個分類）`} id={`${id}-description`}>
+      <input type="hidden" name="drawn_in" value={lang()} />
+      <Field label={say(F.name.label)} id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} {...F.name.input} /></Field>
+      <Field label={say("{label}（AI 會照這個分類）", { label: F.description.label })} id={`${id}-description`}>
         <textarea id={`${id}-description`} name="description" rows={3} {...F.description.input}>{e?.description}</textarea>
       </Field>
       {narrow ? more : <div class="row">{more}</div>}
-      <div class="field"><label><input type="checkbox" name="always_review" value="1" checked={!!e?.always_review} /> 一律人工確認</label></div>
+      <div class="field"><label><input type="checkbox" name="always_review" value="1" checked={!!e?.always_review} /> {say("一律人工確認")}</label></div>
       {active && (
         <div class="field">
-          <label><input type="checkbox" name="active" value="1" checked={!!e?.active} disabled={active.locked} /> 啟用</label>
-          {active.locked && <><input type="hidden" name="active" value="1" /><span class="small muted">系統或 Form 5472 會用到，不能停用</span></>}
+          <label><input type="checkbox" name="active" value="1" checked={!!e?.active} disabled={active.locked} /> {say("啟用##狀態")}</label>
+          {active.locked && <><input type="hidden" name="active" value="1" /><span class="small muted">{say("系統或 Form 5472 會用到，不能停用")}</span></>}
         </div>
       )}
     </>
@@ -91,50 +93,50 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
   };
   return (
     <>
-      <PageHead title="會計科目" sub="每筆交易都會記到一個科目，報表從這裡加總。說明文字會送給 AI 當分類依據，寫清楚哪些交易該歸這個科目。代碼和類型建立後不能改；不用的科目請停用，舊交易會保留原科目。">
-        <OpenDialog target="dlg-cat">＋ 新增科目</OpenDialog>
+      <PageHead title={say("會計科目")} sub={say("每筆交易都會記到一個科目，報表從這裡加總。說明文字會送給 AI 當分類依據，寫清楚哪些交易該歸這個科目。代碼和類型建立後不能改；不用的科目請停用，舊交易會保留原科目。")}>
+        <OpenDialog target="dlg-cat">{say("＋ 新增科目")}</OpenDialog>
       </PageHead>
-      <Dialog id="dlg-cat" title="新增科目" action="/categories" open={openNew}>
+      <Dialog id="dlg-cat" title={say("新增科目")} action="/categories" open={openNew}>
         <NewCoaFields id="cat-new" />
         <CoaFields id="cat-new" />
       </Dialog>
       <div class="toolbar">
-        <Tabs label="科目的類型" items={[
-          [href(), `全部 ${cats.length}`, !tab],
-          ...COA_TABS.map(([key, label, kinds]): [string, string, boolean] => [href(key), `${label} ${cats.filter((k) => kinds.includes(k.kind)).length}`, tab?.[0] === key]),
+        <Tabs label={say("科目的類型")} items={[
+          [href(), say("全部 {n}", { n: cats.length }), !tab],
+          ...COA_TABS.map(([key, label, kinds]): [string, string, boolean] => [href(key), `${say(label)} ${cats.filter((k) => kinds.includes(k.kind)).length}`, tab?.[0] === key]),
         ]} />
         {/* A 停用 會計科目 is off the list until asked for: here it is found again and switched back on */}
         {off > 0 && (
           <form method="get" class="small">
             {tab && <input type="hidden" name="kind" value={tab[0]} />}
-            <label><input type="checkbox" name="inactive" value="1" checked={inactive} data-autosubmit /> 顯示停用的科目（{off}）</label>
+            <label><input type="checkbox" name="inactive" value="1" checked={inactive} data-autosubmit /> {say("顯示停用的科目（{n}）", { n: off })}</label>
           </form>
         )}
       </div>
       <div class="tablewrap">
         <table class="cards">
-          <thead><tr><th>科目</th><th>類型</th><th title="這個科目的餘額正常在借方還是貸方">借／貸</th><th>IRS 對應</th><th class="num">交易</th><th></th></tr></thead>
+          <thead><tr><th>{say("科目")}</th><th>{say("類型")}</th><th title={say("這個科目的餘額正常在借方還是貸方")}>{say("借／貸")}</th><th>{say("IRS 對應")}</th><th class="num">{say("交易")}</th><th></th></tr></thead>
           <tbody>
-            {shown.length === 0 && <tr><td colspan={6} class="muted">這個類型還沒有科目。</td></tr>}
+            {shown.length === 0 && <tr><td colspan={6} class="muted">{say("這個類型還沒有科目。")}</td></tr>}
             {shown.map((k) => {
               const side = normalSide(k);
               const locked = !!deactivationBlocker(k);
               return (
                 <tr id={`cat-${k.code}`} class={k.active ? undefined : "off"}>
                   <td>
-                    <strong>{k.code} {k.name}</strong>{!k.active && <span class="chip">停用</span>}{!!k.always_review && <span class="chip">一律人工確認</span>}
+                    <strong>{k.code} {k.name}</strong>{!k.active && <span class="chip">{say("停用##狀態")}</span>}{!!k.always_review && <span class="chip">{say("一律人工確認")}</span>}
                     <div class="small muted">{k.description}</div>
                   </td>
-                  <td class="small" style="white-space:nowrap">{KIND_LABEL[k.kind]}</td>
-                  <td class="small" style="white-space:nowrap">{side ? SIDE_LABEL[side] : <span class="muted" title="內部轉帳、待分類和市值變動沒有固定方向">—</span>}</td>
+                  <td class="small" style="white-space:nowrap">{say(KIND_LABEL[k.kind])}</td>
+                  <td class="small" style="white-space:nowrap">{side ? say(SIDE_LABEL[side]) : <span class="muted" title={say("內部轉帳、待分類和市值變動沒有固定方向")}>—</span>}</td>
                   <td class="small">{k.irs_ref || <span class="muted">—</span>}</td>
-                  <td class="small num">{used.get(k.code) ?? 0} 筆</td>
+                  <td class="small num">{say("{n} 筆", { n: used.get(k.code) ?? 0 })}</td>
                   <td>
                     <details>
-                      <summary class="small" style="white-space:nowrap">編輯</summary>
-                      <Send to={`/categories/${k.code}`} shown={{ ...editOf(k) }} style="min-width:260px;margin-top:8px">
+                      <summary class="small" style="white-space:nowrap">{say("編輯")}</summary>
+                      <Send to={`/categories/${k.code}`} shown={categoryShown(k)} style="min-width:260px;margin-top:8px">
                         <CoaFields id={`cat-${k.code}`} e={editOf(k)} active={{ locked: locked && !!k.active }} narrow />
-                        <button type="submit">儲存</button>
+                        <button type="submit">{say("儲存")}</button>
                       </Send>
                     </details>
                   </td>
@@ -145,7 +147,7 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
         </table>
       </div>
 
-      <p class="small muted">借方：資產和費用增加記借方；貸方：權益和收入增加記貸方。股東提領、代墊款還款、退款與折讓是抵減科目，方向相反。</p>
+      <p class="small muted">{say("借方：資產和費用增加記借方；貸方：權益和收入增加記貸方。股東提領、代墊款還款、退款與折讓是抵減科目，方向相反。")}</p>
 
     </>
   );
@@ -154,7 +156,7 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
 export const categoriesRoutes = pageRoutes();
 
 categoriesRoutes.get("/categories", async (c) =>
-  page(c, "會計科目", <CategoriesView {...await loadCategories(c.env.DB)} kind={c.req.query("kind")} inactive={c.req.query("inactive") === "1"} openNew={c.req.query("new") === "1"} />),
+  page(c, say("會計科目"), <CategoriesView {...await loadCategories(c.env.DB)} kind={c.req.query("kind")} inactive={c.req.query("inactive") === "1"} openNew={c.req.query("new") === "1"} />),
 );
 
 /** Where a 會計科目 is on the page: the 停用 ones are off the list until asked for */

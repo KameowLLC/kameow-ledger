@@ -13,7 +13,8 @@ import { listAccounts } from "./ledger/accounts";
 import { isLocked, unclosedPeriods } from "./ledger/periods";
 import { postedBetween } from "./ledger/query";
 import { getSettings, orgName } from "./settings";
-import { LedgerError } from "./lib/errors";
+import { cut, listOf, msg, say, type Value } from "./i18n";
+import { LedgerError, saidBy } from "./lib/errors";
 import { fmtMoney } from "./lib/util";
 import { ownerCsvRows, pnlCsvRows, toCsv, txnCsvRows } from "./reports/csv";
 import { monthRange, reportLink } from "./reports/period";
@@ -27,11 +28,11 @@ export interface ArchiveMail {
 }
 
 const pnlLines = (r: Report) => [
-  `收入 ${fmtMoney(r.totals.income_cents)}、費用 ${fmtMoney(r.totals.expense_cents)}、淨利 ${fmtMoney(r.totals.net_cents)}`,
-  ...r.income.map((l) => `收入｜${l.code} ${l.name}：${fmtMoney(l.cents)}（${l.count} 筆）`),
-  ...r.expenses.map((l) => `費用｜${l.code} ${l.name}：${fmtMoney(l.cents)}（${l.count} 筆）`),
-  ...(r.capex_cents ? [`資本支出（不計入費用）：${fmtMoney(r.capex_cents)}`] : []),
-  ...(r.uncategorized.count ? [`待分類 ${r.uncategorized.count} 筆 ${fmtMoney(r.uncategorized.cents)}，沒算進損益`] : []),
+  say("收入 {income}、費用 {expenses}、淨利 {net}", { income: fmtMoney(r.totals.income_cents), expenses: fmtMoney(r.totals.expense_cents), net: fmtMoney(r.totals.net_cents) }),
+  ...r.income.map((l) => say("收入｜{category}：{amount}（{n} 筆）", { category: `${l.code} ${l.name}`, amount: fmtMoney(l.cents), n: l.count })),
+  ...r.expenses.map((l) => say("費用｜{category}：{amount}（{n} 筆）", { category: `${l.code} ${l.name}`, amount: fmtMoney(l.cents), n: l.count })),
+  ...(r.capex_cents ? [say("資本支出（不計入費用）：{amount}", { amount: fmtMoney(r.capex_cents) })] : []),
+  ...(r.uncategorized.count ? [say("待分類 {n} 筆 {amount}，沒算進損益", { n: r.uncategorized.count, amount: fmtMoney(r.uncategorized.cents) })] : []),
 ];
 
 export async function buildArchiveMail(db: D1Database, period: string, siteUrl = ""): Promise<ArchiveMail> {
@@ -50,8 +51,8 @@ export async function buildArchiveMail(db: D1Database, period: string, siteUrl =
     { filename: `pnl-${period}.csv`, content: toCsv(pnlCsvRows(report)) },
   ];
   const sections: Section[] = [
-    { title: `${period} 損益（${txns.length} 筆已入帳交易）`, lines: pnlLines(report) },
-    { title: `${to} 帳上餘額`, lines: balances.filter((b) => b.active || b.book_cents).map((b) => `${b.name}：${fmtMoney(b.book_cents)}`) },
+    { title: say("{period} 損益（{n} 筆已入帳交易）", { period, n: txns.length }), lines: pnlLines(report) },
+    { title: say("{date} 帳上餘額", { date: to }), lines: balances.filter((b) => b.active || b.book_cents).map((b) => say("{name}：{value}", { name: b.name, value: fmtMoney(b.book_cents) })) },
   ];
 
   if (period.endsWith("-12")) {
@@ -63,19 +64,19 @@ export async function buildArchiveMail(db: D1Database, period: string, siteUrl =
       unclosedPeriods(db, { from: `${year}-01`, to: `${year}-12` }),
     ]);
     sections.push({
-      title: `${year} 全年損益`,
+      title: say("{year} 全年損益", { year }),
       lines: [
-        ...(unclosed.length ? [`注意：${unclosed.join("、")} 還沒關帳，全年數字可能還會變。全部關完後到關帳頁重寄 12 月的封存信`] : []),
+        ...(unclosed.length ? [say("注意：{months} 還沒關帳，全年數字可能還會變。全部關完後到關帳頁重寄 12 月的封存信", { months: listOf(unclosed) })] : []),
         ...pnlLines(yReport),
       ],
     });
     sections.push({
-      title: `${year} 股東往來（Form 5472 用）`,
+      title: say("{year} 股東往來（Form 5472 用）", { year }),
       lines: [
-        `股東注資 ${fmtMoney(owner.contribution_cents)}、股東提領 ${fmtMoney(owner.distribution_cents)}`,
-        `股東借款：借入 ${fmtMoney(owner.loan_in_cents)}、還出 ${fmtMoney(owner.loan_out_cents)}`,
-        `股東代墊的費用 ${fmtMoney(owner.owner_paid_cents)}、代墊款還款 ${fmtMoney(owner.reimbursement_cents)}`,
-        "系統只列數字，該填在表上的哪一格由會計師判斷",
+        say("股東注資 {in}、股東提領 {out}", { in: fmtMoney(owner.contribution_cents), out: fmtMoney(owner.distribution_cents) }),
+        say("股東借款：借入 {in}、還出 {out}", { in: fmtMoney(owner.loan_in_cents), out: fmtMoney(owner.loan_out_cents) }),
+        say("股東代墊的費用 {paid}、代墊款還款 {repaid}", { paid: fmtMoney(owner.owner_paid_cents), repaid: fmtMoney(owner.reimbursement_cents) }),
+        say("系統只列數字，該填在表上的哪一格由會計師判斷"),
       ],
     });
     attachments.push(
@@ -84,17 +85,18 @@ export async function buildArchiveMail(db: D1Database, period: string, siteUrl =
       { filename: `owner-5472-${year}.csv`, content: toCsv(ownerCsvRows(owner)) },
     );
   }
-  sections.push({ title: "附件", lines: attachments.map((a) => a.filename) });
+  sections.push({ title: say("附件"), lines: attachments.map((a) => a.filename) });
 
-  const subject = `${orgName(settings)}：${period} 已關帳${period.endsWith("-12") ? `（含 ${year} 全年資料）` : ""}`;
-  return { subject, ...renderEmail(sections, { label: "在帳本裡看這個月的報表", url: siteLink(siteUrl, reportLink(from, to)) }), attachments };
+  const org = orgName(settings);
+  const subject = period.endsWith("-12") ? say("{org}：{period} 已關帳（含 {year} 全年資料）", { org, period, year }) : say("{org}：{period} 已關帳", { org, period });
+  return { subject, ...renderEmail(sections, { label: say("在帳本裡看這個月的報表"), url: siteLink(siteUrl, reportLink(from, to)) }), attachments };
 }
 
 export interface ArchiveSendStats extends MailResult<"sent" | "not_configured" | "off" | "not_locked"> {
   period: string;
 }
 
-/** 寄封存信。只寄已經關帳的月份；force = 關帳頁的「寄封存信」按鈕，不看設定。 */
+/** Sends the archive email of a closed month. `force`: the 寄封存信 button of the 關帳 page, whatever the setting says. */
 export async function sendArchiveEmail(env: Env, period: string, force = false): Promise<ArchiveSendStats> {
   const send = ownerMailer(env);
   if (!send) return { sent: false, reason: "not_configured", period };
@@ -122,14 +124,14 @@ async function foldersOf(db: D1Database, period: string): Promise<string[]> {
 }
 
 /** What a month's archive_not_stored 警示 says */
-const notStored = (period: string, why: string) => `${period} 的關帳封存檔沒有存進 R2（${why}）。解除這個月再關一次就會重存。`;
+const notStored = (period: string, why: Value) => msg("{period} 的關帳封存檔沒有存進 R2（{why}）。解除這個月再關一次就會重存。", { period, why });
 
 /**
  * The files a month owes from the moment it is closed, for the batch that closes it (lockPeriod): the archive_not_stored
  * 警示 of each folder, which storeArchive ends.
  */
 export const archiveOwed = async (db: D1Database, period: string): Promise<D1PreparedStatement> =>
-  conditionBegins(db, "archive_not_stored", new Map((await foldersOf(db, period)).map((p) => [p, notStored(p, "關帳時沒有存完")])));
+  conditionBegins(db, "archive_not_stored", new Map((await foldersOf(db, period)).map((p) => [p, notStored(p, msg("關帳時沒有存完"))])));
 
 /**
  * Stores a closed month's archive files (the archive email's attachments) in R2, overwriting what an earlier close of
@@ -142,7 +144,7 @@ export const archiveOwed = async (db: D1Database, period: string): Promise<D1Pre
  */
 export async function storeArchive(env: Env, period: string): Promise<ArchiveStoreStats> {
   const db = env.DB;
-  if (!(await isLocked(db, period))) throw new LedgerError(`${period} 還沒關帳，不存封存檔`);
+  if (!(await isLocked(db, period))) throw new LedgerError(msg("{period} 還沒關帳，不存封存檔", { period }));
   const keys: string[] = [];
   let failed = 0;
   for (const p of await foldersOf(db, period)) {
@@ -155,8 +157,7 @@ export async function storeArchive(env: Env, period: string): Promise<ArchiveSto
       await conditionEnded(db, "archive_not_stored", p);
     } catch (e) {
       failed++;
-      const reason = (e instanceof Error ? e.message : String(e)).slice(0, 300);
-      await conditionHolds(db, "archive_not_stored", p, notStored(p, reason));
+      await conditionHolds(db, "archive_not_stored", p, notStored(p, cut(saidBy(e), 300)));
     }
   }
   return { period, files: keys.length, keys, failed };

@@ -147,9 +147,9 @@ or if your git was told not to look at a file. Then it shows the version and ask
   ```
 
 - **Go back**: disable `follow`, run `git -C app checkout <commit>`, commit, push
-  and deploy. The database keeps its newer tables. If 對帳 shows an account whose
-  交易 are not all read yet, let that import finish first: an older version may not
-  know where it stopped.
+  and deploy. The database keeps its newer tables. If Reconciliation shows an
+  account whose transactions are not all read yet, let that import finish first: an
+  older version may not know where it stopped.
 
 GitHub counts at least a minute for every run in a private repository, so once
 an hour is about 720 minutes a month. For fewer, change the `cron` line.
@@ -179,10 +179,10 @@ Set these on the R2 bucket:
 ## Webhooks
 
 Optional. Without them, transactions arrive with the daily sync or when you
-press 立刻同步, and the daily sync also fills in anything a webhook missed.
+press “Sync now”, and the daily sync also fills in anything a webhook missed.
 
 Requests that are not processed (an endpoint check, no secret yet, a wrong
-signature) are listed in 紀錄, at most 50 of each kind a day, both senders
+signature) are listed in Activity, at most 50 of each kind a day, both senders
 together.
 
 ### Mercury
@@ -231,12 +231,12 @@ Mercury one ([ADR 11](adr/0011-stripe-as-an-account.md)).
    ```
 
 The next sync imports the account's whole history. Payouts that were already
-filed as income are put back in 待確認, or proposed as a 調整 if their month is
-closed. Only US dollars are recorded; a balance in another currency raises a
-警示.
+filed as income are put back in Review, or proposed as an adjustment if their
+month is closed. Only US dollars are recorded; a balance in another currency
+raises an alert.
 
 Before you take an account out of the list, let Stripe pay out all its money. A
-payout made after that is unknown here, so a 規則 may file its deposit as income
+payout made after that is unknown here, so a rule may file its deposit as income
 again. One already on its way is still recognised.
 
 ## Mail
@@ -248,7 +248,7 @@ Optional. See [Usage](usage.md#mail) for what is sent.
    mail. If `routes` has no custom domain, also set `SITE_URL` under `vars`, the
    address the mails link to.
 3. Set the recipient: `npx wrangler secret put STATUS_EMAIL_TO`
-4. Deploy, then press 「寄一封測試信」 in 設定.
+4. Deploy, then press “Send a test email” in Settings.
 
 ## Restore
 
@@ -266,8 +266,8 @@ Optional. See [Usage](usage.md#mail) for what is sent.
   daily backup follows it.
 
 - **R2 is gone too**: use the attachment of the latest weekly backup mail.
-- **A deleted receipt**: 紀錄 shows its path under `receipts-deleted/`. Download
-  it and upload it again.
+- **A deleted receipt**: Activity shows its path under `receipts-deleted/`.
+  Download it and upload it again.
 
 ## Logs
 
@@ -275,7 +275,7 @@ Optional. See [Usage](usage.md#mail) for what is sent.
 the ledger, so they say little about it: a failed job, webhook or AI answer logs
 the kind of error and where in the code it happened, and request URLs are kept
 without the query, which holds what a page was filtered by. Read the reason in
-紀錄, in the 警示 or in the conversation.
+Activity, in the alert or in the conversation.
 
 ## Before your first close
 
@@ -283,11 +283,11 @@ These assumptions about the services have been checked only against Mercury's
 sandbox or made-up answers. Look at them with your real data:
 
 - **Card signs.** Purchases are assumed negative and a balance owed negative. A
-  positive purchase stops the sync with a 警示 and writes nothing.
+  positive purchase stops the sync with an alert and writes nothing.
 - **Card payments** are assumed to appear on the card as well as on the bank
   account. If they do not, the card will not reconcile.
-- **Treasury signs.** Increases are assumed positive, and each 交易 is checked
-  against the balance Mercury gives with it.
+- **Treasury signs.** Increases are assumed positive, and each transaction is
+  checked against the balance Mercury gives with it.
 - **`reversed` transactions** are treated as void. If Mercury records a separate
   reversing transaction instead, the balance will be off by one.
 - **The D1 export API** used by the daily backup: check that the first backup

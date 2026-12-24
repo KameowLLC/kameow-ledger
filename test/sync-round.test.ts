@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AiClassifier } from "../src/classify/engine";
+import { say } from "../src/i18n";
 import { loadStatus, syncSummary } from "../src/status";
 import { runSyncRound, syncProgress, type SyncRequest } from "../src/sync-workflow";
 import { MAX_WRITES_PER_RUN, syncRound, type RoundSource } from "../src/sync/round";
@@ -32,7 +33,8 @@ describe("one sync round, one result for every source", () => {
       { job: "mercury_sync", run: async (budget) => (budgets.push(budget), { ...stats(2, 0), voided_missing: 0 }) },
     ]);
     expect(budgets).toEqual([MAX_WRITES_PER_RUN]);
-    expect(r).toMatchObject({ inserted: 2, accounts: 1, error: "Stripe 同步失敗：讀 Stripe 帳戶「Example Stripe」時，HTTP 401" });
+    expect(r).toMatchObject({ inserted: 2, accounts: 1 });
+    expect(say(r.error!)).toBe("Stripe 同步失敗：讀 Stripe 帳戶「Example Stripe」時，HTTP 401");
     expect(r.runs.stripe_sync).toMatchObject({ ok: false });
     expect(r.runs.mercury_sync).toMatchObject({ ok: true });
   });
@@ -42,8 +44,7 @@ describe("one sync round, one result for every source", () => {
     const broken = (a: { key: string }) => httpStripe(a.key, (async () => new Response("{}", { status: 401 })) as typeof fetch);
     await runSyncRound(envWith(oneStripe), { id: "q", attempt: "q" }, { stripe: broken, mercury: memoryMercury(), ai: fakeAi({ classifier: async () => ({ model: "m", results: [] }) }) });
     const row = (await one<SyncRequest>("SELECT * FROM sync_requests WHERE id = 'q'"))!;
-    expect(row.sync_error).toContain("Stripe 同步失敗");
-    expect(syncProgress(row, Date.now()).sync).toMatchObject({ error: row.sync_error });
+    expect(syncProgress(row, Date.now()).sync).toMatchObject({ error: "Stripe 同步失敗：讀 Stripe 帳戶「Example Stripe」時，Stripe API 回應 401" });
   });
 
   it("an AI that failed shows in 立刻同步's progress, which then does not say that all is done", async () => {

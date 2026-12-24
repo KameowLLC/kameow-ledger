@@ -1,14 +1,32 @@
-/** 使用者可以理解、可以直接顯示的錯誤。status 是回給網頁的 HTTP 狀態碼。 */
-export class LedgerError extends Error {
-  constructor(message: string, public status: 400 | 404 | 409 = 400) {
-    super(message);
+import { listOf, msg, say, toSay, type Message, type Said, type Value } from "../i18n";
+
+/**
+ * An error whose words the owner reads. `said` is what it says in no language yet, so a failure that is kept (a job's, a
+ * 警示) reads in the language of the day it is opened; `message` is the same in the language of now.
+ */
+export class Failure extends Error {
+  readonly said: Message;
+  constructor(said: Said, options?: ErrorOptions) {
+    const message = toSay(said);
+    super(say(message), options);
+    this.said = message;
   }
 }
+
+/** A refusal: the form that was sent shows it. `status` is the HTTP status it is answered with. */
+export class LedgerError extends Failure {
+  constructor(said: Said, public status: 400 | 404 | 409 = 400) {
+    super(said);
+  }
+}
+
+/** What an error says, to put into a text or to keep: a Failure's own words, or the message any other error came with. */
+export const saidBy = (e: unknown): Value => (e instanceof Failure ? e.said : e instanceof Error ? e.message : String(e));
 
 /** One refusal that says all of `problems`, with the status of the first; null when there is none. */
 export function allOf(problems: (LedgerError | null | undefined)[]): LedgerError | null {
   const all = problems.filter((p) => p != null);
-  return all.length > 1 ? new LedgerError(all.map((p) => p.message).join("；"), all[0].status) : (all[0] ?? null);
+  return all.length > 1 ? new LedgerError(listOf(all.map((p) => p.said), "；"), all[0].status) : (all[0] ?? null);
 }
 
 /**
@@ -16,8 +34,13 @@ export function allOf(problems: (LedgerError | null | undefined)[]): LedgerError
  * the owner looks again. `what`: the thing, as the sentence starts (這筆交易, 規則…). `changes`: what changed, where the
  * caller knows it.
  */
-export const changedMeanwhile = (what: string, changes: string[] = []) =>
-  new LedgerError(`${what}剛剛有變動${changes.length ? `（${changes.join("；")}）` : ""}，沒有寫入，請重新整理再看一次`, 409);
+export const changedMeanwhile = (what: Said, changes: Value[] = []) =>
+  new LedgerError(
+    changes.length
+      ? msg("{what}剛剛有變動（{changes}），沒有寫入，請重新整理再看一次", { what: toSay(what), changes: listOf(changes, "；") })
+      : msg("{what}剛剛有變動，沒有寫入，請重新整理再看一次", { what: toSay(what) }),
+    409,
+  );
 
 /** How many causes `forLog` follows. */
 const MAX_CAUSES = 3;

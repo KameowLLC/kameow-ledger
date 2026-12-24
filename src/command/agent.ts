@@ -4,7 +4,8 @@
 // with their input checked, and the errors the owner sees), how a message lays out its files and text, and how a kept
 // file is read back just before it is sent. An adapter gives only its provider's format (`ToolLoopFormat`).
 import { AiFailedError } from "../ai/ask";
-import { LedgerError } from "../lib/errors";
+import { msg } from "../i18n";
+import { Failure, LedgerError } from "../lib/errors";
 import { fileKind } from "../lib/upload";
 import type { StoredFile } from "./files";
 import type { CommandTool } from "./tools";
@@ -24,11 +25,8 @@ const TOO_MANY_CALLS: ToolResult = { ok: false, error: `一則訊息最多用 ${
 /** What every request of an answer asks for: how hard the model thinks, and how long it may take. */
 const REQUEST = { effort: "medium", timeoutMs: 90_000 } as const;
 
-/** What an answer says when the model ends without text. */
-const NO_TEXT = "（AI 沒有回覆文字）";
-
 /** The question is the owner's, so a cut-off answer says what they can do about it; elsewhere the wording is shared. */
-const forTheOwner = (e: unknown): unknown => (e instanceof AiFailedError && e.why === "truncated" ? new LedgerError(`${e.message}，請把問題縮小`) : e);
+const forTheOwner = (e: unknown): unknown => (e instanceof AiFailedError && e.why === "truncated" ? new LedgerError(msg("{error}，請把問題縮小", { error: e.said })) : e);
 
 /** A tool call as an answer makes it: the tool's name, and its input as the model gave it (read, and checked, when run). */
 export interface ToolCall {
@@ -59,8 +57,8 @@ export interface ToolLoopFormat<Item, Answer, Call extends ToolCall> {
 
 /**
  * One answer: requests with the conversation so far (`history`, then `message` and what the answer added since),
- * running every tool call and sending its result back, until an answer calls no tool. Its text, or NO_TEXT, is the
- * answer; `messages` is everything it added, `message` first, for the next turn. An answer still calling tools after
+ * running every tool call and sending its result back, until an answer calls no tool. Its text is the answer, empty when it
+ * has none; `messages` is everything it added, `message` first, for the next turn. An answer still calling tools after
  * MAX_ITERATIONS requests fails; a call past MAX_TOOL_CALLS is not run and the model is told so.
  */
 export async function runToolLoop<Item, Answer, Call extends ToolCall>(
@@ -75,12 +73,12 @@ export async function runToolLoop<Item, Answer, Call extends ToolCall>(
     });
     added.push(...format.items(answer));
     const calls = format.calls(answer);
-    if (!calls.length) return { model: format.model(answer), answer: format.text(answer).trim() || NO_TEXT, messages: added };
+    if (!calls.length) return { model: format.model(answer), answer: format.text(answer).trim(), messages: added };
     const done: { call: Call; result: ToolResult }[] = [];
     for (const call of calls) done.push({ call, result: ++called > MAX_TOOL_CALLS ? TOO_MANY_CALLS : await callTool(turn.tools, call.name, call.input) });
     added.push(...format.results(done));
   }
-  throw new Error(`AI 查了 ${MAX_ITERATIONS} 輪還沒查完，請把問題縮小`);
+  throw new Failure(msg("AI 查了 {n} 輪還沒查完，請把問題縮小", { n: MAX_ITERATIONS }));
 }
 
 /** A file as a kept message holds it: its R2 key, replaced by its content just before each request. */

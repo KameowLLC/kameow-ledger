@@ -15,7 +15,7 @@ function sender(over: Partial<Sender<string, Ev>> = {}) {
   const s: Sender<string, Ev> = {
     source: "stripe",
     secrets: [{ secret: SECRET, key: "acct_test_a" }],
-    noSecret: "還沒設定密鑰",
+    noSecret: "webhook 還沒設定密鑰，事件沒有處理",
     event: (body) => {
       calls.push("event");
       const id = (JSON.parse(body) as { id?: unknown }).id;
@@ -51,7 +51,7 @@ describe("one webhook delivery, whichever sender", () => {
 
   it("with no secret nothing is read or ingested: answered 200 and noted", async () => {
     const { s, calls } = sender({ secrets: [] });
-    expect(await receive(db(), s, body(), await signed(body()))).toEqual({ status: 200, message: "還沒設定密鑰" });
+    expect(await receive(db(), s, body(), await signed(body()))).toEqual({ status: 200, message: "webhook 還沒設定密鑰，事件沒有處理" });
     expect(calls).toEqual([]);
     expect(await one("SELECT event_type, source FROM webhook_events")).toEqual({ event_type: "no_secret", source: "stripe" });
   });
@@ -82,11 +82,11 @@ describe("one webhook delivery, whichever sender", () => {
   });
 
   it("a refusal before or inside the ingest is noted, not recorded as an event", async () => {
-    const before = sender({ admit: async () => ({ status: 404, message: "不認得" }) });
-    expect(await receive(db(), before.s, body(), await signed(body()))).toEqual({ status: 404, message: "不認得" });
+    const before = sender({ admit: async () => ({ status: 404, message: "不認得的 Stripe 帳戶" }) });
+    expect(await receive(db(), before.s, body(), await signed(body()))).toEqual({ status: 404, message: "不認得的 Stripe 帳戶" });
     expect(before.calls).toEqual([]);
-    const inside = sender({ ingest: async () => ({ refused: { status: 401, message: "不是這個帳戶的" } }) });
-    expect(await receive(db(), inside.s, body(), await signed(body()))).toEqual({ status: 401, message: "不是這個帳戶的" });
+    const inside = sender({ ingest: async () => ({ refused: { status: 401, message: "簽章不是這個 Stripe 帳戶的" } }) });
+    expect(await receive(db(), inside.s, body(), await signed(body()))).toEqual({ status: 401, message: "簽章不是這個 Stripe 帳戶的" });
     expect((await db().prepare("SELECT event_type FROM webhook_events").all<{ event_type: string }>()).results.map((r) => r.event_type)).toEqual(["rejected", "rejected"]);
   });
 

@@ -22,10 +22,12 @@
 // have 交易 the ledger waits for (AccountTxns.unlisted), which are asked for as before.
 import { alertOpen, conditionEnded, eventHappened, eventSettled, openAlerts } from "../alerts";
 import { loadContext, type ClassifyContext } from "../classify/engine";
+import { kept, listOf, msg, stored, type Message, type Value } from "../i18n";
 import { PartialFailure } from "../job-runs";
 import { bookBalanceSql, readToBalanceSql } from "../ledger/accounts";
 import { lockedPeriods } from "../ledger/periods";
 import { sourceTxnsByExternalId, type SourceTxn, type Txn, type UpsertResult } from "../ledger/write";
+import { saidBy } from "../lib/errors";
 import { fmtMoney } from "../lib/util";
 import type { WebhookOutcome } from "../webhook-delivery";
 import type { SourceStats } from "./round";
@@ -65,7 +67,8 @@ export interface AccountListing<E, P> extends AccountTxns<E> {
   /** Its row in money_accounts: made when first seen, its name and balance kept up to date */
   account: {
     id: string;
-    name: string;
+    /** What the ledger calls it: the source's own name for it, or a Message for one it does not name */
+    name: Value;
     subtype: string;
     source: SourceTxn["source"];
     external_id: string;
@@ -82,9 +85,10 @@ export interface AccountListing<E, P> extends AccountTxns<E> {
   newestFirst: boolean;
 }
 
-/** An account to import, before it is read. `what` is what a failure says was being read, in the ledger's names. */
+/** An account to import, before it is read. */
 export interface AccountToImport<E, P> {
-  what: string;
+  /** What is said when it cannot be read, in the ledger's names: 「讀 Checking 的交易時，…」 */
+  unread: (error: Value) => Message;
   open: () => Promise<AccountListing<E, P>>;
   /** Closed at the source: in use until it has been read once more, from its beginning to its end */
   closed?: boolean;
@@ -96,14 +100,14 @@ export interface ImportOpts<E> {
   budget: number;
   /** When the source was asked for its accounts */
   askedAt: string;
-  /** The accounts the ledger has that are not read: only what it waits for of them is asked for. `what` as above */
-  notRead?: { what: string; txns: AccountTxns<E> }[];
+  /** The accounts the ledger has that are not read: only what it waits for of them is asked for. `unread` as above */
+  notRead?: { unread: (error: Value) => Message; txns: AccountTxns<E> }[];
 }
 
 export interface ImportResult {
   stats: SourceStats;
-  /** The accounts that failed, each with what was being read */
-  failed: { what: string; error: unknown }[];
+  /** The accounts that failed, each with what is said of it */
+  failed: { said: Message; error: unknown }[];
   /** What it classified with */
   ctx: ClassifyContext;
 }
@@ -133,7 +137,7 @@ async function saveAccount<E, P>(db: D1Database, a: AccountListing<E, P>["accoun
          source_balance_at = MAX(excluded.source_balance_at, COALESCE(source_balance_at, ''))
        RETURNING opening_date, last_synced_at, sync_position, read_to`,
     )
-    .bind(a.id, a.name, a.subtype, a.source, a.external_id, a.opening_date, a.balance_cents, a.balance_at)
+    .bind(a.id, stored(a.name), a.subtype, a.source, a.external_id, a.opening_date, a.balance_cents, a.balance_at)
     .first<{ opening_date: string; last_synced_at: string | null; sync_position: string | null; read_to: string | null }>())!;
 }
 
@@ -161,11 +165,14 @@ export async function accountsListed(db: D1Database, source: SourceTxn["source"]
     if (inUse === !!a.active) continue;
     if (!inUse) {
       for (const kind of ["balance_mismatch", "stripe_currency"] as const) await conditionEnded(db, kind, a.id);
-      const last = a.source_cents !== null && a.source_cents !== a.book_cents ? `，最後回報的餘額是 ${fmtMoney(a.source_cents)}` : "";
-      const unread = a.is_read ? "" : "它的交易沒有全部讀進來。";
-      const unpaid = source === "stripe" && a.book_cents > 0 ? "裡面還有沒撥款的錢：先把它加回 STRIPE_ACCOUNTS，等錢都撥到 Mercury 再拿掉，不然那些撥款會被當成收入再算一次。" : "";
-      await eventHappened(db, "account_gone", a.id,
-        `${source === "stripe" ? "Stripe" : "Mercury"} 已經沒有帳戶「${a.name}」：系統把它停用，不再同步和核對餘額，也不會再擋關帳。帳上餘額停在 ${fmtMoney(a.book_cents)}${last}。${unread}${unpaid}`);
+      await eventHappened(db, "account_gone", a.id, msg("{source} 已經沒有帳戶「{account}」：系統把它停用，不再同步和核對餘額，也不會再擋關帳。帳上餘額停在 {book}{reported}。{unread}{unpaid}", {
+        source: source === "stripe" ? "Stripe" : "Mercury",
+        account: kept(a.name),
+        book: fmtMoney(a.book_cents),
+        reported: a.source_cents !== null && a.source_cents !== a.book_cents ? msg("，最後回報的餘額是 {amount}", { amount: fmtMoney(a.source_cents) }) : "",
+        unread: a.is_read ? "" : msg("它的交易沒有全部讀進來。"),
+        unpaid: source === "stripe" && a.book_cents > 0 ? msg("裡面還有沒撥款的錢：先把它加回 STRIPE_ACCOUNTS，等錢都撥到 Mercury 再拿掉，不然那些撥款會被當成收入再算一次。") : "",
+      }));
     }
     await db.prepare("UPDATE money_accounts SET active = ?1, source_balance_at = ?2 WHERE id = ?3 AND COALESCE(source_balance_at, '') <= ?2").bind(inUse ? 1 : 0, asOf, a.id).run();
   }
@@ -274,7 +281,7 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
     return true;
   }
 
-  for (const { what, open, closed } of accounts) {
+  for (const { unread, open, closed } of accounts) {
     try {
       const listing = await open();
       opened++;
@@ -285,17 +292,17 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
       stats.pending_accounts--;
       if (closed) inUse.delete(listing.account.id);
     } catch (error) {
-      failed.push({ what, error });
+      failed.push({ said: unread(saidBy(error)), error });
     }
   }
   stats.more = stats.pending_accounts > 0;
   // An account that did not open may be any of those the ledger has
   await accountsListed(db, source, inUse, opts.askedAt, opened === accounts.length);
-  for (const { what, txns } of opts.notRead ?? []) {
+  for (const { unread, txns } of opts.notRead ?? []) {
     try {
       await importUnlisted(txns, new Set());
     } catch (error) {
-      failed.push({ what, error });
+      failed.push({ said: unread(saidBy(error)), error });
     }
   }
   return { stats, failed, ctx: at.ctx };
@@ -304,6 +311,5 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
 /** What the source's job reports: its stats, or, when an account failed, a PartialFailure that names each and holds them. */
 export function importReport<S extends SourceStats>({ failed }: ImportResult, stats: S): S {
   if (!failed.length) return stats;
-  const message = failed.map((f) => `讀${f.what}時，${f.error instanceof Error ? f.error.message : String(f.error)}`).join("；");
-  throw new PartialFailure(message, stats, { cause: failed[0].error });
+  throw new PartialFailure(listOf(failed.map((f) => f.said), "；"), stats, { cause: failed[0].error });
 }

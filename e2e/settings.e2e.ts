@@ -6,7 +6,7 @@ test("設定 offers Claude or OpenAI as the primary AI, for the AI 指令 too, a
   // One choice for every AI use: the AI 指令 is no longer Claude's whatever the setting
   const provider = page.getByLabel("AI 分類、偵測續約和 AI 指令用哪一家的 AI", { exact: true });
   await expect(page.getByText("AI 指令一律用 Claude")).toHaveCount(0);
-  await expect(provider.locator("option")).toHaveText(["Claude（Anthropic）", "OpenAI"]);
+  await expect(provider.locator("option")).toHaveText(["Claude (Anthropic)", "OpenAI"]);
   await expect(provider).toHaveValue("claude");
 
   await provider.selectOption("openai");

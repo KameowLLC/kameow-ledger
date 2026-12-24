@@ -18,11 +18,12 @@ import { CHANGED_SQL } from "../lib/audit";
 import { importedSql } from "../ledger/accounts";
 import { ownTxnSql } from "../ledger/readings";
 import { autoClassifiableSql, correctionFor, returnToReview, txnStateSql, type Txn } from "../ledger/write";
+import { msg, say, stored } from "../i18n";
 import { LedgerError } from "../lib/errors";
 import { fmtMoney, nowIso } from "../lib/util";
 
 /** Why the deposit is sent back, kept with it (shown as the 分類's reason on 待確認) and in the audit entry */
-export const STRIPE_DEPOSIT_REASON = "這筆是 Stripe 撥款到 Mercury（內部轉帳）：收入已經記在 Stripe 帳戶，記成收入會算兩次，建議改記 8000。";
+const STRIPE_DEPOSIT_REASON = msg("這筆是 Stripe 撥款到 Mercury（內部轉帳）：收入已經記在 Stripe 帳戶，記成收入會算兩次，建議改記 8000。");
 
 type Deposit = Txn & { locked: number; effective_category_code: string };
 
@@ -84,7 +85,7 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
       db.prepare(`INSERT INTO stripe_deposit_fixes (txn_id, payout_txn_id, action, created_at) SELECT ?, ?, ?, ? ${when}`).bind(t.id, payout, action, nowIso());
     if (how === "edit") {
       try {
-        await returnToReview(db, t, { code: INTERNAL_TRANSFER, by: classifiedBy.fixed, reason: STRIPE_DEPOSIT_REASON }, { commitWith: [mark("reopened", `WHERE ${CHANGED_SQL}`)] });
+        await returnToReview(db, t, { code: INTERNAL_TRANSFER, by: classifiedBy.fixed, reason: stored(STRIPE_DEPOSIT_REASON) }, { commitWith: [mark("reopened", `WHERE ${CHANGED_SQL}`)] });
         reopened++;
       } catch (e) {
         // Filed or moved meanwhile (the owner, the sync): nothing was written, and the next run looks again
@@ -92,8 +93,9 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
       }
     } else {
       // The 警示 first: the row that says it was done is written only once the owner can see the proposal
-      await eventHappened(db, "stripe_deposit_adjust", t.id,
-        `${t.source_date} 從 Stripe 收到的 ${fmtMoney(t.amount_cents)} 是 Stripe 撥款到 Mercury（內部轉帳），卻記成 ${t.effective_category_code}：收入已經記在 Stripe 帳戶，這樣會算兩次。${t.locked ? "那個月已關帳" : "這筆交易已經用調整改過分類"}，建議用調整改成 8000，在這筆交易的頁面確認；要維持原本的分類，就把這個警示標成已處理。`);
+      await eventHappened(db, "stripe_deposit_adjust", t.id, msg("{date} 從 Stripe 收到的 {amount} 是 Stripe 撥款到 Mercury（內部轉帳），卻記成 {code}：收入已經記在 Stripe 帳戶，這樣會算兩次。{why}，建議用調整改成 8000，在這筆交易的頁面確認；要維持原本的分類，就把這個警示標成已處理。", {
+        date: t.source_date, amount: fmtMoney(t.amount_cents), code: t.effective_category_code, why: msg(t.locked ? "那個月已關帳" : "這筆交易已經用調整改過分類"),
+      }));
       await mark("proposed").run();
       proposed++;
     }
@@ -109,5 +111,5 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
 /** The 調整 proposed for a deposit (its 警示 is open and nothing has moved it to 8000 yet); null when there is none. */
 export async function stripeDepositProposal(db: D1Database, t: Pick<Deposit, "id" | "effective_category_code">): Promise<{ code: string; reason: string } | null> {
   if (t.effective_category_code === INTERNAL_TRANSFER) return null;
-  return (await alertOpen(db, "stripe_deposit_adjust", t.id)) ? { code: INTERNAL_TRANSFER, reason: STRIPE_DEPOSIT_REASON } : null;
+  return (await alertOpen(db, "stripe_deposit_adjust", t.id)) ? { code: INTERNAL_TRANSFER, reason: say(STRIPE_DEPOSIT_REASON) } : null;
 }

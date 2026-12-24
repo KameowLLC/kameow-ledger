@@ -1,5 +1,6 @@
 // Mercury 交易原始資料（transactions.raw_json）唯一的解析處。
 // 欄位名稱、Treasury 和一般交易的差異、GL code 的兩個來源，都只在這裡知道；其他地方讀 MercuryFacts。
+import { labels } from "../i18n";
 
 export interface MercuryFacts {
   /** Treasury 交易（沒有 kind，用 type 表示類型） */
@@ -28,17 +29,17 @@ export interface MercuryFacts {
   externalMemo: string | null;
   note: string | null;
   security: string | null;
-  /** 外幣換算資訊（currencyExchangeInfo 裡的文字和數字欄位） */
+  /** About a currency conversion: the text and number fields of currencyExchangeInfo */
   exchange: [string, string | number][];
   checkNumber: string | null;
   attachments: string[];
   missingReceipt: boolean;
-  /** 只接受 mercury.com 的網址 */
+  /** Only an address of mercury.com is taken */
   dashboardLink: string | null;
 }
 
 /** Mercury's transaction status in words, for the 交易明細 page and the AI 指令. */
-export const MERCURY_STATUS_LABEL: Readonly<Record<string, string>> = { pending: "處理中", sent: "已完成", cancelled: "已取消", failed: "失敗", reversed: "已沖回", blocked: "被擋下" };
+export const MERCURY_STATUS_LABEL = labels({ pending: "處理中", sent: "已完成", cancelled: "已取消", failed: "失敗", reversed: "已沖回", blocked: "被擋下" });
 
 const EMPTY: MercuryFacts = {
   isTreasury: false, kind: null, status: null, counterpartyId: null, counterpartyName: null, counterpartyNickname: null, cardId: null,
@@ -52,7 +53,7 @@ const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (
 const list = (v: unknown) => (Array.isArray(v) ? v.map(obj).filter((x): x is Record<string, unknown> => !!x) : []);
 const uniq = (xs: (string | null)[]) => [...new Set(xs.filter((x): x is string => !!x))];
 
-/** 解析 raw_json。格式不對或不是物件就回傳全空的結果，不會丟錯。 */
+/** Reads raw_json. One that does not read, or is no object, gives a result with nothing in it; it does not throw. */
 export function mercuryFacts(rawJson: string | null | undefined): MercuryFacts {
   if (!rawJson) return EMPTY;
   let m: Record<string, unknown> | null;

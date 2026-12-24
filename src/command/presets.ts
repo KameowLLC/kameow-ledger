@@ -4,22 +4,22 @@
 // The text always comes from this list, never from a URL: an id names an entry, and an unknown id is ignored.
 // Each entry asks only for what the AI 指令 can do (its tools in tools.ts, its 提案 in proposals.ts).
 
+import type { Label } from "../i18n";
+
 export interface Preset {
   /** Its name in a link: /command?preset=<id> */
   id: string;
   /** The button's text */
-  name: string;
+  name: Label;
   /** What goes into the message box */
-  prompt: string;
+  prompt: Label;
 }
 
 export const PRESETS: readonly Preset[] = [
   {
     id: "recurring-charges",
     name: "週期性扣款檢查",
-    prompt:
-      "做一次週期性扣款檢查：列出金額變了、新的、停了和重複扣款的項目（對象、帳戶、日期、金額、交易 id），每一項說明可能的原因和我該怎麼處理；" +
-      "沒有發現就告訴我檢查了幾個。最後附上每月訂閱的合計。",
+    prompt: "做一次週期性扣款檢查：列出金額變了、新的、停了和重複扣款的項目（對象、帳戶、日期、金額、交易 id），每一項說明可能的原因和我該怎麼處理；沒有發現就告訴我檢查了幾個。最後附上每月訂閱的合計。",
   },
   {
     id: "owner-paid",
@@ -29,9 +29,7 @@ export const PRESETS: readonly Preset[] = [
   {
     id: "invoices",
     name: "分類發票",
-    prompt:
-      "附上的發票請一張一張處理：先照日期、對象和金額找帳上已經同步、還沒有收據的交易；找到的話提案把發票存成那筆交易的收據，分類不對再提案改分類。" +
-      "找不到對得上的交易就先問我是不是用個人的錢付的，是的話再提案記股東代墊。看不清楚或對不太上的地方先問我。",
+    prompt: "附上的發票請一張一張處理：先照日期、對象和金額找帳上已經同步、還沒有收據的交易；找到的話提案把發票存成那筆交易的收據，分類不對再提案改分類。找不到對得上的交易就先問我是不是用個人的錢付的，是的話再提案記股東代墊。看不清楚或對不太上的地方先問我。",
   },
   {
     id: "missing-receipts",
@@ -56,9 +54,7 @@ export const PRESETS: readonly Preset[] = [
   {
     id: "detect-renewals",
     name: "偵測續約",
-    prompt:
-      "從交易紀錄偵測一年或一季一次的續約和規費（例如註冊代理人、網域、商業保險、州政府規費）：看近 13 個月不常發生的支出，" +
-      "判斷哪些會再發生，每一個提案新增提醒事項，並說明依據。我按「不要」的對象，之後就不會再提。",
+    prompt: "從交易紀錄偵測一年或一季一次的續約和規費（例如註冊代理人、網域、商業保險、州政府規費）：看近 13 個月不常發生的支出，判斷哪些會再發生，每一個提案新增提醒事項，並說明依據。我按「不要」的對象，之後就不會再提。",
   },
 ];
 

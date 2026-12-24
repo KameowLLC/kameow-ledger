@@ -14,6 +14,8 @@
 // reason (it cannot bring a run back, only end it). The time is passed in.
 // Jobs (sync_runs) have a simpler rule of the same kind, on when they started: seenRun in job-runs.ts.
 import type { WorkflowStep } from "cloudflare:workers";
+import { cut, said, say, stored, type Label, type Value } from "./i18n";
+import { saidBy } from "./lib/errors";
 import { ulid } from "./lib/util";
 
 export type RunStatus = "running" | "done" | "failed";
@@ -61,7 +63,7 @@ const HELD = (p = "") => `${HOLDS(p)} AND ${p}alive_at > ?`;
  */
 export function backgroundRun(
   table: "sync_requests" | "command_turns",
-  rule: { quietMs: number; quietError: string; onEnd: (now: number) => Columns },
+  rule: { quietMs: number; quietError: Label; onEnd: (now: number) => Columns },
 ) {
   const cutoff = (now: number) => iso(now - rule.quietMs);
   const live = (r: RunColumns, now: number) => r.status === "running" && (r.alive_at ?? "") > cutoff(now);
@@ -71,7 +73,7 @@ export function backgroundRun(
     db: D1Database,
     run: Attempt,
     now: number,
-    end: { status: "done" | "failed"; error?: string | null; columns?: Columns },
+    end: { status: "done" | "failed"; error?: Value | null; columns?: Columns },
     alongside: (owned: Owned) => D1PreparedStatement[] = () => [],
   ): Promise<boolean> {
     // A failure needs only the attempt to hold the row; a result also needs it not to have gone quiet.
@@ -80,7 +82,7 @@ export function backgroundRun(
     const ended = rule.onEnd(now);
     const result = db
       .prepare(`UPDATE ${table} SET status = ?, error = COALESCE(?, error)${also(ended)}${also(end.columns)} WHERE ${cond()}`)
-      .bind(end.status, end.error?.slice(0, 500) ?? null, ...(ended.binds ?? []), ...(end.columns?.binds ?? []), ...binds);
+      .bind(end.status, end.error ? stored(cut(end.error, 500)) : null, ...(ended.binds ?? []), ...(end.columns?.binds ?? []), ...binds);
     // The other writes go first: the result takes the row out of running, after which their condition would fail.
     const out = await db.batch([...alongside(owned), result]);
     return out[out.length - 1].meta.changes > 0;
@@ -90,8 +92,9 @@ export function backgroundRun(
     /** Still going at `now`: running, and its attempt has reported within the quiet limit. */
     live: (r: RunColumns | null, now: number): boolean => !!r && live(r, now),
 
-    /** The run as the owner sees it at `now`: a running row whose attempt went quiet has failed. */
-    seen: <R extends RunColumns>(r: R, now: number): R => (r.status === "running" && !live(r, now) ? { ...r, status: "failed", error: rule.quietError } : r),
+    /** The run as the owner sees it at `now`: a running row whose attempt went quiet has failed. Its error is in the language of now. */
+    seen: <R extends RunColumns>(r: R, now: number): R =>
+      r.status === "running" && !live(r, now) ? { ...r, status: "failed", error: say(rule.quietError) } : { ...r, error: r.error && said(r.error) },
 
     /** The rule's columns for a new row: running, under a new attempt, alive from `now`. */
     fresh: (now: number) => ({ status: "running" as const, attempt: ulid(now), alive_at: iso(now) }),
@@ -132,7 +135,7 @@ export function backgroundRun(
       try {
         await body();
       } catch (e) {
-        const error = e instanceof Error ? e.message : String(e);
+        const error = saidBy(e);
         await step.do("mark failed", STEP, () => finish(db, run, clock(), { status: "failed", error }));
       }
     },

@@ -1,6 +1,28 @@
 // What the ledger kept about a Stripe 交易 (raw_json, written by stripeSourceTxns in src/sync/stripe-source.ts), read
 // back for 固定對應, the AI and the 交易明細 page. Only the fields ADR 0011 §9 lists are there: nothing about the customer.
+import { say, type Label } from "../i18n";
 import type { StripeProduct } from "./stripe-source";
+
+/**
+ * The 描述 of a Stripe 交易 that is not a payment's own (a payment's is its product names), by its reporting category; a
+ * fee's by "fee". The ledger keeps the words as they are here, which a 規則 on 描述 compares, and shows them in the
+ * language of now (descriptionInWords).
+ */
+export const STRIPE_DESCRIPTION = {
+  fee: "Stripe 手續費",
+  refund: "Stripe 退款",
+  refund_failure: "Stripe 退款失敗",
+  dispute: "Stripe 爭議款",
+  dispute_reversal: "Stripe 爭議款退回",
+  payout: "Stripe 撥款",
+  payout_reversal: "Stripe 撥款退回",
+} as const satisfies Record<string, Label>;
+
+/** A 交易's 描述 as it is read: one the ledger gave a Stripe 交易 in the language of now; any other is data, as it came. */
+export function descriptionInWords(t: { source: string; description: string | null }): string | null {
+  const given = t.source === "stripe" && Object.values(STRIPE_DESCRIPTION).find((d) => d === t.description);
+  return given ? say(given) : t.description;
+}
 
 export interface StripeFacts {
   reportingCategory: string | null;
