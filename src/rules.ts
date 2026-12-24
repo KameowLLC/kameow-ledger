@@ -149,11 +149,13 @@ export async function removeRule(db: D1Database, id: string): Promise<void> {
 
 /**
  * Turns a 規則 on or off; false when it is so already, and nothing is written. Turning it on applies it again to the
- * 交易 awaiting confirmation; turning it off leaves the 交易 it filed as they are. Written only if the 規則 is still
+ * 交易 awaiting confirmation, and is refused while its 會計科目 is one it cannot use (turned off since, or 待分類); turning
+ * it off leaves the 交易 it filed as they are. Written only if the 規則 is still
  * as it was read: one changed meanwhile is refused (409) with nothing written.
  */
 export async function setRuleActive(db: D1Database, id: string, active: boolean, from?: string, opts: CommitWith = {}): Promise<boolean> {
   const old = await mustGet(db, id);
+  if (active && !old.active) await requireCategory(db, old.category_code);
   if (!(await changeRule(db, old, { active: active ? 1 : 0 }, { action: active ? "activate" : "deactivate", from }, opts))) return false;
   if (active) await reapplyRules(db);
   return true;
@@ -165,9 +167,12 @@ export async function toggleRule(db: D1Database, id: string): Promise<void> {
   await setRuleActive(db, id, !r.active);
 }
 
-/** The active 規則, in the order they are matched: by priority, then the oldest first. */
+/**
+ * The active 規則, in the order they are matched: by priority, then the oldest first. Not one whose 會計科目 is off: that
+ * is refused on both sides (setRuleActive, categoryEditProblem), but both can be asked for at the same moment.
+ */
 const loadActive = async (db: D1Database) =>
-  (await db.prepare("SELECT * FROM rules WHERE active = 1 ORDER BY priority, created_at").all<Rule>()).results;
+  (await db.prepare("SELECT r.* FROM rules r JOIN categories c ON c.code = r.category_code AND c.active = 1 WHERE r.active = 1 ORDER BY r.priority, r.created_at").all<Rule>()).results;
 
 /** The first of rules, in matching order, of a kind (a GL code 對照, a 待確認 page 規則) for a value, by the case rule. */
 const firstOfKind = (rules: Rule[], is: (r: Rule) => boolean, column: "gl_code" | "payee_value", value: string) =>

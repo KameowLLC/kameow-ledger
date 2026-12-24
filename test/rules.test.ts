@@ -62,6 +62,22 @@ describe("規則", () => {
     expect(await count("audit_log WHERE entity = 'rule'")).toBe(3);
   });
 
+  it("one whose 會計科目 was turned off cannot be turned on again, and one that is on anyway files nothing", async () => {
+    const id = await saveRule(db(), base);
+    await setRuleActive(db(), id, false);
+    await db().prepare("UPDATE categories SET active = 0 WHERE code = '6200'").run();
+    await expect(toggleRule(db(), id)).rejects.toThrow("分類不存在或已停用");
+    expect(await count("rules WHERE active = 1")).toBe(0);
+    // Both at the same moment: the 規則 on, its 會計科目 off
+    await db().prepare("UPDATE rules SET active = 1").run();
+    const t = await upsertSourceTxn(db(), src());
+    await saveRule(db(), { ...base, payee_value: "EXAMPLE", category_code: "6210" });
+    expect(await getTxn(db(), t.id)).toMatchObject({ category_code: "9999", classified_by: null });
+    // It can still be turned off
+    await toggleRule(db(), id);
+    expect(await count("rules WHERE active = 1")).toBe(1);
+  });
+
   it("刪除：紀錄留下刪除前的規則；已經分好的交易不變", async () => {
     const t = await upsertSourceTxn(db(), src());
     const id = await saveRule(db(), base);

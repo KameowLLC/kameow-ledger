@@ -104,6 +104,17 @@ describe("資料表遷移", () => {
     expect(results).toEqual([{ sync_position: '{"page":{"start":"2025-04-02","offset":200}}', read_to: null }, { sync_position: null, read_to: null }]);
   });
 
+  it("rules_to_uncategorized: a 規則 to 待分類 is turned off, the others stay as they are", async () => {
+    await reset();
+    const all = env.TEST_MIGRATIONS;
+    const i = all.findIndex((m) => m.name.endsWith("_rules_to_uncategorized.sql"));
+    expect(i).toBeGreaterThan(0);
+    await applyD1Migrations(env.DB, all.slice(0, i));
+    await env.DB.prepare("INSERT INTO rules (id, gl_code, category_code, active, created_at) VALUES ('a', '500 - Office', '9999', 1, 'x'), ('b', '600 - Travel', '6200', 1, 'x'), ('c', '700 - Other', '6200', 0, 'x')").run();
+    await applyD1Migrations(env.DB, all.slice(i));
+    expect((await env.DB.prepare("SELECT id, active FROM rules ORDER BY id").all()).results).toEqual([{ id: "a", active: 0 }, { id: "b", active: 1 }, { id: "c", active: 0 }]);
+  });
+
   it("command_provider: an AI 指令 conversation records the AI it started with, and every one so far started on Claude", async () => {
     await reset();
     const all = env.TEST_MIGRATIONS;
