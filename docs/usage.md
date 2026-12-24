@@ -38,11 +38,11 @@ A card that passes both, and is not a large amount, is marked 「有把握」. T
 button 「確認全部有把握的」 confirms those cards at once, exactly as shown, and
 makes no rules. Cards that changed since the page was opened are skipped.
 
-**You confirm what you see.** If a 交易 changes while its page or card is open
-(the bank corrects the amount, a rule or another tab files it elsewhere), your
-confirmation writes nothing and the form says what changed. Reload, look, and
-confirm again. The AI command's cards do the same for a category, a rule or a
-提醒事項.
+**You decide on what you see.** If something changes while its page or card is
+open, your button writes nothing and the form says what changed: the bank
+corrected an amount or a payee, a rule filed the 交易 elsewhere, or another tab
+edited the 交易, a rule, a category or the settings. Reload, look, and press it
+again. The AI command's cards do the same.
 
 ## Bookkeeping rules
 

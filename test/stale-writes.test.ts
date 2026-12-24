@@ -3,14 +3,15 @@
 // says so; a 提案 is claimed only when its write changed a row.
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { alertOpen, eventHappened, resolveAlertById } from "../src/alerts";
 import { updateCategory, type Category } from "../src/categories";
 import { confirmProposal, getProposal } from "../src/command/proposals";
 import { addCustomDeadline, completeDeadline, getDeadline } from "../src/deadlines";
 import { DEFAULT_SETTINGS, getSettings, saveSettings } from "../src/settings";
-import { confirmSure, reviewQueue, sureItems } from "../src/ledger/review";
+import { confirmSure, reviewQueue, reviewTxn, sureItems } from "../src/ledger/review";
 import { confirmTxn, createManualTxn, getTxn, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
 import { NO_CONDITIONS } from "../src/rule-conditions";
-import { getRule, mapGlCode, ruleForm, saveRule, setRuleActive, type RuleInput } from "../src/rules";
+import { getRule, mapGlCode, removeRule, ruleForm, saveRule, setRuleActive, type RuleInput } from "../src/rules";
 import { categorise, count, db, freshDb, one, racing, scripted, sendMessage, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -49,6 +50,35 @@ describe("the owner's writes hold the state they were decided on", () => {
     expect(await audits("transaction", t.id)).toBe(n + 1);
   });
 
+  it("a payee the sync changed meanwhile is held too: the 規則 a card makes is for the payee it showed", async () => {
+    const source = src({ payee_raw: "Example Host", amount_cents: -2400 });
+    const { id } = await upsertSourceTxn(db(), source);
+    await categorise(id, "6200", { review: "needs_review", confidence: 0.6 });
+    const stale = beforeWrite(() => upsertSourceTxn(db(), { ...source, payee_raw: "Another Payee" }));
+    await expect(reviewTxn(stale, id, { make_rule: true })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("這筆交易剛剛有變動") });
+    expect(await txn(id)).toMatchObject({ payee_raw: "Another Payee", review_status: "needs_review" });
+    expect(await count("rules")).toBe(0);
+  });
+
+  it("a 規則 edited meanwhile is not deleted", async () => {
+    const rule: RuleInput = { ...NO_CONDITIONS, payee_type: "equals", payee_value: "EXAMPLE HOST", priority: 100, category_code: "6200", auto_confirm: 1 };
+    const id = await saveRule(db(), rule);
+    const stale = beforeWrite(() => saveRule(db(), { ...rule, category_code: "6210" }, id));
+    await expect(removeRule(stale, id)).rejects.toMatchObject({ status: 409, message: "這條規則剛剛有變動，沒有寫入，請重新整理再看一次" });
+    expect(await getRule(db(), id)).toMatchObject({ category_code: "6210" });
+    expect(await count("audit_log WHERE entity = 'rule' AND action = 'delete'")).toBe(0);
+  });
+
+  it("a 警示 that says something new meanwhile stays open", async () => {
+    const t = await waiting();
+    await eventHappened(db(), "locked_change", t.id, "金額 $24.00 → $30.00");
+    const id = (await one<{ id: string }>("SELECT id FROM alerts"))!.id;
+    const stale = beforeWrite(() => eventHappened(db(), "locked_change", t.id, "金額 $24.00 → $3,000.00"));
+    expect(await resolveAlertById(stale, id)).toBe(false);
+    expect(await alertOpen(db(), "locked_change", t.id)).toBe(true);
+    expect(await audits("alert", id)).toBe(0);
+  });
+
   it("a 備註 changed meanwhile is not written over", async () => {
     const t = await waiting();
     const stale = beforeWrite(() => updateTxnNote(db(), t.id, "另一個分頁寫的"));
@@ -81,7 +111,7 @@ describe("the owner's writes hold the state they were decided on", () => {
       await categorise(a.id, "6200", { review: "needs_review", confidence: 0.95 });
       const s = { ...DEFAULT_SETTINGS, ai_trust_min_confirmed: 1 };
       const sent = sureItems((await reviewQueue(db(), { sort: "new" }, s)).rows);
-      expect(sent).toBe(`${a.id}:6200:-2400`);
+      expect(JSON.parse(sent)).toMatchObject([{ id: a.id, category_code: "6200", amount_cents: -2400, payee: "Example Host" }]);
       return { a: await txn(a.id), sent };
     }
 

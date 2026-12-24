@@ -14,6 +14,7 @@ import { stripeFacts } from "./sync/stripe-facts";
 
 const MATCH = z.enum(["equals", "contains"]);
 type MatchType = z.infer<typeof MATCH>;
+export const MATCH_LABEL: Record<MatchType, string> = { contains: "包含", equals: "等於" };
 
 /** The columns of `rules` that hold its conditions. Null means the condition is not set. */
 export type RuleConditions = {
@@ -142,7 +143,7 @@ function text({ label, type, value, field, placeholder, ai }: {
       const v = caseKey(r[value]!);
       return r[type] === "equals" ? f === v : f.includes(v);
     },
-    describe: (r) => `${label}${r[type] === "equals" ? "等於" : "包含"}「${r[value]}」`,
+    describe: (r) => `${label}${MATCH_LABEL[r[type] ?? "contains"]}「${r[value]}」`,
     ai,
   };
 }
@@ -240,10 +241,8 @@ async function stripeProductChoices(db: D1Database): Promise<Choice[]> {
 
 const cardShort = (id: string) => `卡片 …${id.replace(/-/g, "").slice(-4)}`;
 
-const DIRECTIONS: Choice[] = [
-  { value: "out", name: "流出" },
-  { value: "in", name: "流入" },
-];
+export const DIRECTION_LABEL = { out: "流出", in: "流入" } as const;
+const DIRECTIONS: Choice[] = Object.entries(DIRECTION_LABEL).map(([value, name]) => ({ value, name }));
 
 function money(v: unknown) {
   if (!str(v)) return null;
@@ -346,7 +345,7 @@ export const RULE_CONDITIONS = {
     },
     isSet: (r) => r.direction != null,
     matches: (r, txn) => (r.direction === "in" ? txn.amount_cents > 0 : txn.amount_cents < 0),
-    describe: (r) => `方向是${DIRECTIONS.find((c) => c.value === r.direction)!.name}`,
+    describe: (r) => `方向是${DIRECTION_LABEL[r.direction!]}`,
     choices: async () => DIRECTIONS,
     ai: { fields: { direction: z.enum(["in", "out", ""]).optional().describe("out 流出、in 流入") }, how: "direction：out 流出、in 流入" },
   },

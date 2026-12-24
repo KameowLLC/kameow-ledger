@@ -5,6 +5,7 @@ import { UNCATEGORIZED } from "../category-roles";
 import type { TxnRowData } from "../ledger/query";
 import { txnActions, txnShown, type Txn } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
+import { REVIEW_LABEL, STATUS_LABEL } from "../labels";
 import { fmtMoney } from "../lib/util";
 import { Reason, SEND_TEXTS, Send } from "./send";
 
@@ -125,11 +126,11 @@ export const OpenDialog: FC<{ target: string; ghost?: boolean; children?: Child 
 /**
  * A dialog with a form in it (新增, 編輯規則, 請 AI 重新分類), sent as any other (Send: `action`, `replace`); why it was
  * refused stands under its title. `open`: it opens with the page (a 「新增」 link on another page). `also`: a button
- * beside its own, at the foot's other end (刪除這條規則).
+ * beside its own, at the foot's other end (刪除這條規則). `shown`: what an 編輯 dialog starts from (`Send`).
  */
-export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; also?: Child; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, also, children }) => (
+export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; also?: Child; shown?: Record<string, unknown>; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, also, shown, children }) => (
   <dialog id={id} class="modal" aria-labelledby={`${id}-title`} data-autoopen={open ? "1" : undefined}>
-    <Send to={action} replace={replace}>
+    <Send to={action} replace={replace} shown={shown}>
       <div class="modal-head">
         <h2 id={`${id}-title`}>{title}</h2>
         <button type="button" class="ghost modal-x" data-close aria-label="關閉">×</button>
@@ -184,11 +185,9 @@ export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; 
 
 export const StatusChips: FC<{ t: Txn }> = ({ t }) => (
   <>
-    {t.status === "pending" && <span class="chip">處理中</span>}
-    {t.status === "void" && <span class="chip">已作廢</span>}
-    {t.status === "posted" && t.review_status === "needs_review" && <a class="chip warn" href={`/review?first=${t.id}`} title="到待確認頁處理">待確認</a>}
-    {t.status === "posted" && t.review_status === "confirmed" && <span class="chip ok">已確認</span>}
-    {t.status === "posted" && t.review_status === "auto" && <span class="chip">自動</span>}
+    {t.status !== "posted" ? <span class="chip">{STATUS_LABEL[t.status]}</span>
+      : t.review_status === "needs_review" ? <a class="chip warn" href={`/review?first=${t.id}`} title="到待確認頁處理">{REVIEW_LABEL.needs_review}</a>
+      : <span class={t.review_status === "confirmed" ? "chip ok" : "chip"}>{REVIEW_LABEL[t.review_status]}</span>}
     {t.adjusts_txn_id && <span class="chip">調整</span>}
   </>
 );

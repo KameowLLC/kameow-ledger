@@ -9,6 +9,7 @@ import { UNCATEGORIZED } from "../category-roles";
 import type { Env } from "../env";
 import { closeBoard } from "../ledger/periods";
 import { bookBalances, type BalanceRow } from "../ledger/reconcile";
+import { shownBy } from "../lib/audit";
 import { bizDate, fmtMoney } from "../lib/util";
 import { buildDashboard, type Dashboard } from "../reports/dashboard";
 import { presetRange, reportLink } from "../reports/period";
@@ -137,7 +138,7 @@ export const OverviewView: FC<Overview> = (o) => {
                 // A 提醒事項's 警示 is marked done on the 提醒事項 itself, or it would be back tomorrow
                 <Send to={`/deadlines/${a.ref}/done`} replace={`#al-${a.id}`}><input type="hidden" name="from" value="overview" /><button class="ghost" type="submit">標記完成</button></Send>
               ) : (
-                <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`}><button class="ghost" type="submit">已處理</button></Send>
+                <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`} shown={{ message: a.message }}><button class="ghost" type="submit">已處理</button></Send>
               )}
             </div>
           ))}
@@ -283,6 +284,6 @@ overviewRoutes.get("/sync/:id", async (c) => {
 });
 
 overviewRoutes.post("/alerts/:id/resolve", async (c) => {
-  await resolveAlertById(c.env.DB, c.req.param("id"));
+  await resolveAlertById(c.env.DB, c.req.param("id"), "user", { decidedOn: shownBy(await c.req.parseBody()) });
   return c.body("");
 });

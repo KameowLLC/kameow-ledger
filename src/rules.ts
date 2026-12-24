@@ -6,7 +6,7 @@
 // recordHit counts it. What each condition is: src/rule-conditions.ts.
 import { UNCATEGORIZED } from "./category-roles";
 import { reapplyRules } from "./classify/engine";
-import { asReadChange, auditEntry, commitChange, newRows, type CommitWith } from "./lib/audit";
+import { asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith } from "./lib/audit";
 import { LedgerError, allOf } from "./lib/errors";
 import { numberField, pickField, readForm, readParts, type Form } from "./lib/form";
 import { nowIso, ulid } from "./lib/util";
@@ -109,8 +109,8 @@ const HOLDS = [...COLS, "active"] as const satisfies (keyof Rule)[];
 
 /**
  * A change to 規則 `old` as it was read, committed with the caller's own statements (`commitChange`): refused (409)
- * with nothing written when the 規則 changed since it was read, and, with statements of the caller's, when nothing
- * changes. Returns whether it changed the 規則.
+ * with nothing written when the 規則 changed since it was read or since the owner saw it (`decidedOn`), and, with
+ * statements of the caller's, when nothing changes. Returns whether it changed the 規則.
  */
 async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit: { action: "update" | "activate" | "deactivate"; from?: string }, opts: CommitWith): Promise<boolean> {
   const g = asReadChange(db, { entity: "rule", id: old.id, read: old, holds: HOLDS, next, audit: { actor: "user", action: audit.action, ...(audit.from ? { after: { from: audit.from } } : {}) } });
@@ -119,9 +119,8 @@ async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit:
 
 /**
  * Creates a 規則 (no `id`; `opts.newId` names it, for a caller that needs its id before the write) or edits one, then
- * applies the 規則 again to the 交易 still awaiting confirmation. Returns the 規則's id. An edit is written only if the
- * 規則 is still as it was read: one changed meanwhile is refused (409) with nothing written. An edit that changes
- * nothing writes nothing, and is refused with statements of the caller's (`commitChange`).
+ * applies the 規則 again to the 交易 still awaiting confirmation. Returns the 規則's id. An edit is written as
+ * `changeRule` does: one that changes nothing writes nothing.
  */
 export async function saveRule(db: D1Database, input: RuleInput, id?: string, opts: { newId?: string } & CommitWith = {}): Promise<string> {
   const r = pick(input);
@@ -135,17 +134,24 @@ export async function saveRule(db: D1Database, input: RuleInput, id?: string, op
   return saved;
 }
 
-/** Deletes a 規則. The 交易 it already filed stay as they are. */
-export async function removeRule(db: D1Database, id: string): Promise<void> {
+/** Deletes a 規則, held as `changeRule` holds it. The 交易 it already filed stay as they are. */
+export async function removeRule(db: D1Database, id: string, opts: CommitWith = {}): Promise<void> {
   const old = await mustGet(db, id);
-  await db.batch([db.prepare("DELETE FROM rules WHERE id = ?").bind(id), auditEntry(db, { actor: "user", action: "delete", entity: "rule", id, before: pick(old) })]);
+  const g = guardedChange(db, {
+    entity: "rule",
+    id,
+    guard: HOLDS.map((k) => `${k} IS ?`).join(" AND "),
+    binds: HOLDS.map((k) => old[k]),
+    set: null,
+    audit: { actor: "user", action: "delete", before: pick(old) },
+  });
+  await commitChange(db, { ...g, now: { ...old } }, { ...opts, refuseMeanwhile: true });
 }
 
 /**
  * Turns a 規則 on or off; false when it is so already, and nothing is written. Turning it on applies it again to the
  * 交易 awaiting confirmation, and is refused while its 會計科目 is one it cannot use (turned off since, or 待分類); turning
- * it off leaves the 交易 it filed as they are. Written only if the 規則 is still
- * as it was read: one changed meanwhile is refused (409) with nothing written.
+ * it off leaves the 交易 it filed as they are. Held as `changeRule` holds it.
  */
 export async function setRuleActive(db: D1Database, id: string, active: boolean, from?: string, opts: CommitWith = {}): Promise<boolean> {
   const old = await mustGet(db, id);
@@ -153,12 +159,6 @@ export async function setRuleActive(db: D1Database, id: string, active: boolean,
   if (!(await changeRule(db, old, { active: active ? 1 : 0 }, { action: active ? "activate" : "deactivate", from }, opts))) return false;
   if (active) await reapplyRules(db);
   return true;
-}
-
-/** Turns an active 規則 off, an inactive one on (the 規則 page's button). */
-export async function toggleRule(db: D1Database, id: string): Promise<void> {
-  const r = await mustGet(db, id);
-  await setRuleActive(db, id, !r.active);
 }
 
 /**
@@ -232,7 +232,8 @@ async function upsertSingle(db: D1Database, existing: Rule | null, draft: RuleIn
     await changeRule(db, existing, { category_code: draft.category_code }, { action: "update", from }, opts);
   } else {
     const id = ulid();
-    await commitChange(db, newRows("rule", [insertStmt(db, id, draft), auditEntry(db, { actor: "user", action: "create", entity: "rule", id, after: { ...draft, from } })]), opts);
+    const insert = [insertStmt(db, id, draft), auditEntry(db, { actor: "user", action: "create", entity: "rule", id, after: { ...draft, from } })];
+    await commitChange(db, newRows("rule", insert, { category_code: null }), opts);
   }
   await reapplyRules(db);
   return true;

@@ -55,13 +55,14 @@ describe("確認全部有把握的, through its own interface", () => {
     for (const d of ["2026-02-01", "2026-02-02"]) await categorise((await upsertSourceTxn(db(), src({ date: d, source_ts: `${d}T18:00:00Z` }))).id, "6200");
   };
 
-  it("the page sends what it showed and the module reads it back: each card on the 分類 and the amount it showed", async () => {
+  it("the page sends what it showed and the module reads it back", async () => {
     await history();
     const a = await suggested("2026-03-10", 0.9);
     const b = await suggested("2026-03-11", 0.95);
     const { rows } = await reviewQueue(db(), { sort: "old" }, DEFAULT_SETTINGS);
     const sent = sureItems(rows);
-    expect(sent).toBe(`${a}:6200:-4900,${b}:6200:-4900`);
+    const shown = { amount_cents: -4900, payee: "GitHub", category_code: "6200" };
+    expect(JSON.parse(sent)).toEqual([{ id: a, txn_date: "2026-03-10", ...shown }, { id: b, txn_date: "2026-03-11", ...shown }]);
     expect(await confirmSure(db(), sent, DEFAULT_SETTINGS)).toEqual({ confirmed: 2, skipped: 0 });
     for (const id of [a, b]) expect(await getTxn(db(), id)).toMatchObject({ review_status: "confirmed", category_code: "6200" });
   });
@@ -72,9 +73,9 @@ describe("確認全部有把握的, through its own interface", () => {
     const unsure = await suggested("2026-03-11", 0.3);
     const closed = await suggested("2026-01-11", 0.9);
     await lock("2026-01");
-    const sent = [`${ok}:6210:-4900`, `${ok}:6200:-4900`, `${unsure}:6200:-4900`, `${closed}:6200:-4900`, "nope:6200:-4900", "garbage", "a:b:c"].join(",");
-    expect(await confirmSure(db(), sent, DEFAULT_SETTINGS)).toEqual({ confirmed: 1, skipped: 6 });
-    expect(await confirmSure(db(), "", DEFAULT_SETTINGS)).toEqual({ confirmed: 0, skipped: 0 });
+    const sent = [{ id: ok, category_code: "6210" }, { id: ok, category_code: "6200" }, { id: unsure }, { id: closed }, { id: "nope" }, { id: 7 }, "garbage", null];
+    expect(await confirmSure(db(), JSON.stringify(sent), DEFAULT_SETTINGS)).toEqual({ confirmed: 1, skipped: 7 });
+    for (const nothing of ["", "[", "{}", "null"]) expect(await confirmSure(db(), nothing, DEFAULT_SETTINGS), nothing).toEqual({ confirmed: 0, skipped: 0 });
   });
 
   it("a 交易's page shows 分類來源 in words", async () => {

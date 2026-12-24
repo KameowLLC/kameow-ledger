@@ -69,7 +69,7 @@ describe("提案 for 交易: proposing", () => {
     const { tools, proposals } = commandTools(db(), { today: TODAY });
     const change = (input: object) => call(tools, "propose_txn_change", input);
     expect(await change({ txn_id: "nope", action: "confirm" })).toEqual({ error: "找不到這筆交易" });
-    expect(await change({ txn_id: done.id, action: "confirm" })).toEqual({ error: "這筆交易已經確認過了" });
+    expect(await change({ txn_id: done.id, action: "confirm" })).toEqual({ error: "這筆交易已經確認過了（分類 6200）" });
     expect(await change({ txn_id: raw.id, action: "confirm" })).toEqual({ error: "還沒選分類，不能確認" });
     expect(await change({ txn_id: done.id, action: "reclassify" })).toEqual({ error: "這筆已經確認過了，要改分類請直接改或用調整" });
     expect(await change({ txn_id: a.id, action: "edit", note: "" })).toEqual({ error: "備註已經是這樣了" });
@@ -255,7 +255,7 @@ describe("提案 for 交易: the card and its confirmation", () => {
     await updateTxnByUser(db(), c.id, { note: "年費" });
     const card = await html(`/command/${conversationId}`);
     expect(card).toContain("2026-02 已關帳，不能確認，確認時會失敗；要先解除關帳");
-    expect(card).toContain("這筆交易已經確認過了，確認不會有變更");
+    expect(card).toContain("這筆交易已經確認過了（分類 6200），確認不會有變更");
     expect(card).toContain("備註已經是這樣了，確認不會有變更");
     expect(card).toContain("這筆已經確認過了，要改分類請直接改或用調整，確認時會失敗");
 
@@ -264,7 +264,7 @@ describe("提案 for 交易: the card and its confirmation", () => {
     const r1 = await post(`/command/proposals/${closed.id}/confirm`, { category_code: "6200" });
     expect([r1.status, await r1.text()]).toEqual([409, "2026-02 已關帳，不能確認"]);
     const r2 = await post(`/command/proposals/${confirmed.id}/confirm`, { category_code: "6200" });
-    expect([r2.status, await r2.text()]).toEqual([409, "這筆交易已經確認過了，沒有變更"]);
+    expect([r2.status, await r2.text()]).toEqual([409, "這筆交易已經確認過了（分類 6200），沒有變更"]);
     const r3 = await post(`/command/proposals/${noted.id}/confirm`, { note: "年費" });
     expect([r3.status, await r3.text()]).toEqual([409, "備註已經是這樣了，沒有變更"]);
     const r4 = await post(`/command/proposals/${again.id}/confirm`, {}, { ai: { classifier: ai.classify } });

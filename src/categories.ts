@@ -163,15 +163,15 @@ export const getCategory = (db: D1Database, code: string): Promise<Category | nu
 
 /**
  * Saves the fields of a 會計科目; false when they are as they were, and nothing is written (refused, with statements of
- * the caller's: `commitChange`). Written only if the 會計科目 is still as it was read: one edited meanwhile (another
- * tab, a 提案) is refused (409) with nothing written.
+ * the caller's: `commitChange`). Written only if the 會計科目 is still as it was read, and as the owner saw it
+ * (`decidedOn`): one edited meanwhile (another tab, a 提案) is refused (409) with nothing written.
  */
 export async function updateCategory(db: D1Database, code: string, e: CategoryEdit, actor: Actor = "user", opts: CommitWith = {}): Promise<boolean> {
   const before = await getCategory(db, code);
   if (!before) throw new LedgerError("找不到這個分類", 404);
   const problem = await categoryEditProblem(db, before, e);
   if (problem) throw problem;
-  const g = asReadChange(db, { entity: "category", id: code, read: before, holds: EDITED, next: row(e), audit: { actor, action: "update" } });
+  const g = asReadChange(db, { entity: "category", id: code, read: before, shows: { ...editOf(before) }, holds: EDITED, next: row(e), audit: { actor, action: "update" } });
   return (await commitChange(db, g, { ...opts, refuseMeanwhile: true })) === "changed";
 }
 

@@ -301,7 +301,7 @@ describe("頁面", () => {
     // 操作：新增、停用、刪除規則；改設定；按立刻同步；解除警示
     await post("/rules", { payee_type: "contains", payee_value: "github", category_code: "6200", priority: "100" });
     const rule = (await db().prepare("SELECT id FROM rules").first<{ id: string }>())!;
-    await post(`/rules/${rule.id}/toggle`, {});
+    await post(`/rules/${rule.id}/active`, { active: "0" });
     await post(`/rules/${rule.id}/delete`, {});
     await post("/settings", { theme: "dark", company_name: "Example LLC", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "", reminder_days: "30", email_mode: "attention", large_amount: "2000", owner_names: "" });
     await post("/settings", { theme: "dark", company_name: "Example LLC", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "", reminder_days: "30", email_mode: "attention", large_amount: "2000", owner_names: "" }); // 沒變就不記
@@ -314,7 +314,7 @@ describe("頁面", () => {
     const actions = (await db().prepare("SELECT entity || ':' || action AS k FROM audit_log ORDER BY at").all<{ k: string }>()).results.map((r) => r.k);
     expect(actions).toEqual(["rule:create", "rule:deactivate", "rule:delete", "settings:update", "system:sync", "alert:resolve"]);
     const [settings] = await auditHistory(db(), "settings", "settings");
-    expect(changeLines(settings)).toEqual(["公司名稱：（空） → Example LLC", "外觀：system → dark", "大額門檻：$5,000.00 → $2,000.00"]);
+    expect(changeLines(settings)).toEqual(["公司名稱：（空） → Example LLC", "外觀：跟著系統 → 深色", "大額門檻：$5,000.00 → $2,000.00"]);
 
     await db().prepare("INSERT INTO webhook_events (id, event_type, resource_id, outcome, received_at) VALUES ('w1', 'verify', NULL, '200 驗證請求', ?)").bind(new Date().toISOString()).run();
     await jobRun({ id: "r1", job: "mercury_sync", status: "ok", started: new Date().toISOString(), finished: new Date().toISOString(), stats: { inserted: 3 } });

@@ -28,7 +28,9 @@ All notable changes to this project are documented here. The format follows
   follows from it.
 - Staging backs up when it has the secret `CF_API_TOKEN`. If another backup
   setting is then missing, the backup fails with a 警示, as in production.
-- A form that is refused names every field that is wrong, in the page's words.
+- A form that is refused names every field it cannot read, in the page's words,
+  not only the first. What only the books can tell (a 代碼 already taken, a closed
+  month) may be refused after that.
 - A 會計科目 whose 排序 is left empty is listed after the ones the system comes
   with, not first.
 - Every form says in place why it was refused, and keeps what was filled in. Only
@@ -62,10 +64,16 @@ All notable changes to this project are documented here. The format follows
 - A 規則 whose 會計科目 was turned off cannot be turned on: it filed nothing.
 - 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
   sent to the AI.
-- A page or a 提案 card left open no longer confirms what it never showed. When the
-  amount, the 分類, the 備註 or the thing a card would change is different by then,
-  nothing is written and the form says what changed. 確認全部有把握的 skips such a
-  card.
+- A page or a 提案 card left open no longer decides on what it never showed. When
+  the 交易 has another day, amount, payee, 分類 or 備註 by then, or the 規則, the
+  會計科目, the 設定 or the 警示 is not as it was shown, nothing is written and the
+  form says what changed. 確認全部有把握的 skips such a card. The worst of them: a
+  card confirmed with 「這個對象以後都這樣分」 after the bank changed the payee made a
+  規則 for a payee it had not shown.
+- 停用 on the 規則 page turns the 規則 off, whatever happened to it since the page
+  was opened. It turned one already off back on.
+- 紀錄, the refusals and the 警示 of a closed month say 續約, 等於 or 已作廢 where
+  they showed the stored code.
 - A text with line breaks is no longer refused as too long: each break counted as
   two characters.
 - A conversation deleted in another tab no longer shows 「AI 正在思考…」 for ever.

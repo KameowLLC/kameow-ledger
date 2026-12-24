@@ -4,10 +4,11 @@
 // For the owner only: no AI reads this loader (the AI 指令's list_reminders loads its own data).
 import type { FC } from "hono/jsx";
 import {
-  CATEGORIES, CATEGORY_LABEL, DEADLINE_FIELDS as F, REPEAT_LABEL, REPEAT_OPTIONS, URGENT_DAYS, addCustomDeadline, completeDeadline, deadlineFromForm,
+  CATEGORIES, DEADLINE_FIELDS as F, REPEAT_OPTIONS, URGENT_DAYS, addCustomDeadline, completeDeadline, deadlineFromForm,
   deleteCustomDeadline, doneDeadlines, extendDeadline, openDeadlines, reopenDeadline, setDeadlineCategory,
   type Deadline, type DeadlineCategory, type OpenDeadline,
 } from "../deadlines";
+import { CATEGORY_LABEL, REPEAT_LABEL } from "../labels";
 import { getCategories, type Category } from "../categories";
 import { getSettings, type Settings } from "../settings";
 import { str } from "../lib/form";

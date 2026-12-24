@@ -2,13 +2,15 @@
 // the thing has moved away from since (the sync, another tab, a 規則) writes nothing and says what changed.
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { alertOpen, eventHappened } from "../src/alerts";
 import { editOf, getCategory, updateCategory } from "../src/categories";
 import { getProposal } from "../src/command/proposals";
 import { addCustomDeadline, getDeadline, setDeadlineCategory } from "../src/deadlines";
 import { reviewTxn } from "../src/ledger/review";
-import { getTxn, updateTxnByUser, updateTxnNote, upsertSourceTxn, type SourceTxn } from "../src/ledger/write";
+import { createManualTxn, getTxn, updateTxnByUser, updateTxnNote, upsertSourceTxn, type SourceTxn } from "../src/ledger/write";
 import { NO_CONDITIONS } from "../src/rule-conditions";
-import { getRule, mapGlCode, saveRule, type RuleInput } from "../src/rules";
+import { getRule, mapGlCode, removeRule, saveRule, setRuleActive, type RuleInput } from "../src/rules";
+import { getSettings, saveSettings } from "../src/settings";
 import { categorise, count, db, fieldsOf, freshDb, html, lock, one, post, scripted, sendMessage, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -52,7 +54,7 @@ const MOVED: Moved[] = [
   } },
   { kind: "reminder_complete", make: async () => {
     const id = await addCustomDeadline(db(), { title: "網域續約", due_date: "2026-05-01", repeat_months: 12, category: "renewal", note: "" }, TODAY);
-    return { step: ["propose_reminder_change", { id, action: "complete" }], meanwhile: () => setDeadlineCategory(db(), id, "tax"), says: "這個提醒事項剛剛有變動（類別：renewal → tax）", as: async () => (await getDeadline(db(), id))!.done_at };
+    return { step: ["propose_reminder_change", { id, action: "complete" }], meanwhile: () => setDeadlineCategory(db(), id, "tax"), says: "這個提醒事項剛剛有變動（類別：續約 → 報稅）", as: async () => (await getDeadline(db(), id))!.done_at };
   } },
   { kind: "coa_edit", make: async () => {
     const c = (await getCategory(db(), "6120"))!;
@@ -73,6 +75,21 @@ const MOVED: Moved[] = [
   } },
 ];
 
+/** The 提案 cards of one message, each confirmed with what the page showed when it was drawn. */
+async function cardsOf(...steps: [string, unknown][]) {
+  const file = new File([new TextEncoder().encode("%PDF-1.7\n1 0 obj\n")], "invoice.pdf");
+  const r = await sendMessage(db(), env.BUCKET, scripted({ steps }).agent, { text: "x", files: [file] }, TODAY);
+  const page = await html(`/command/${r.conversationId}`);
+  return Promise.all(r.turn.proposals.map(async (p) => {
+    const to = `/command/proposals/${p.id}/confirm`;
+    const open = await fieldsOf(page, to);
+    return async (over: Record<string, string> = {}) => {
+      const res = await post(to, { ...open, ...over });
+      return [res.status, res.status === 200 ? "" : await res.text()];
+    };
+  }));
+}
+
 describe("a 提案 card left open", () => {
   it.each(MOVED)("$kind: what it would change moved since the card was drawn, so nothing is written and it stays open; drawn again, it can be confirmed", async ({ kind, make }) => {
     const { step, meanwhile, says, as } = await make();
@@ -91,6 +108,43 @@ describe("a 提案 card left open", () => {
     if (kind === "txn_reclassify") return; // It would ask the AI, which has no answer here
     expect((await post(confirm, await fieldsOf(await html(`/command/${r.conversationId}`), confirm), { ai })).status).toBe(200);
     expect((await getProposal(db(), p.id))!.status).toBe("confirmed");
+  });
+
+  it("確認交易, 改分類 and 附收據 are about the payee the card shows", async () => {
+    const { id, sync } = await waiting();
+    const cards = await cardsOf(
+      ["propose_txn_change", { txn_id: id, action: "confirm" }],
+      ["propose_category_change", { txn_id: id, category_code: "6210", reason: "AI" }],
+      ["propose_receipt", { txn_id: id, file: 1 }],
+    );
+    await sync({ payee_raw: "Another Payee" });
+    for (const confirm of cards) expect(await confirm()).toEqual([409, `這筆交易剛剛有變動（對象：Example Host → Another Payee）${RELOAD}`]);
+    expect(await txn(id)).toMatchObject({ category_code: "6200", review_status: "needs_review" });
+    expect(await count("receipts")).toBe(0);
+  });
+
+  it("a 改分類 card drawn before its month was closed does not record a 調整 it never spoke of", async () => {
+    const { id } = await waiting();
+    const [confirm] = await cardsOf(["propose_category_change", { txn_id: id, category_code: "6210", reason: "AI" }]);
+    await reviewTxn(db(), id);
+    await lock("2026-03");
+    expect(await confirm()).toEqual([409, `這筆交易剛剛有變動（月份已關帳：否 → 是）${RELOAD}`]);
+    expect(await count("transactions")).toBe(1);
+  });
+
+  it("a card for what is so already says what else changed: a 確認 is of the 分類 it shows", async () => {
+    const { id } = await waiting();
+    const [confirm] = await cardsOf(["propose_txn_change", { txn_id: id, action: "confirm" }]);
+    await updateTxnByUser(db(), id, { category_code: "6990" });
+    expect(await confirm()).toEqual([409, "這筆交易已經確認過了（分類 6990），沒有變更"]);
+  });
+
+  it("a card whose 規則 is gone says so, not what its fields lack", async () => {
+    const rule = await saveRule(db(), GITHUB);
+    const [confirm] = await cardsOf(["propose_rule_edit", { id: rule, category_code: "6210" }]);
+    await removeRule(db(), rule);
+    expect(await confirm()).toEqual([404, "找不到這條規則"]);
+    expect(await confirm({ category_code: "", payee_value: "" })).toEqual([404, "找不到這條規則"]);
   });
 
   it("a 備註 card is about the 備註: a new amount does not hold it back", async () => {
@@ -123,6 +177,95 @@ describe("a page left open", () => {
     // Drawn again, it is confirmed
     expect((await post(`/transactions/${id}/confirm`, await fieldsOf(await html("/review"), `/transactions/${id}/confirm`))).status).toBe(200);
     expect(await txn(id)).toMatchObject({ category_code: "6200", review_status: "confirmed", amount_cents: -2700 });
+  });
+
+  it("a 待確認 card, the 交易 page and the 交易 list are about the payee they show, and so is the 規則 made there", async () => {
+    const { id, sync } = await waiting();
+    const other = await waiting({ payee_raw: "Another Payee", amount_cents: -99900 });
+    const names = (was: string, now: string) => [409, `這筆交易剛剛有變動（對象：${was} → ${now}）${RELOAD}`];
+    expect(await sentLate("/review", `/transactions/${id}/confirm`, () => sync({ payee_raw: "Another Payee" }), { make_rule: "1" })).toEqual(names("Example Host", "Another Payee"));
+    expect(await sentLate(`/transactions/${id}`, `/transactions/${id}/edit`, () => sync({ payee_raw: "Third Payee" }), { make_rule: "1" })).toEqual(names("Another Payee", "Third Payee"));
+    expect(await sentLate("/transactions", `/transactions/${id}/category`, () => sync({ payee_raw: "Example Host" }), { category_code: "6210" })).toEqual(names("Third Payee", "Example Host"));
+    expect([await count("rules"), (await txn(other.id)).review_status]).toEqual([0, "needs_review"]);
+  });
+
+  it("a card that needs no 確認 any more still makes no 規則 for a payee it never showed", async () => {
+    const { id, sync } = await waiting();
+    const sent = await sentLate("/review", `/transactions/${id}/confirm`, async () => {
+      await updateTxnByUser(db(), id, { category_code: "6210" });
+      await sync({ payee_raw: "Another Payee" });
+    }, { category_code: "6210", make_rule: "1" });
+    expect(sent).toEqual([409, `這筆交易剛剛有變動（對象：Example Host → Another Payee）${RELOAD}`]);
+    expect(await count("rules")).toBe(0);
+  });
+
+  it("作廢 is of the 交易 the page shows", async () => {
+    const owner = (await one<{ id: string }>("SELECT id FROM money_accounts WHERE kind = 'owner' AND source = 'manual'"))!.id;
+    const t = await createManualTxn(db(), { account_id: owner, txn_date: "2026-03-10", amount_cents: -9600, payee: "Example Store", category_code: "6060" }, TODAY);
+    const sent = () => sentLate(`/transactions/${t.id}`, `/transactions/${t.id}/edit`, () => updateTxnByUser(db(), t.id, { category_code: "6200" }));
+    const open = await fieldsOf(await html(`/transactions/${t.id}`), `/transactions/${t.id}/edit`);
+    await sent();
+    const res = await post(`/transactions/${t.id}/void`, open);
+    expect([res.status, await res.text()]).toEqual([409, `這筆交易剛剛有變動（分類：6060 → 6200）${RELOAD}`]);
+    expect((await txn(t.id)).status).toBe("posted");
+  });
+
+  it("規則: 停用 pressed twice, on two pages, leaves it off; 編輯 and 刪除 are of the 規則 the page shows", async () => {
+    const id = await saveRule(db(), GITHUB);
+    const active = async () => (await getRule(db(), id))!.active;
+    expect((await sentLate("/rules", `/rules/${id}/active`, () => setRuleActive(db(), id, false)))[0]).toBe(303);
+    expect(await active()).toBe(0);
+    expect((await sentLate("/rules", `/rules/${id}/active`, () => setRuleActive(db(), id, true)))[0]).toBe(303);
+    expect(await active()).toBe(1);
+    const moved = (to: string) => () => saveRule(db(), { ...GITHUB, category_code: to }, id);
+    const says = (was: string, now: string) => [409, `這條規則剛剛有變動（分類：${was} → ${now}）${RELOAD}`];
+    expect(await sentLate("/rules", `/rules/${id}`, moved("6990"), { priority: "50" })).toEqual(says("6200", "6990"));
+    expect(await sentLate("/rules", `/rules/${id}/active`, moved("6210"))).toEqual(says("6990", "6210"));
+    const open = await fieldsOf(await html("/rules"), `/rules/${id}`);
+    await moved("6060")();
+    const res = await post(`/rules/${id}/delete`, open);
+    expect([res.status, await res.text()]).toEqual(says("6210", "6060"));
+    expect(await getRule(db(), id)).toMatchObject({ category_code: "6060", priority: 100, active: 1 });
+  });
+
+  it("GL code 對照: a line another tab mapped since is not mapped back", async () => {
+    await upsertSourceTxn(db(), src({ payee_raw: "Example Office Store", raw_json: JSON.stringify({ kind: "outgoingPayment", generalLedgerCodeName: "500 - Office" }) }));
+    const sent = await sentLate("/rules", "/rules/gl", () => mapGlCode(db(), "500 - Office", "6990"), { category_code: "6200" });
+    expect(sent).toEqual([409, `這條規則剛剛有變動（分類：（空） → 6990）${RELOAD}`]);
+    expect(await sentLate("/rules", "/rules/gl", () => mapGlCode(db(), "500 - Office", null), { category_code: "6200" })).toEqual([409, `這條規則剛剛有變動（分類：6990 → （空））${RELOAD}`]);
+    expect(await count("rules WHERE active = 1")).toBe(0);
+  });
+
+  it("會計科目 and 設定: what another tab saved since is not saved over", async () => {
+    const c = (await getCategory(db(), "6120"))!;
+    const cat = await sentLate("/categories", "/categories/6120", () => updateCategory(db(), "6120", { ...editOf(c), description: "和客戶吃飯。" }), { sort_order: "311" });
+    expect(cat).toEqual([409, `這個會計科目剛剛有變動（說明：${c.description} → 和客戶吃飯。）${RELOAD}`]);
+    expect(await getCategory(db(), "6120")).toMatchObject({ description: "和客戶吃飯。", sort_order: c.sort_order });
+
+    const set = await sentLate("/settings", "/settings", () => saveSettings(db(), { large_amount_cents: 900000 }, { today: TODAY }), { company_name: "Example LLC" });
+    expect(set).toEqual([409, `設定剛剛有變動（大額門檻：$5,000.00 → $9,000.00）${RELOAD}`]);
+    expect(await getSettings(db())).toMatchObject({ large_amount_cents: 900000, company_name: "" });
+  });
+
+  it("已處理 ends the 警示 the page shows, not what it says by now", async () => {
+    const { id } = await waiting();
+    await eventHappened(db(), "locked_change", id, "金額 $24.00 → $30.00");
+    const alert = (await one<{ id: string }>("SELECT id FROM alerts WHERE kind = 'locked_change'"))!.id;
+    const sent = await sentLate("/", `/alerts/${alert}/resolve`, () => eventHappened(db(), "locked_change", id, "金額 $24.00 → $3,000.00"));
+    expect(sent).toEqual([409, `這個警示剛剛有變動（訊息：金額 $24.00 → $30.00 → 金額 $24.00 → $3,000.00）${RELOAD}`]);
+    expect(await alertOpen(db(), "locked_change", id)).toBe(true);
+    expect((await sentLate("/", `/alerts/${alert}/resolve`, async () => {}))[0]).toBe(200);
+    expect(await alertOpen(db(), "locked_change", id)).toBe(false);
+  });
+
+  it("a long 備註 that changed at its end: the refusal shows where", async () => {
+    const { id } = await waiting();
+    const long = "這筆是三月份的主機費用，".repeat(8);
+    await updateTxnNote(db(), id, `${long}付款人是甲`);
+    const [status, says] = await sentLate(`/transactions/${id}`, `/transactions/${id}/edit`, () => updateTxnNote(db(), id, `${long}付款人是乙`));
+    expect(status).toBe(409);
+    expect(says).toMatch(/（備註：….*付款人是甲 → ….*付款人是乙）/);
+    expect((says as string).length).toBeLessThan(120);
   });
 
   it("a 待確認 card does not file back what another tab filed since", async () => {
@@ -246,6 +389,15 @@ describe("確認全部有把握的", () => {
     await a.sync({ amount_cents: -2500 });
     expect(await bulk(items)).toBe("/review?confirmed=1&skipped=1");
     expect([(await txn(a.id)).review_status, (await txn(b.id)).review_status]).toEqual(["needs_review", "confirmed"]);
+  });
+
+  it("a card whose payee changed since is skipped, also when the new one has the same history", async () => {
+    const [a] = await sure();
+    const items = await all();
+    await reviewTxn(db(), (await waiting({ payee_raw: "Another Payee" })).id);
+    await a.sync({ payee_raw: "Another Payee" });
+    expect(await bulk(items)).toBe("/review?confirmed=1&skipped=1");
+    expect((await txn(a.id)).review_status).toBe("needs_review");
   });
 
   it("a card the owner confirmed by itself since is done, whatever 分類 it got", async () => {

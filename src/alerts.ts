@@ -7,7 +7,7 @@
 // or was checked for these subjects only; an event happened. This module decides whether that inserts, refreshes or
 // resolves a row.
 // A kind without an entry does not compile, and the types refuse a ref where a kind has no subject and vice versa.
-import { CHANGED_SQL, auditEntry, type Actor } from "./lib/audit";
+import { CHANGED_SQL, auditEntry, commitChange, type Actor, type CommitWith } from "./lib/audit";
 import { nowIso, ulid } from "./lib/util";
 
 export type Severity = "info" | "warning" | "error";
@@ -216,15 +216,19 @@ export async function eventHappened<K extends EventKind>(db: D1Database, kind: K
   await upsert(db, kind, ref, message, severityOf(kind, undefined));
 }
 
-/** The owner pressed 已處理: resolves this one and records it. Already resolved or unknown: does nothing and returns false. */
-export async function resolveAlertById(db: D1Database, id: string, actor: Actor = "user"): Promise<boolean> {
+/**
+ * The owner pressed 已處理: resolves this one and records it. Already resolved or unknown: does nothing and returns
+ * false. Refused (409) when it says something else by now than the page did (`decidedOn`): there is more to look at.
+ */
+export async function resolveAlertById(db: D1Database, id: string, actor: Actor = "user", opts: CommitWith = {}): Promise<boolean> {
   const a = await db.prepare("SELECT message FROM alerts WHERE id = ? AND resolved_at IS NULL").bind(id).first<{ message: string }>();
   if (!a) return false;
-  await db.batch([
-    db.prepare("UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL").bind(nowIso(), id),
-    auditEntry(db, { actor, action: "resolve", entity: "alert", id, before: { message: a.message } }),
-  ]);
-  return true;
+  const statements = [
+    db.prepare("UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL AND message = ?").bind(nowIso(), id, a.message),
+    auditEntry(db, { actor, action: "resolve", entity: "alert", id, before: a }, { sql: CHANGED_SQL, binds: [] }),
+  ];
+  const changed = (results: D1Result[]) => (results[0]?.meta.changes ?? 0) > 0;
+  return (await commitChange(db, { entity: "alert", statements, changed, now: a }, opts)) === "changed";
 }
 
 /** What an event asked the owner for has been done: its open 警示 for this subject ends, on record as the system's. */

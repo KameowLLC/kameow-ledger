@@ -12,6 +12,7 @@
 import { choiceField, dayField, readForm, str, textField, type Form } from "./lib/form";
 import { LedgerError } from "./lib/errors";
 import { commitChange, guardedChange, rowAudit, type Actor, type CommitWith, type GuardedStatements } from "./lib/audit";
+import { CATEGORY_LABEL } from "./labels";
 import { getSettings } from "./settings";
 import { DEADLINE_ALERTS, conditionEnded, conditionHolds, conditionHoldsOnlyFor, isDeadlineAlert } from "./alerts";
 import { addDays, monthEnd, nowIso, periodOf, shiftPeriod, ulid } from "./lib/util";
@@ -65,7 +66,6 @@ export const daysUntil = (due: string, today: string) => Math.round((Date.parse(
 
 export const REPEAT_OPTIONS = [0, 1, 3, 12] as const;
 export type RepeatMonths = (typeof REPEAT_OPTIONS)[number];
-export const REPEAT_LABEL: Record<number, string> = { 0: "不重複", 1: "每月", 3: "每季", 12: "每年" };
 
 /** 往後 n 個月的同一天；那個月沒有這一天（例如 1/31 → 2 月）就用月底。 */
 export function addMonths(date: string, n: number): string {
@@ -302,8 +302,6 @@ async function mustGet(db: D1Database, id: string) {
 /** 每月的訂閱不在這裡：它們由 reports/subscriptions.ts 從交易直接算出來，不用提醒。 */
 export const CATEGORIES = ["renewal", "tax", "other"] as const;
 export type DeadlineCategory = (typeof CATEGORIES)[number];
-/** Each category's name, on the page and its tabs. */
-export const CATEGORY_LABEL: Record<DeadlineCategory, string> = { renewal: "續約", tax: "報稅", other: "其他" };
 
 export interface DeadlineInput {
   title: string;

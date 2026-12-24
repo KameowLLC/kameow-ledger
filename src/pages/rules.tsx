@@ -3,10 +3,11 @@
 import type { FC } from "hono/jsx";
 import { FORM_DEFAULT, UNCATEGORIZED } from "../category-roles";
 import { getCategories, type Category } from "../categories";
+import { shownBy } from "../lib/audit";
 import { str } from "../lib/form";
 import { fmtDollars } from "../lib/util";
 import { RULE_CONDITIONS, describeConditions, describeRule, ruleChoices, sameValue, type Choice, type Condition, type ConditionKey, type RuleChoices } from "../rule-conditions";
-import { GL_RULE_PRIORITY, RULE_FIELDS, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, toggleRule, type ActiveRules, type Rule, type RuleInput } from "../rules";
+import { GL_RULE_PRIORITY, RULE_FIELDS, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, ruleShown, saveRule, setRuleActive, type ActiveRules, type Rule, type RuleInput } from "../rules";
 import { Send, SendButton } from "../views/send";
 import { CategorySelect, Dialog, Field, OpenDialog, PageHead } from "../views/ui";
 import { page, pageRoutes } from "./page";
@@ -108,15 +109,19 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
                   <td>
                     <div class="row" style="flex-wrap:nowrap">
                       <OpenDialog target={`dlg-rule-${r.id}`} ghost>編輯</OpenDialog>
-                      <Send to={`/rules/${r.id}/toggle`}><button class="ghost" type="submit">{r.active ? "停用" : "啟用"}</button></Send>
+                      <Send to={`/rules/${r.id}/active`} shown={ruleShown(r)}>
+                        <input type="hidden" name="active" value={r.active ? "0" : "1"} />
+                        <button class="ghost" type="submit">{r.active ? "停用" : "啟用"}</button>
+                      </Send>
                     </div>
                     <Dialog
-                      id={`dlg-rule-${r.id}`} title="編輯規則" action={`/rules/${r.id}`} submit="儲存"
+                      id={`dlg-rule-${r.id}`} title="編輯規則" action={`/rules/${r.id}`} submit="儲存" shown={ruleShown(r)}
                       also={<SendButton to={`/rules/${r.id}/delete`} class="danger" confirm={`確定刪除「${describeRule(r, opts)}」這條規則？已經分好的交易不會變。`}>刪除這條規則</SendButton>}
                     >
                       <RuleFields cats={cats} opts={opts} r={r} id={`rule-${r.id}`} />
                       {isGlMapping(r) && <p class="small muted">這條是 GL code 對照：加上其他條件就變成一般規則，下方對照表的這個 GL code 會改成「不對照」。</p>}
-                      <p class="small muted">已命中 {r.hit_count} 次。改完會重新套用到還沒確認的交易；已經確認的交易不會變。</p>                    </Dialog>
+                      <p class="small muted">已命中 {r.hit_count} 次。改完會重新套用到還沒確認的交易；已經確認的交易不會變。</p>
+                    </Dialog>
                   </td>
                 </tr>
               );
@@ -142,7 +147,7 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
                   <td>{g.value}</td>
                   <td class="num">{g.n} 筆</td>
                   <td>
-                    <Send to="/rules/gl">
+                    <Send to="/rules/gl" shown={{ category_code: cur?.category_code ?? null }}>
                       <input type="hidden" name="gl_code" value={g.value} />
                       <div class="row" style="flex-wrap:nowrap">
                         <select name="category_code" aria-label={`${g.value} 對照的科目`}>
@@ -176,19 +181,22 @@ rulesRoutes.post("/rules", async (c) => {
 // GL code 對照: 不對照 (no 會計科目) turns its 規則 off
 rulesRoutes.post("/rules/gl", async (c) => {
   const b = await c.req.parseBody();
-  await mapGlCode(c.env.DB, str(b.gl_code), str(b.category_code) || null);
+  await mapGlCode(c.env.DB, str(b.gl_code), str(b.category_code) || null, { decidedOn: shownBy(b) });
   return c.redirect("/rules", 303);
 });
 // Editing a 規則 applies it again to the 交易 not yet confirmed; confirmed ones stay as they are
 rulesRoutes.post("/rules/:id", async (c) => {
-  await saveRule(c.env.DB, ruleFromForm(await c.req.parseBody()), c.req.param("id"));
+  const b = await c.req.parseBody();
+  await saveRule(c.env.DB, ruleFromForm(b), c.req.param("id"), { decidedOn: shownBy(b) });
   return c.redirect("/rules", 303);
 });
 rulesRoutes.post("/rules/:id/delete", async (c) => {
-  await removeRule(c.env.DB, c.req.param("id"));
+  await removeRule(c.env.DB, c.req.param("id"), { decidedOn: shownBy(await c.req.parseBody()) });
   return c.redirect("/rules", 303);
 });
-rulesRoutes.post("/rules/:id/toggle", async (c) => {
-  await toggleRule(c.env.DB, c.req.param("id"));
+// 停用 and 啟用: the button says which, so pressed on two pages it does the same twice
+rulesRoutes.post("/rules/:id/active", async (c) => {
+  const b = await c.req.parseBody();
+  await setRuleActive(c.env.DB, c.req.param("id"), str(b.active) === "1", undefined, { decidedOn: shownBy(b) });
   return c.redirect("/rules", 303);
 });

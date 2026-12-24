@@ -7,8 +7,9 @@ import type { FC } from "hono/jsx";
 import { reclassifyWithAI } from "../classify/engine";
 import { reviewTotal } from "../ledger/query";
 import { REVIEW_LIMIT, REVIEW_SORTS, confirmSure, getReviewRow, payeeCards, reviewQueue, reviewTxn, sureItems, type ReviewRow, type ReviewSort } from "../ledger/review";
-import { decidedFrom, txnActions, txnShown } from "../ledger/write";
+import { txnActions, txnShown } from "../ledger/write";
 import { getCategories, type Category } from "../categories";
+import { shownBy } from "../lib/audit";
 import { str } from "../lib/form";
 import { getSettings } from "../settings";
 import { fmtMoney } from "../lib/util";
@@ -82,7 +83,7 @@ export const ReviewView: FC<ReviewPage> = ({ cats, sort, rows, total, done }) =>
     <>
       <PageHead title="待確認" sub={total.count ? `${total.count} 筆等你確認分類・合計 ${fmtMoney(total.cents)}` : undefined}>
         {sure.length > 0 && (
-          // The cards shown, each with the 分類 and the amount shown: what the owner saw is what is confirmed
+          // The cards shown, each with what it shows: what the owner saw is what is confirmed
           <Send to="/review/confirm-sure">
             <input type="hidden" name="items" value={sureItems(rows)} />
             <SendButton confirm={`照卡片上的分類確認這 ${sure.length} 筆標「有把握」的交易？不會建規則。`}>確認全部有把握的（{sure.length} 筆）</SendButton>
@@ -118,7 +119,7 @@ reviewRoutes.post("/transactions/:id/confirm", async (c) => {
   const [db, id, b] = [c.env.DB, c.req.param("id"), await c.req.parseBody()];
   const settings = await getSettings(db);
   const before = b.make_rule ? await payeeCards(db, id, settings) : null;
-  await reviewTxn(db, id, { category_code: str(b.category_code), make_rule: !!b.make_rule }, decidedFrom(b));
+  await reviewTxn(db, id, { category_code: str(b.category_code), make_rule: !!b.make_rule }, shownBy(b));
   if (!before?.size) return c.body("");
   const [after, cats] = await Promise.all([payeeCards(db, id, settings), getCategories(db)]);
   return c.html(

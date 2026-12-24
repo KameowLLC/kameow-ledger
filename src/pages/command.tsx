@@ -29,7 +29,9 @@ import { ReminderFields } from "./deadlines";
 import { UNCATEGORIZED } from "../category-roles";
 import { describeRule } from "../rule-conditions";
 import { RuleFields } from "./rules";
-import { CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, REPEAT_LABEL, type Deadline, type DeadlineCategory } from "../deadlines";
+import { CATEGORIES as DEADLINE_CATEGORIES, type Deadline } from "../deadlines";
+import { CATEGORY_LABEL, REPEAT_LABEL, REVIEW_LABEL, STATUS_LABEL } from "../labels";
+import { label } from "../lib/audit";
 import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT } from "../lib/upload";
 import { bizDate, fmtDateTime, fmtDollars } from "../lib/util";
@@ -102,7 +104,7 @@ const Status: FC<{ p: ProposalRow }> = ({ p }) =>
 
 const Warnings: FC<{ warnings: string[] }> = ({ warnings }) => <>{warnings.map((w) => <div class="small"><span class="chip warn">注意</span>{w}</div>)}</>;
 
-const reminderCategory = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ?? c;
+const reminderCategory = (c: string) => label(CATEGORY_LABEL, c);
 
 /** Where a confirmed 提案's result is seen, by what it is (PROPOSAL_KINDS' result). */
 const RESULT_LINK = {
@@ -117,8 +119,7 @@ const RESULT_LINK = {
 const REAPPLIES = "確認後會重新套用到還沒確認的交易；已經確認的交易不會變。";
 
 /** A 交易's state in a card's 目前 line, as its page's status chips name it. */
-const txnState = (t: { status: string; review_status: string }) =>
-  t.status === "void" ? "已作廢" : t.status !== "posted" ? "處理中" : t.review_status === "confirmed" ? "已確認" : t.review_status === "auto" ? "自動" : "待確認";
+const txnState = (t: Pick<TxnRowData, "status" | "review_status">) => (t.status === "posted" ? REVIEW_LABEL[t.review_status] : STATUS_LABEL[t.status]);
 
 /** A 提醒事項 as a change card shows it: its title, due date, category and repeat, as they are now. */
 const ReminderNow: FC<{ d: Deadline }> = ({ d }) => (

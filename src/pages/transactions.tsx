@@ -4,7 +4,9 @@ import type { FC } from "hono/jsx";
 import { FORM_DEFAULT } from "../category-roles";
 import { acceptsManualTxns, listAccounts } from "../ledger/accounts";
 import { countTxns, exportTxns, getTxnRow, listTxns, type TxnFilter } from "../ledger/query";
-import { TXN_FIELDS as F, createManualTxn, decidedFrom, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
+import { TXN_FIELDS as F, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
+import { STATUS_LABEL } from "../labels";
+import { shownBy } from "../lib/audit";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
@@ -127,7 +129,7 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
               <select id="filter-review" name="review"><option value="">全部</option><option value="needs_review" selected={q.review === "needs_review"}>待確認</option><option value="auto" selected={q.review === "auto"}>自動</option><option value="confirmed" selected={q.review === "confirmed"}>已確認</option></select>
             </div>
             <div><label for="filter-status">交易狀態</label>
-              <select id="filter-status" name="status"><option value="">不含作廢</option><option value="posted" selected={q.status === "posted"}>已入帳</option><option value="pending" selected={q.status === "pending"}>處理中</option><option value="void" selected={q.status === "void"}>已作廢</option><option value="all" selected={q.status === "all"}>全部</option></select>
+              <select id="filter-status" name="status"><option value="">不含作廢</option>{Object.entries(STATUS_LABEL).map(([v, name]) => <option value={v} selected={q.status === v}>{name}</option>)}<option value="all" selected={q.status === "all"}>全部</option></select>
             </div>
             <div><label for="filter-receipt">收據</label>
               <select id="filter-receipt" name="receipt"><option value="">全部</option><option value="missing" selected={q.receipt === "missing"}>沒有收據</option><option value="has" selected={q.receipt === "has"}>有收據</option></select>
@@ -185,7 +187,7 @@ transactionsRoutes.post("/transactions", async (c) => {
 // A row's 分類 list: answers the row as it is after the change
 transactionsRoutes.post("/transactions/:id/category", async (c) => {
   const b = await c.req.parseBody();
-  await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined }, { decidedOn: decidedFrom(b) });
+  await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined }, { decidedOn: shownBy(b) });
   const [row, cats] = await Promise.all([getTxnRow(c.env.DB, c.req.param("id")), getCategories(c.env.DB)]);
   return c.html(<TxnRow t={row!} cats={cats} />);
 });

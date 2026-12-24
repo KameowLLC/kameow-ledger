@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getTxn, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { NO_CONDITIONS, ruleChoices } from "../src/rule-conditions";
-import { GL_RULE_PRIORITY, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, setRuleActive, toggleRule, upsertPayeeRule, type RuleInput } from "../src/rules";
+import { GL_RULE_PRIORITY, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, setRuleActive, upsertPayeeRule, type RuleInput } from "../src/rules";
 import { count, db, freshDb, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -55,7 +55,7 @@ describe("規則", () => {
     await setRuleActive(db(), id, false);
     const t = await upsertSourceTxn(db(), src());
     expect((await getTxn(db(), t.id))!.category_code).toBe("9999");
-    await toggleRule(db(), id);
+    await setRuleActive(db(), id, true);
     expect((await getTxn(db(), t.id))!.category_code).toBe("6200");
     expect((await audit(id)).map((a) => a.action)).toEqual(["activate", "deactivate", "create"]);
     await setRuleActive(db(), id, true); // 已經啟用：不重複記
@@ -66,7 +66,7 @@ describe("規則", () => {
     const id = await saveRule(db(), base);
     await setRuleActive(db(), id, false);
     await db().prepare("UPDATE categories SET active = 0 WHERE code = '6200'").run();
-    await expect(toggleRule(db(), id)).rejects.toThrow("分類不存在或已停用");
+    await expect(setRuleActive(db(), id, true)).rejects.toThrow("分類不存在或已停用");
     expect(await count("rules WHERE active = 1")).toBe(0);
     // Both at the same moment: the 規則 on, its 會計科目 off
     await db().prepare("UPDATE rules SET active = 1").run();
@@ -74,7 +74,7 @@ describe("規則", () => {
     await saveRule(db(), { ...base, payee_value: "EXAMPLE", category_code: "6210" });
     expect(await getTxn(db(), t.id)).toMatchObject({ category_code: "9999", classified_by: null });
     // It can still be turned off
-    await toggleRule(db(), id);
+    await setRuleActive(db(), id, false);
     expect(await count("rules WHERE active = 1")).toBe(1);
   });
 

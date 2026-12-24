@@ -63,7 +63,7 @@ export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, s
       {alerts.map((a) => (
         <div class={`alert ${a.severity}`} id={`al-${a.id}`}>
           <div>{a.message} <AlertLink a={a} here="/reconciliation" /></div>
-          <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`}><button class="ghost" type="submit">已處理</button></Send>
+          <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`} shown={{ message: a.message }}><button class="ghost" type="submit">已處理</button></Send>
         </div>
       ))}
     </>

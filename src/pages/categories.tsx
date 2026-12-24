@@ -5,12 +5,13 @@ import {
   COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, getCategory, newCategoryFromForm, normalSide,
   postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
+import { KIND_LABEL } from "../labels";
+import { shownBy } from "../lib/audit";
 import { LedgerError } from "../lib/errors";
 import { Send } from "../views/send";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
-const KIND_LABEL: Record<Category["kind"], string> = { income: "收入", expense: "費用", asset: "資產", equity: "權益", transfer: "轉帳", suspense: "待分類" };
 // The page's tabs: [query value, name, the types it holds]
 const COA_TABS: [string, string, Category["kind"][]][] = [
   ["asset", "資產", ["asset"]],
@@ -131,7 +132,7 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
                   <td>
                     <details>
                       <summary class="small" style="white-space:nowrap">編輯</summary>
-                      <Send to={`/categories/${k.code}`} style="min-width:260px;margin-top:8px">
+                      <Send to={`/categories/${k.code}`} shown={{ ...editOf(k) }} style="min-width:260px;margin-top:8px">
                         <CoaFields id={`cat-${k.code}`} e={editOf(k)} active={{ locked: locked && !!k.active }} narrow />
                         <button type="submit">儲存</button>
                       </Send>
@@ -174,7 +175,8 @@ categoriesRoutes.post("/categories", async (c) => {
 
 categoriesRoutes.post("/categories/:code", async (c) => {
   const code = c.req.param("code");
-  const edit = categoryFromForm(await c.req.parseBody());
-  await updateCategory(c.env.DB, code, edit);
+  const b = await c.req.parseBody();
+  const edit = categoryFromForm(b);
+  await updateCategory(c.env.DB, code, edit, "user", { decidedOn: shownBy(b) });
   return c.redirect(listedAt(code, edit.active), 303);
 });

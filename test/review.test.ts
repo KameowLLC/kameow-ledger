@@ -3,7 +3,7 @@ import { reclassifyWithAI, type AiClassifier } from "../src/classify/engine";
 import { reviewTxn } from "../src/ledger/review";
 import { correctCategory, createManualTxn, getTxn, txnActions, txnBlockers, updateTxnByUser, upsertSourceTxn, voidManualTxn, type TxnState } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
-import { categorise, count, db, freshDb, html, lock, post, setSetting, src } from "./helpers";
+import { categorise, count, db, fieldsOf, freshDb, html, lock, post, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -345,8 +345,8 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
   describe("確認全部有把握的", () => {
     /** The cards marked 「有把握」, in page order */
     const sure = async () => (await cards()).filter((c) => c.html.includes('<span class="chip ok">有把握</span>')).map((c) => c.id);
-    /** What the page's button sends: the cards it showed, each with the 分類 and the amount it showed */
-    const sent = async () => (await html("/review")).match(/name="items" value="([^"]*)"/)?.[1] ?? null;
+    /** What the page's button sends: the cards it showed, each with what it showed */
+    const sent = async () => (await fieldsOf(await html("/review"), "/review/confirm-sure")).items;
     const bulk = (items: string) => post("/review/confirm-sure", { items });
 
     it("a card is 有把握 when the AI is at or above the 信心度門檻 and the owner confirmed its 分類 for the payee 確認筆數 times; the button counts and sends just those", async () => {
@@ -357,7 +357,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       await suggested("2026-03-13", 0.95, "6200", "Linear"); // a payee never confirmed
       expect(await sure()).toEqual([yes]);
       expect(await html("/review")).toContain("確認全部有把握的（1 筆）");
-      expect(await sent()).toBe(`${yes}:6200:-4900`);
+      expect(JSON.parse(await sent())).toEqual([{ id: yes, txn_date: "2026-03-10", amount_cents: -4900, payee: "GitHub", category_code: "6200" }]);
 
       // A 大額 交易 is always looked at one by one
       const big = await upsertSourceTxn(db(), src({ date: "2026-03-15", source_ts: "2026-03-15T18:00:00Z", payee_raw: "GitHub", amount_cents: -500000 }));
@@ -368,7 +368,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
     it("with no 有把握 card, there is no button", async () => {
       await suggested("2026-03-10", 0.95);
       expect(await html("/review")).not.toContain("確認全部有把握的");
-      expect(await sent()).toBeNull();
+      expect(await sent()).toBeUndefined();
     });
 
     it("confirms each card sent on the 分類 it showed, one audit entry each, and makes no 規則", async () => {
@@ -377,7 +377,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       const b = await suggested("2026-03-11", 0.95);
       const rules = await count("rules");
       const audits = await count("audit_log");
-      const res = await bulk(`${a}:6200:-4900,${b}:6200:-4900`);
+      const res = await bulk(await sent());
       expect(res.status).toBe(303);
       expect(res.headers.get("Location")).toBe("/review?confirmed=2");
       for (const id of [a, b]) expect(await getTxn(db(), id)).toMatchObject({ category_code: "6200", review_status: "confirmed" });
@@ -393,11 +393,13 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       const done = await suggested("2026-03-12", 0.9);
       const closed = await suggested("2026-01-12", 0.9);
       const ok = await suggested("2026-03-13", 0.9);
+      const shown = JSON.parse(await sent());
       await categorise(moved, "6210", { review: "needs_review", confidence: 0.9 }); // the AI asked again: another 分類
       await categorise(unsure, "6200", { review: "needs_review", confidence: 0.3 });
       await reviewTxn(db(), done);
       await lock("2026-01");
-      const res = await bulk([...[moved, unsure, done, closed, ok, "nope"].map((id) => `${id}:6200:-4900`), "garbage"].join(","));
+      expect(shown).toHaveLength(5);
+      const res = await bulk(JSON.stringify([...shown, { ...shown[0], id: "nope" }, "garbage"]));
       expect(res.headers.get("Location")).toBe("/review?confirmed=1&skipped=5");
       expect(await getTxn(db(), ok)).toMatchObject({ review_status: "confirmed" });
       for (const id of [moved, unsure, closed]) expect(await getTxn(db(), id)).toMatchObject({ review_status: "needs_review" });
@@ -408,7 +410,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
     it("refuses a request from another site, like every write", async () => {
       await confirmed(2, "6200");
       const a = await suggested("2026-03-10", 0.9);
-      const res = await post("/review/confirm-sure", { items: `${a}:6200:-4900` }, { headers: { Origin: "https://evil.example.com" } });
+      const res = await post("/review/confirm-sure", { items: await sent() }, { headers: { Origin: "https://evil.example.com" } });
       expect(res.status).toBe(403);
       expect(await getTxn(db(), a)).toMatchObject({ review_status: "needs_review" });
     });

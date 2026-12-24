@@ -9,8 +9,10 @@
 // change reads, on 紀錄 (src/pages/activity.tsx) and on the 交易 page's 修改紀錄 alike.
 import type { CategoryEdit } from "../categories";
 import type { Deadline } from "../deadlines";
+import { CATEGORY_LABEL, EMAIL_MODE_LABEL, KIND_LABEL, REPEAT_LABEL, REVIEW_LABEL, STATUS_LABEL, THEME_LABEL } from "../labels";
+import { provenanceLabel } from "../ledger/provenance";
 import type { ManualTxnInput } from "../ledger/write";
-import { CONDITION_COLUMN_LABEL } from "../rule-conditions";
+import { CONDITION_COLUMN_LABEL, DIRECTION_LABEL, MATCH_LABEL } from "../rule-conditions";
 import type { RuleInput } from "../rules";
 import type { Settings } from "../settings";
 import { LedgerError, changedMeanwhile } from "./errors";
@@ -26,10 +28,10 @@ export type Action =
 
 /**
  * How a field's value reads beyond plain text: a time (in Mountain time), a switch stored as true/false or 1/0
- * (是／否), a file path (never shortened). Money needs no mark: a field whose name ends in _cents holds cents
- * (AGENTS.md rule 5) and reads in dollars.
+ * (是／否), a file path (never shortened), or a stored code, in the words the pages have for it. Money needs no mark: a
+ * field whose name ends in _cents holds cents (AGENTS.md rule 5) and reads in dollars.
  */
-type Reads = "time" | "yesno" | "whole";
+type Reads = "time" | "yesno" | "whole" | ((code: string) => string);
 /** Recorded for tracing, not shown. */
 const INTERNAL = null;
 /** A field an entry records: the label it reads under, or a label and how its value reads, or INTERNAL. */
@@ -37,6 +39,7 @@ type Field = string | { label: string; reads: Reads } | typeof INTERNAL;
 const time = (label: string) => ({ label, reads: "time" }) as const;
 const yesNo = (label: string) => ({ label, reads: "yesno" }) as const;
 const whole = (label: string) => ({ label, reads: "whole" }) as const;
+const coded = (name: string, words: Readonly<Record<string, string>>) => ({ label: name, reads: (code: string) => label(words, code) }) as const;
 
 /** A vocabulary with a field for every key of K (the type a writer records), and room for more. */
 type Covers<K extends PropertyKey> = Record<K, Field> & Record<string, Field>;
@@ -46,7 +49,7 @@ type Covers<K extends PropertyKey> = Record<K, Field> & Record<string, Field>;
 /** A new setting is one line here: the compiler asks for it. */
 const SETTINGS = {
   company_name: "公司名稱",
-  theme: "外觀",
+  theme: coded("外觀", THEME_LABEL),
   owner_names: "股東姓名",
   large_amount_cents: "大額門檻",
   ai_provider: "主要 AI",
@@ -54,7 +57,7 @@ const SETTINGS = {
   ai_trust_min_confirmed: "預先勾選「以後都這樣分」的確認筆數",
   formation_date: "成立日",
   reminder_days: "提前提醒天數",
-  email_mode: "每日狀態信",
+  email_mode: coded("每日狀態信", EMAIL_MODE_LABEL),
   reminder_email: yesNo("提醒事項通知信"),
   archive_email: yesNo("關帳封存信"),
   backup_email: yesNo("每週備份信"),
@@ -67,12 +70,11 @@ const TRANSACTION = {
   payee: "對象",
   description: "描述",
   category_code: "分類",
-  status: "狀態",
-  review_status: "確認狀態",
+  status: coded("狀態", STATUS_LABEL),
+  review_status: coded("確認狀態", REVIEW_LABEL),
   note: "備註",
   reason: "原因",
-  /** Who classified it: fixed, rule:<id> or ai:<model>. */
-  by: "分類依據",
+  by: { label: "分類依據", reads: provenanceLabel },
   confidence: "AI 信心度",
   hint: "補充說明",
   filename: "檔案",
@@ -81,10 +83,15 @@ const TRANSACTION = {
   sha256: INTERNAL,
   /** The two transactions of an adjustment: the 交易 page lists them under 相關交易. */
   entries: INTERNAL,
+  /** Not recorded: what a page shows of the 交易's month (`changesSince`). */
+  locked: yesNo("月份已關帳"),
 } satisfies Covers<keyof ManualTxnInput>;
 
 const RULE = {
   ...CONDITION_COLUMN_LABEL,
+  payee_type: coded(CONDITION_COLUMN_LABEL.payee_type, MATCH_LABEL),
+  desc_type: coded(CONDITION_COLUMN_LABEL.desc_type, MATCH_LABEL),
+  direction: coded(CONDITION_COLUMN_LABEL.direction, DIRECTION_LABEL),
   category_code: "分類",
   priority: "優先",
   auto_confirm: yesNo("直接確認"),
@@ -101,7 +108,7 @@ const RULE = {
 
 const CATEGORY = {
   name: "名稱",
-  kind: "類型",
+  kind: coded("類型", KIND_LABEL),
   description: "說明",
   irs_ref: "IRS 對應",
   always_review: yesNo("一律人工確認"),
@@ -113,8 +120,8 @@ const CATEGORY = {
 const DEADLINE = {
   title: "項目",
   due_date: "到期日",
-  category: "類別",
-  repeat_months: "重複（月）",
+  category: coded("類別", CATEGORY_LABEL),
+  repeat_months: coded("重複", REPEAT_LABEL),
   note: "備註",
   payee_norm: "偵測自交易對象",
   done_at: time("完成時間"),
@@ -169,7 +176,7 @@ export function auditEntry(db: D1Database, e: AuditEntry, when?: { sql: string; 
 /**
  * The tables a guarded change writes, the column that names a row, and how a refusal names the thing, by the entity
  * their audit entries name. Constants (rule 6). A change to a 交易 is built here but only ever from
- * src/ledger/write.ts (AGENTS.md rule 1), and only a 提醒事項 is deleted through one.
+ * src/ledger/write.ts (AGENTS.md rule 1), and only a 提醒事項 and a 規則 are deleted through one.
  */
 const GUARDED_TABLE = {
   transaction: { table: "transactions", key: "id", meanwhile: "這筆交易", same: "這筆交易" },
@@ -178,9 +185,13 @@ const GUARDED_TABLE = {
   rule: { table: "rules", key: "id", meanwhile: "這條規則", same: "規則" },
 } as const;
 export type GuardedEntity = keyof typeof GUARDED_TABLE;
-/** What a commit is about: a row of a guarded table, or the settings (src/settings.ts, one row per setting). */
-type CommittedEntity = GuardedEntity | "settings";
-const NAMED: Record<CommittedEntity, { meanwhile: string; same: string }> = { ...GUARDED_TABLE, settings: { meanwhile: "設定", same: "設定" } };
+/** What a commit is about: a row of a guarded table, the settings (src/settings.ts, one row per setting) or a 警示 (src/alerts.ts). */
+type CommittedEntity = GuardedEntity | "settings" | "alert";
+const NAMED: Record<CommittedEntity, { meanwhile: string; same: string }> = {
+  ...GUARDED_TABLE,
+  settings: { meanwhile: "設定", same: "設定" },
+  alert: { meanwhile: "這個警示", same: "這個警示" },
+};
 
 /**
  * One side of a guarded change's audit entry: the values given, or fields read from the row as the batch runs
@@ -208,8 +219,8 @@ export interface GuardedChange<E extends GuardedEntity> {
    * the first when the audit entry was written, under the guard; so it needs exactly one.
    */
   chained?: boolean;
-  /** The change: an UPDATE's `SET` list (its `?` bound by `setBinds`), or null to DELETE the row (a 提醒事項 only). */
-  set: E extends "deadline" ? string | null : string;
+  /** The change: an UPDATE's `SET` list (its `?` bound by `setBinds`), or null to DELETE the row (a 提醒事項 or a 規則 only). */
+  set: E extends "deadline" | "rule" ? string | null : string;
   setBinds?: unknown[];
   /** Its audit entries, each written exactly when the row changes. */
   audit: GuardedAuditEntry<E> | GuardedAuditEntry<E>[];
@@ -251,13 +262,15 @@ export interface GuardedStatements {
   entity: CommittedEntity;
   statements: D1PreparedStatement[];
   changed: (results: D1Result[]) => boolean;
+  /** The thing as it is before the write, as a page shows it, by its audit vocabulary: what `decidedOn` is judged by. */
+  now?: Record<string, unknown>;
 }
 
 /** A write that changes nothing: what `asReadChange` builds when every value is as read. */
 export const nothingToChange = (entity: CommittedEntity): GuardedStatements => ({ entity, statements: [], changed: () => false });
 
-/** A write that adds rows (and their audit entries): it writes whenever its batch commits. */
-export const newRows = (entity: CommittedEntity, statements: D1PreparedStatement[]): GuardedStatements => ({ entity, statements, changed: () => true });
+/** A write that adds rows (and their audit entries): it writes whenever its batch commits. `now`: the thing they are about, when there is one. */
+export const newRows = (entity: CommittedEntity, statements: D1PreparedStatement[], now?: Record<string, unknown>): GuardedStatements => ({ entity, statements, changed: () => true, now });
 
 /**
  * A change to one row that holds the state it was decided on, with audit entries that exist exactly when the row
@@ -268,7 +281,7 @@ export const newRows = (entity: CommittedEntity, statements: D1PreparedStatement
  * changed. The audit entries come first, so they read the row as it was; the change comes last.
  */
 export function guardedChange<E extends GuardedEntity>(db: D1Database, c: GuardedChange<E>): GuardedStatements {
-  if (c.set === null && c.entity !== "deadline") throw new Error("guardedChange: only a 提醒事項 is deleted (a 交易 is never deleted)");
+  if (c.set === null && c.entity !== "deadline" && c.entity !== "rule") throw new Error("guardedChange: only a 提醒事項 or a 規則 is deleted (a 交易 is never deleted)");
   const { table, key } = GUARDED_TABLE[c.entity];
   const where = `${key} = ? AND (${c.chained ? CHANGED_SQL : c.guard})`;
   const binds = [c.id, ...(c.chained ? [] : (c.binds ?? []))];
@@ -287,6 +300,8 @@ export interface AsReadChange<E extends GuardedEntity, R extends object> {
   id: string;
   /** The row as the caller read it. */
   read: R;
+  /** What a page shows of it where that is not the column of the same name (a 交易's effective 分類). */
+  shows?: Record<string, unknown>;
   /**
    * The columns the change holds as read: it is written only if each is still `read`'s value when the batch runs. The
    * columns `next` may set are among them. Constants (rule 6).
@@ -316,7 +331,7 @@ export function asReadChange<E extends GuardedEntity, R extends object>(db: D1Da
   if (!changed.length) return nothingToChange(c.entity);
   const before = Object.fromEntries(changed.map((k) => [k, read[k]]));
   const after = { ...Object.fromEntries(changed.map((k) => [k, next[k]])), ...c.audit.after };
-  return guardedChange(db, {
+  const change = guardedChange(db, {
     entity: c.entity,
     id: c.id,
     guard: [...c.holds.map((k) => `${k} IS ?`), ...(c.guard ? [`(${c.guard})`] : [])].join(" AND "),
@@ -325,6 +340,7 @@ export function asReadChange<E extends GuardedEntity, R extends object>(db: D1Da
     setBinds: [...changed.map((k) => next[k]), ...(c.alsoBinds ?? [])],
     audit: { actor: c.audit.actor, action: c.audit.action, before: before as AuditFields<E>, after: after as AuditFields<E> },
   });
+  return { ...change, now: { ...read, ...c.shows } };
 }
 
 /**
@@ -334,8 +350,17 @@ export function asReadChange<E extends GuardedEntity, R extends object>(db: D1Da
  */
 export const CHANGED_SQL = "changes() > 0";
 
-/** For a write the caller commits together with statements of its own. */
+/** What the owner decided on, as their page showed it: fields of the thing's audit vocabulary. */
+export type DecidedOn = Record<string, unknown>;
+
+/** What a caller adds to a write: what it was decided on, and statements of its own to commit together with it. */
 export interface CommitWith {
+  /**
+   * What the owner's page showed of the thing (`shownBy`): a change to one that is no longer so is refused (409), saying
+   * what changed, with nothing written. Asked only when there is something to change: what is already as decided needs
+   * nothing, whatever changed on the way there.
+   */
+  decidedOn?: DecidedOn;
   /**
    * Committed in the same batch right after the write (a 收據 row needs its 交易): the AI 指令 claims its 提案 there,
    * and the Stripe deposits record that one was put right. They must not commit without the write, so each reads
@@ -360,9 +385,10 @@ export interface CommitOptions extends CommitWith {
 
 /**
  * The one way a write commits: its statements, then the caller's own (`commitWith`) right after them, in one batch,
- * and one answer (`Outcome`). Nothing to change writes nothing. With statements of the caller's, any answer but
- * `changed` is refused (409): `…已經是這樣了，沒有變更`, or changed meanwhile (`opts.meanwhile`, or
- * `changedMeanwhile`), as it is without them for an owner's write that asks (`refuseMeanwhile`).
+ * and one answer (`Outcome`). Nothing to change writes nothing. A change to a thing that is not as it was `decidedOn` is
+ * refused (409). With statements of the caller's, any answer but `changed` is refused too: `…已經是這樣了，沒有變更`, or
+ * changed meanwhile (`opts.meanwhile`, or `changedMeanwhile`), as it is without them for an owner's write that asks
+ * (`refuseMeanwhile`).
  */
 export async function commitChange(db: D1Database, g: GuardedStatements, opts: CommitOptions = {}): Promise<Outcome> {
   const own = opts.commitWith ?? [];
@@ -371,6 +397,8 @@ export async function commitChange(db: D1Database, g: GuardedStatements, opts: C
     if (own.length) throw new LedgerError(`${named.same}已經是這樣了，沒有變更`, 409);
     return "nothing_to_change";
   }
+  const stale = changedSince(g.entity, opts.decidedOn ?? {}, g.now ?? {});
+  if (stale) throw stale;
   if (g.changed(await db.batch([...g.statements, ...own]))) return "changed";
   if (own.length || opts.refuseMeanwhile) throw opts.meanwhile ?? changedMeanwhile(named.meanwhile);
   return "changed_meanwhile";
@@ -382,16 +410,21 @@ export const SHOWN = "shown";
 /** What the owner decided on, as the form carried it back: nothing from a page opened before its forms did. */
 export const shownBy = (b: Form): Record<string, unknown> => fields(str(b[SHOWN])) ?? {};
 
-/**
- * Why a decision on a thing as it `was` is not taken now that it is as `now`: a page left open must not decide on what
- * it never showed (an amount the sync changed, a 分類 another tab gave it). A 409 that says what changed, judged by the
- * fields both name; null when they are the same.
- */
-export function changedSince(entity: GuardedEntity, was: Record<string, unknown>, now: Record<string, unknown>): LedgerError | null {
+/** What of a thing is not as it `was` any more, in words, by the fields both name (`changeLines`); empty when it is the same. */
+export function changesSince(entity: CommittedEntity, was: DecidedOn, now: Record<string, unknown>): string[] {
   const names = Object.keys(was).filter((k) => Object.hasOwn(now, k));
   const of = (side: Record<string, unknown>) => JSON.stringify(Object.fromEntries(names.map((k) => [k, side[k]])));
-  if (of(was) === of(now)) return null;
-  return changedMeanwhile(NAMED[entity].meanwhile, changeLines({ entity, before_json: of(was), after_json: of(now) }, { short: true }));
+  return of(was) === of(now) ? [] : changeLines({ entity, before_json: of(was), after_json: of(now) }, { short: true });
+}
+
+/**
+ * Why a decision on a thing as it `was` is not taken now that it is as `now`: a page left open must not decide on what
+ * it never showed (an amount the sync changed, a 分類 another tab gave it). A 409 that says what changed; null when it is
+ * the same.
+ */
+export function changedSince(entity: CommittedEntity, was: DecidedOn, now: Record<string, unknown>): LedgerError | null {
+  const changes = changesSince(entity, was, now);
+  return changes.length ? changedMeanwhile(NAMED[entity].meanwhile, changes) : null;
 }
 
 /** Writes one audit entry on its own (when no other write goes with it). */
@@ -430,19 +463,27 @@ export const label = <K extends string>(map: Record<K, string>, v: string | null
 
 const EMPTY = "（空）";
 const isEmpty = (v: unknown) => v == null || v === "" || (Array.isArray(v) && v.length === 0);
-/** How long a value may be in a list (LineOptions.short). */
-const SHORT = 60;
 const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
-function valueText(key: string, field: Exclude<Field, null>, v: unknown, short: boolean): string {
+function valueText(key: string, reads: Reads | null, v: unknown): string {
   if (isEmpty(v)) return EMPTY;
   if (key.endsWith("_cents") && typeof v === "number") return fmtMoney(v);
-  const reads = typeof field === "string" ? null : field.reads;
   if (reads === "yesno") return v ? "是" : "否";
   if (reads === "time" && typeof v === "string") return fmtDateTime(v) ?? v;
-  if (reads === "whole") return text(v);
-  const s = Array.isArray(v) ? v.map(text).join("、") : text(v);
-  return short && s.length > SHORT ? s.slice(0, SHORT) + "…" : s;
+  if (typeof reads === "function") return reads(text(v));
+  return Array.isArray(v) ? v.map(text).join("、") : text(v);
+}
+
+/** How long a value may be in a list (LineOptions.short). */
+const SHORT = 60;
+const cut = (s: string, from = 0) => `${from ? "…" : ""}${s.slice(from, from + SHORT)}${s.length > from + SHORT ? "…" : ""}`;
+/** The two sides of a change, cut from their start; from just before they part when that reads the same. */
+function cutBoth(was: string, is: string): [string, string] {
+  if (cut(was) !== cut(is)) return [cut(was), cut(is)];
+  let parts = 0;
+  while (parts < was.length && was[parts] === is[parts]) parts++;
+  const from = Math.max(0, parts - 10);
+  return [cut(was, from), cut(is, from)];
 }
 
 export interface LineOptions {
@@ -477,12 +518,15 @@ export function changeLines(row: Pick<AuditRow, "entity" | "before_json" | "afte
   for (const k of new Set([...Object.keys(vocabulary), ...Object.keys(after ?? {}), ...Object.keys(before ?? {})])) {
     const field = Object.hasOwn(vocabulary, k) ? vocabulary[k] : k;
     if (field === INTERNAL) continue;
-    const name = typeof field === "string" ? field : field.label;
+    const [name, reads] = typeof field === "string" ? [field, null] : [field.label, field.reads];
+    const cuts = short && reads !== "whole";
     if (has(before, k) && has(after, k)) {
-      if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) lines.push(`${name}：${valueText(k, field, before[k], short)} → ${valueText(k, field, after[k], short)}`);
+      if (JSON.stringify(before[k]) === JSON.stringify(after[k])) continue;
+      const sides: [string, string] = [valueText(k, reads, before[k]), valueText(k, reads, after[k])];
+      lines.push(`${name}：${(cuts ? cutBoth(...sides) : sides).join(" → ")}`);
     } else {
       const v = has(after, k) ? after[k] : has(before, k) ? before[k] : undefined;
-      if (!isEmpty(v)) lines.push(`${name}：${valueText(k, field, v, short)}`);
+      if (!isEmpty(v)) lines.push(`${name}：${cuts ? cut(valueText(k, reads, v)) : valueText(k, reads, v)}`);
     }
   }
   return lines;

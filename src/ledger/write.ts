@@ -1,8 +1,9 @@
 // 所有對交易的寫入都經過這個檔案：去重、關帳檢查、修改紀錄。
-import { CHANGED_SQL, asReadChange, auditEntry, changedSince, commitChange, guardedChange, newRows, shownBy, type CommitWith, type GuardedChange, type GuardedStatements } from "../lib/audit";
+import { CHANGED_SQL, asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith, type GuardedChange, type GuardedStatements } from "../lib/audit";
 import { UNCATEGORIZED, ownerReviewStatus } from "../category-roles";
 import type { Category } from "../categories";
 import { eventHappened, eventSettled } from "../alerts";
+import { STATUS_LABEL } from "../labels";
 import { LedgerError, allOf, changedMeanwhile } from "../lib/errors";
 import { acceptsManualTxns, getAccount } from "./accounts";
 import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPeriodSql } from "./periods";
@@ -168,7 +169,7 @@ async function changeSourceTxn(db: D1Database, t: SourceTxn, existing: Txn, at: 
   if (wasPosted && (await at.isLocked(existing.txn_date))) {
     if (!changedMoney) return { id, outcome: "unchanged", becamePosted: false };
     await eventHappened(db, "locked_change", id,
-      `來源想修改已關帳的交易（${existing.txn_date} ${existing.payee_raw ?? ""}）：金額 ${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，狀態 ${existing.status} → ${t.status}。沒有寫入；請解除關帳後重新同步。`);
+      `來源想修改已關帳的交易（${existing.txn_date} ${existing.payee_raw ?? ""}）：金額 ${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，狀態 ${STATUS_LABEL[existing.status]} → ${STATUS_LABEL[t.status]}。沒有寫入；請解除關帳後重新同步。`);
     return { id, outcome: "blocked", becamePosted: false };
   }
 
@@ -390,45 +391,29 @@ interface OwnerChange {
   reason?: string;
 }
 
-/** What the owner's writes are decided on: the columns they hold as read. A caller may name some it decided on earlier. */
-export type DecidedOn = Partial<Pick<Txn, (typeof OWNER_HOLDS)[number]>>;
 /** What every page shows of a 交易 the owner decides on, for its form to send along (`shown` of a `Send`), under its effective 分類. */
-export const txnShown = (t: Pick<StatedTxn, "txn_date" | "amount_cents" | "effective_category_code">) =>
-  ({ txn_date: t.txn_date, amount_cents: t.amount_cents, category_code: t.effective_category_code }) satisfies DecidedOn;
-/** What the owner decided on, as such a form sent it along. */
-export function decidedFrom(b: Form): DecidedOn {
-  const shown = shownBy(b);
-  return Object.fromEntries(OWNER_HOLDS.filter((k) => Object.hasOwn(shown, k)).map((k) => [k, shown[k]]));
-}
+export const txnShown = (t: Pick<StatedTxn, "txn_date" | "amount_cents" | "payee_raw" | "effective_category_code">) =>
+  ({ txn_date: t.txn_date, amount_cents: t.amount_cents, payee: t.payee_raw, category_code: t.effective_category_code });
 
 /**
  * What the owner's writes hold as read (`asReadChange`): the state the action rules judge (`txnBlockers`: its status,
- * month, amount, 分類 and effective 分類), its review status and 備註, and who filed it with what confidence (what
- * makes a card 有把握). The month and the effective 分類 are not columns: `stateAsRead` holds them.
+ * month, amount, 分類 and effective 分類), the payee, its review status and 備註, and who filed it with what confidence
+ * (what makes a card 有把握). The month and the effective 分類 are not columns: `stateAsRead` holds them.
  */
-const OWNER_HOLDS = ["status", "txn_date", "amount_cents", "category_code", "review_status", "note", "classified_by", "ai_confidence"] as const satisfies (keyof Txn)[];
+const OWNER_HOLDS = ["status", "txn_date", "amount_cents", "payee_raw", "category_code", "review_status", "note", "classified_by", "ai_confidence"] as const satisfies (keyof Txn)[];
 const stateAsRead = (t: StatedTxn) => ({
   guard: `${lockedFlagSql()} = ? AND (${effectiveCategorySql("transactions")}) = ?`,
   binds: [t.locked ? 1 : 0, t.effective_category_code],
 });
 
 /**
- * Refuses (409) a write decided on a 交易 that is no longer so (`changedSince`), judged by its effective 分類. Asked once
- * there is something to write: a 交易 that is as decided already needs nothing, whatever changed on the way there.
- */
-function requireAsDecided(t: StatedTxn, decided: DecidedOn = {}): void {
-  const why = changedSince("transaction", decided, { ...t, category_code: t.effective_category_code });
-  if (why) throw why;
-}
-
-/**
  * The owner's change to one 交易, held as it was read (`asReadChange`): one UPDATE and one audit entry, after all of
  * its checks, so nothing is written when any of them fails, and written only if the 交易 is still as it was read when
- * the batch runs; nothing to change when nothing changes, refused when it is not as `decidedOn` otherwise. Filing under
- * another 會計科目 confirms it unless that is 待分類 (`ownerReviewStatus`). A closed month allows only the note
- * (`noteBlocker`): its 分類 and review status do not change.
+ * the batch runs; nothing to change when nothing changes. Filing under another 會計科目 confirms it unless that is
+ * 待分類 (`ownerReviewStatus`). A closed month allows only the note (`noteBlocker`): its 分類 and review status do
+ * not change.
  */
-async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChange, decidedOn?: DecidedOn): Promise<GuardedStatements> {
+async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChange): Promise<GuardedStatements> {
   const code = ch.category_code ?? t.category_code;
   if (code !== t.category_code) {
     assertTxnAction(t, "edit");
@@ -447,10 +432,11 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
     const why = noteBlocker(t) ?? TXN_FIELDS.note.problem(note);
     if (why) throw why;
   }
-  const change = asReadChange(db, {
+  return asReadChange(db, {
     entity: "transaction",
     id: t.id,
     read: t,
+    shows: txnShown(t),
     holds: OWNER_HOLDS,
     ...stateAsRead(t),
     next: { category_code: code, review_status: review, note },
@@ -458,8 +444,6 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
     alsoBinds: [nowIso()],
     audit: { actor: "user", action: ch.confirm && review === "confirmed" && t.review_status !== "confirmed" ? "confirm" : "update", ...(ch.reason?.trim() ? { after: { reason: ch.reason.trim() } } : {}) },
   });
-  if (change.statements.length) requireAsDecided(t, decidedOn);
-  return change;
 }
 
 /**
@@ -467,14 +451,14 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
  * read, and, with statements of the caller's, when it changes nothing. Otherwise a change that changes nothing writes
  * nothing.
  */
-async function ownerChange(db: D1Database, id: string, ch: OwnerChange, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
+async function ownerChange(db: D1Database, id: string, ch: OwnerChange, opts: CommitWith = {}): Promise<Txn> {
   const txn = await requireTxn(db, id);
-  if ((await commitChange(db, await ownerChangeStatements(db, txn, ch, opts.decidedOn), { commitWith: opts.commitWith, refuseMeanwhile: true })) === "nothing_to_change") return txn;
+  if ((await commitChange(db, await ownerChangeStatements(db, txn, ch), { ...opts, refuseMeanwhile: true })) === "nothing_to_change") return txn;
   return (await getTxn(db, id))!;
 }
 
 /** The owner changes a 交易's 分類 or note. Filing it under any 會計科目 but 待分類 confirms it. `decidedOn` as in `confirmTxn`. */
-export async function updateTxnByUser(db: D1Database, id: string, patch: { category_code?: string; note?: string | null }, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
+export async function updateTxnByUser(db: D1Database, id: string, patch: { category_code?: string; note?: string | null }, opts: CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, patch, opts);
 }
 
@@ -483,7 +467,7 @@ export async function updateTxnByUser(db: D1Database, id: string, patch: { categ
  * review status, so a 交易 in a closed month takes it too. Refused where `noteBlocker` says so. `decidedOn` as in
  * `confirmTxn`.
  */
-export async function updateTxnNote(db: D1Database, id: string, note: string, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
+export async function updateTxnNote(db: D1Database, id: string, note: string, opts: CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, { note }, opts);
 }
 
@@ -491,7 +475,7 @@ export async function updateTxnNote(db: D1Database, id: string, note: string, op
  * The owner confirms the current 分類. Refused while it is 待分類, and in a closed month (ADR 0003). `decidedOn`: what
  * the owner saw when deciding (`txnShown`); a 交易 no longer so is refused (409), unless it is confirmed already.
  */
-export async function confirmTxn(db: D1Database, id: string, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
+export async function confirmTxn(db: D1Database, id: string, opts: CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, { confirm: true }, opts);
 }
 
@@ -550,7 +534,7 @@ export async function correctCategory(
   db: D1Database,
   id: string,
   change: { category_code?: string; note?: string | null; reason?: string },
-  opts: { today?: string; decidedOn?: DecidedOn } & CommitWith = {},
+  { today, ...opts }: { today?: string } & CommitWith = {},
 ): Promise<{ via: Correction; txn: Txn }> {
   const t = await requireTxn(db, id);
   const to = await targetOf(db, change.category_code ?? t.effective_category_code);
@@ -561,14 +545,13 @@ export async function correctCategory(
   const tooLong = reason?.trim() ? TXN_FIELDS.reason.problem(reason) : null;
   if (tooLong) throw tooLong;
   if (reason === undefined || correctionFor(t) === "edit") {
-    await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }, opts.decidedOn), { commitWith: opts.commitWith, refuseMeanwhile: true });
+    await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }), { ...opts, refuseMeanwhile: true });
     return { via: "edit", txn: (await getTxn(db, id))! };
   }
   if (how === "unchanged") throw new LedgerError(`新分類和目前的分類 ${to.code} 相同`);
-  requireAsDecided(t, opts.decidedOn);
-  const stmts = await adjustStatements(db, t, to.code, reason, opts.today ?? bizDate());
+  const stmts = await adjustStatements(db, t, to.code, reason, today ?? bizDate());
   try {
-    await commitChange(db, newRows("transaction", stmts), { commitWith: opts.commitWith });
+    await commitChange(db, newRows("transaction", stmts, { ...t, ...txnShown(t) }), opts);
   } catch (e) {
     // Another 調整 of this 交易 was recorded after it was read here (a form sent twice, say): this one would reverse a
     // 分類 the 交易 no longer has, so trg_txn_adjust_chain aborted the whole batch
@@ -700,10 +683,10 @@ export async function createManualTxn(db: D1Database, input: ManualTxnInput, tod
 }
 
 /**
- * Voids a 手動交易; a bank's 交易 cannot be voided. Written only if the 交易 is still as it was read: one voided or
- * changed meanwhile is refused (409) with nothing written.
+ * Voids a 手動交易; a bank's 交易 cannot be voided. Written only if the 交易 is still as it was read, and as the owner
+ * saw it (`decidedOn`): one voided or changed meanwhile is refused (409) with nothing written.
  */
-export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
+export async function voidManualTxn(db: D1Database, id: string, opts: CommitWith = {}): Promise<void> {
   const txn = await requireTxn(db, id);
   if (txn.source === "manual" && txn.status === "void") return;
   assertTxnAction(txn, "void");
@@ -711,6 +694,7 @@ export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
     entity: "transaction",
     id,
     read: txn,
+    shows: txnShown(txn),
     holds: OWNER_HOLDS,
     ...stateAsRead(txn),
     next: { status: "void" },
@@ -718,7 +702,7 @@ export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
     alsoBinds: [nowIso()],
     audit: { actor: "user", action: "void" },
   });
-  await commitChange(db, g, { refuseMeanwhile: true });
+  await commitChange(db, g, { ...opts, refuseMeanwhile: true });
 }
 
 /**

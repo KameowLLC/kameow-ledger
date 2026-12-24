@@ -6,6 +6,8 @@ import { URGENT_DAYS } from "../deadlines";
 import { emailConfigured, mailResultText } from "../email";
 import type { Env } from "../env";
 import { bizDate, fmtDollars } from "../lib/util";
+import { EMAIL_MODE_LABEL, THEME_LABEL } from "../labels";
+import { shownBy } from "../lib/audit";
 import { SETTING_FIELDS as F, getSettings, saveSettings, settingsFromForm, type Settings } from "../settings";
 import { sendStatusEmail } from "../status-email";
 import { Reason, Send } from "../views/send";
@@ -47,14 +49,12 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
   <>
     <PageHead title="設定" sub="改完按「儲存」；每一項改動都會記在紀錄頁。" />
     <Tabs label="設定的段落" items={SECTIONS.map(([id, name]): [string, string, boolean] => [`#${id}`, name, false])} />
-    <Send to="/settings" class="settings">
+    <Send to="/settings" class="settings" shown={{ ...s }}>
       <section class="panel settings-group" id="settings-company"><h2>公司</h2><p class="small muted">顯示在畫面上的名稱，和算報稅期限用的日期。</p>
         <Setting label={F.company_name.label} id="settings-company_name" help="顯示在側邊欄左上角，空白就顯示 Ledger Book"><input id="settings-company_name" type="text" name="company_name" value={s.company_name} {...F.company_name.input} placeholder="例如 Example LLC" aria-describedby="settings-company_name-help" /></Setting>
         <Setting label={F.theme.label} id="settings-theme">
           <select id="settings-theme" name="theme">
-            <option value="system" selected={s.theme === "system"}>跟著系統</option>
-            <option value="light" selected={s.theme === "light"}>淺色</option>
-            <option value="dark" selected={s.theme === "dark"}>深色</option>
+            {Object.entries(THEME_LABEL).map(([v, name]) => <option value={v} selected={s.theme === v}>{name}</option>)}
           </select>
         </Setting>
         <Setting label={F.formation_date.label} id="settings-formation_date" help="州政府核准設立的日期，用來算 Form 5472 和懷俄明州年報的期限"><input id="settings-formation_date" type="date" name="formation_date" value={s.formation_date} aria-describedby="settings-formation_date-help" /></Setting>
@@ -81,9 +81,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
         <Setting label={F.reminder_days.label} id="settings-reminder_days" help="每月重複的事項固定只在最後 7 天提醒"><input id="settings-reminder_days" name="reminder_days" value={String(s.reminder_days)} {...F.reminder_days.input} aria-describedby="settings-reminder_days-help" /></Setting>
         <Setting label={F.email_mode.label} id="settings-email_mode">
           <select id="settings-email_mode" name="email_mode">
-            <option value="attention" selected={s.email_mode === "attention"}>有事要處理才寄（每週一一定寄一封）</option>
-            <option value="daily" selected={s.email_mode === "daily"}>每天寄</option>
-            <option value="off" selected={s.email_mode === "off"}>不寄</option>
+            {Object.entries(EMAIL_MODE_LABEL).map(([v, name]) => <option value={v} selected={s.email_mode === v}>{name}</option>)}
           </select>
         </Setting>
         <div class="setting check">
@@ -124,7 +122,8 @@ export const settingsRoutes = pageRoutes();
 settingsRoutes.get("/settings", async (c) => page(c, "設定", <SettingsView {...await loadSettingsPage(c.env)} />));
 
 settingsRoutes.post("/settings", async (c) => {
-  await saveSettings(c.env.DB, settingsFromForm(await c.req.parseBody()), { today: bizDate() });
+  const b = await c.req.parseBody();
+  await saveSettings(c.env.DB, settingsFromForm(b), { today: bizDate(), decidedOn: shownBy(b) });
   return c.redirect("/settings", 303);
 });
 

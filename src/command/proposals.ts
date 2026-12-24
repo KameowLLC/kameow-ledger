@@ -21,10 +21,11 @@ import {
 import { OWNER_5472, UNCATEGORIZED } from "../category-roles";
 import { reclassifyWithAI, type AiClassifier } from "../classify/engine";
 import {
-  CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, DEADLINE_FIELDS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
+  CATEGORIES as DEADLINE_CATEGORIES, DEADLINE_FIELDS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
   nextPeriodDue, openDeadlines, renewalSkips, reopenDeadline, setDeadlineCategory, turnDownRenewal,
   type Deadline, type DeadlineCategory, type DeadlineChange, type RepeatMonths,
 } from "../deadlines";
+import { CATEGORY_LABEL } from "../labels";
 import { listAccounts } from "../ledger/accounts";
 import { getTxnRow, listTxns, type TxnRowData } from "../ledger/query";
 import {
@@ -597,8 +598,8 @@ const ADJUST_BECAUSE = {
 
 const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
-/** What the owner decides on when they confirm or correct a 交易. */
-const onTxn = (t: TxnRowData) => ({ entity: "transaction" as const, fields: txnShown(t) });
+/** What the owner decides on when they correct a 交易's 分類: whether its month is closed too, as that makes it a 調整. */
+const correctedOn = (t: TxnRowData) => ({ ...txnShown(t), locked: t.locked });
 
 const THERE_ALREADY = "已經是這個分類了";
 
@@ -645,7 +646,7 @@ const CATEGORY = {
       problems: how instanceof LedgerError ? [how] : [],
       already: how === "unchanged" && !waits ? THERE_ALREADY : null,
       notes: how === "unchanged" && waits ? [`${THERE_ALREADY}，確認後只標成已確認`] : [],
-      on: onTxn(txn),
+      on: { entity: "transaction", fields: correctedOn(txn) },
       // Said whatever the 會計科目 proposed: the owner may pick another on the card, and a 調整 needs its reason
       card: { txn, adjust: correctionFor(txn) === "adjust" ? adjustBecause(txn).card : null },
     };
@@ -660,7 +661,7 @@ const CATEGORY = {
    */
   async confirm({ db, b, card: { txn }, today, claim }, d) {
     const { category_code } = readForm(b, { [CARD_FIELDS.category_code]: TXN_FIELDS.category_code });
-    await correctCategory(db, d.txn_id, { category_code, reason: str(b[CARD_FIELDS.reason]) }, { today, decidedOn: txn ? txnShown(txn) : {}, commitWith: claim(d.txn_id) });
+    await correctCategory(db, d.txn_id, { category_code, reason: str(b[CARD_FIELDS.reason]) }, { today, decidedOn: txn ? correctedOn(txn) : {}, commitWith: claim(d.txn_id) });
     return d.txn_id;
   },
 } satisfies Kind<CategoryProposal, CardOf<"category">>;
@@ -1240,7 +1241,7 @@ function txnChangeState(t: TxnRowData, d: Pick<TxnChangeProposal, "kind" | "note
   switch (d.kind) {
     case "txn_confirm":
       // As the write checks it (`txnBlockers`' confirm), once it is not confirmed already
-      return t.review_status === "confirmed" ? { problem: null, same: "這筆交易已經確認過了" } : { problem: txnBlockers(t).confirm, same: null };
+      return t.review_status === "confirmed" ? { problem: null, same: `這筆交易已經確認過了（分類 ${t.effective_category_code}）` } : { problem: txnBlockers(t).confirm, same: null };
     case "txn_edit":
       return { problem: noteBlocker(t), same: (d.note ?? "") === (t.note ?? "") ? "備註已經是這樣了" : null };
     case "txn_reclassify":
@@ -1301,10 +1302,10 @@ const TXN_CHANGE = {
     const [t, cat] = await Promise.all([getTxnRow(db, d.txn_id), categoryNames(db)]);
     if (!t) return { problems: [new LedgerError("找不到這筆交易", 404)], would: null, card: { txn: null } };
     const s = txnChangeState(t, d);
-    const { entity, fields } = onTxn(t);
+    const shown = txnShown(t);
     // A 備註 is about nothing else of the 交易, and a new 分類 by the AI only about the one it has
-    const on = { txn_confirm: fields, txn_edit: { note: t.note }, txn_reclassify: { category_code: fields.category_code } }[d.kind];
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: txnChangeWords(t, d, cat), on: { entity, fields: on }, card: { txn: t } };
+    const fields = { txn_confirm: shown, txn_edit: { note: t.note }, txn_reclassify: { category_code: shown.category_code } }[d.kind];
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: txnChangeWords(t, d, cat), on: { entity: "transaction", fields }, card: { txn: t } };
   },
 
   /** 修改交易備註: with the card's 備註. */
@@ -1383,8 +1384,9 @@ const RECEIPT = {
       return { problems: [why], would: null, card: { txn, file, receipts: txn ? await listReceipts(db, txn.id) : [] } };
     }
     const s = await receiptState(db, txn.id, file);
-    // Whether the invoice is this payment's is a matter of its day and amount, not of its 分類
-    const on = { entity: "transaction" as const, fields: { txn_date: txn.txn_date, amount_cents: txn.amount_cents } };
+    // Whether the invoice is this payment's is a matter of its day, amount and payee, not of its 分類
+    const { txn_date, amount_cents, payee } = txnShown(txn);
+    const on = { entity: "transaction" as const, fields: { txn_date, amount_cents, payee } };
     return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, on, card: { txn, file, receipts: s.receipts } };
   },
 
@@ -1567,8 +1569,15 @@ export async function confirmProposal(db: D1Database, bucket: R2Bucket, id: stri
   try {
     // A card gone stale is refused before its write: what it would change is so already, or not what the card showed
     const k = kindOf(p.data);
-    const confirmed = k.asConfirmed?.(p.data, b) ?? p.data;
-    const state = await k.state(db, confirmed, { today, files: await filesOf(db, p.conversation_id) });
+    const ctx = { today, files: await filesOf(db, p.conversation_id) };
+    let sent = p.data;
+    try {
+      sent = k.asConfirmed?.(p.data, b) ?? p.data;
+    } catch (unread) {
+      // The card of a thing that is gone has no fields to read: that it is gone is the reason
+      throw (await k.state(db, p.data, ctx)).problems.find((x) => x.status === 404) ?? unread;
+    }
+    const state = await k.state(db, sent, ctx);
     const stale = staleRefusal(k, state, b);
     if (stale) throw stale;
     // A write given the claim and not changing its row is refused (commitChange, src/lib/audit.ts): one that returns

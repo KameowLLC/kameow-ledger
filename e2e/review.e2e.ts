@@ -89,13 +89,13 @@ test("a 規則 made on a card takes the payee's other cards along: those it conf
   syncedFiled("e2e-along-large", "2025-06-03", -900000, "6060", 0.5, { payee: "Example Along Vendor" });
   await page.goto("/review?txn=e2e-along-1");
   const card = page.locator("#r-e2e-along-1");
-  await card.getByRole("combobox", { name: "分類", exact: true }).selectOption("6200");
+  await card.getByRole("combobox", { name: "分類", exact: true }).selectOption("6130");
   await card.getByRole("checkbox", { name: "這個對象以後都這樣分", exact: true }).check();
   await card.getByRole("button", { name: "確認", exact: true }).click();
   await expect(card).toHaveCount(0);
   await expect(page.locator("#r-e2e-along-2")).toHaveCount(0);
   const large = page.locator("#r-e2e-along-large");
-  await expect(large.getByRole("combobox", { name: "分類", exact: true })).toHaveValue("6200");
+  await expect(large.getByRole("combobox", { name: "分類", exact: true })).toHaveValue("6130");
   // Without loading the page again
   await large.getByRole("button", { name: "確認", exact: true }).click();
   await expect(large).toHaveCount(0);

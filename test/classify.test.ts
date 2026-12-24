@@ -205,7 +205,7 @@ describe("固定對應 and 規則: a 交易's 分類 does not depend on when a �
     const [ai, released] = await auditHistory(db(), "transaction", id);
     expect([ai.actor, ai.action]).toEqual(["ai", "classify"]);
     expect([released.actor, released.action]).toEqual(["system", "classify"]);
-    expect(changeLines(released)).toEqual(["原因：Treasury 的這個類型沒有固定對應，改送 AI 建議分類", "分類依據：fixed → （空）"]);
+    expect(changeLines(released)).toEqual(["原因：Treasury 的這個類型沒有固定對應，改送 AI 建議分類", "分類依據：固定對應 → （空）"]);
   });
 
   it("when such a held 交易 now matches a 規則, then the 規則 files it and the AI does not get it; one in a closed month is left as it is", async () => {

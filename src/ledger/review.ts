@@ -2,13 +2,14 @@
 // a card is 有把握 (docs/adr/0009-ai-suggests-owner-confirms.md, docs/adr/0010-confirm-the-sure-cards-at-once.md), the
 // cards themselves, and the owner's 確認: 儲存並確認 on a 交易's page and 確認 on 待確認 both come here.
 import { UNCATEGORIZED } from "../category-roles";
+import { changedSince, type DecidedOn } from "../lib/audit";
 import { LedgerError } from "../lib/errors";
 import { upsertPayeeRule } from "../rules";
 import type { Settings } from "../settings";
 import { mercuryFacts } from "../sync/mercury-facts";
 import { isAi, isAiSql } from "./provenance";
 import { NEEDS_REVIEW, ROW_COLS, ROW_FROM, confirmedOfPayee, type TxnRowData } from "./query";
-import { correctCategory, type DecidedOn, type Txn } from "./write";
+import { correctCategory, getTxn, txnShown, type Txn } from "./write";
 
 /** The 設定 that shape the 待確認 page. */
 export type ReviewSettings = Pick<Settings, "confidence_threshold" | "ai_trust_min_confirmed" | "large_amount_cents">;
@@ -105,38 +106,52 @@ export interface ReviewInput {
 /**
  * Files (if a 會計科目 is given), notes (if given) and confirms the 交易 in one commit with one audit entry, then, when
  * asked, makes the payee a 規則. Refused, with nothing written, while it would stay on 待分類 and in a closed month,
- * and when the 交易 is no longer as `decidedOn` says the caller saw it.
+ * and when the 交易 is no longer as `decidedOn` says the caller saw it. The 規則 is for the payee the caller saw, so with
+ * one asked for, another payee by now is refused also when the 交易 itself is confirmed that way already.
  */
-export async function reviewTxn(db: D1Database, id: string, input: ReviewInput = {}, decidedOn?: DecidedOn): Promise<Txn> {
-  const { txn } = await correctCategory(db, id, { category_code: input.category_code || undefined, note: input.note }, { decidedOn });
-  if (input.make_rule) await upsertPayeeRule(db, txn.payee_norm, txn.category_code);
+export async function reviewTxn(db: D1Database, id: string, input: ReviewInput = {}, decidedOn: DecidedOn = {}): Promise<Txn> {
+  const correct = (seen: DecidedOn) => correctCategory(db, id, { category_code: input.category_code || undefined, note: input.note }, { decidedOn: seen });
+  const forRule = input.make_rule ? await getTxn(db, id) : null;
+  if (!forRule) return (await correct(decidedOn)).txn;
+  const payee = { payee: forRule.payee_raw };
+  const another = "payee" in decidedOn && changedSince("transaction", { payee: decidedOn.payee }, payee);
+  if (another) throw another;
+  const { txn } = await correct({ ...decidedOn, ...payee });
+  await upsertPayeeRule(db, forRule.payee_norm, txn.category_code);
   return txn;
 }
 
-/** A 有把握 card as 確認全部有把握的 sends it: the 交易, with the 分類 and the amount (in cents) the card shows. */
-const sureItem = (t: Pick<ReviewRow, "id" | "category_code" | "amount_cents">) => `${t.id}:${t.category_code}:${t.amount_cents}`;
-/** What 確認全部有把握的 sends: the 有把握 cards the page shows. */
-export const sureItems = (rows: ReviewRow[]) => rows.filter((t) => t.ai_sure).map(sureItem).join(",");
+/** What 確認全部有把握的 sends, as JSON: the 有把握 cards the page shows, each with what the card shows (`txnShown`). */
+export const sureItems = (rows: ReviewRow[]) => JSON.stringify(rows.filter((t) => t.ai_sure).map((t) => ({ id: t.id, ...txnShown(t) })));
+/** The same, read back: what is not one of them as an item with no 交易; nothing at all when it is not a list. */
+function sentItems(sent: string): (DecidedOn & { id: string })[] {
+  try {
+    const list: unknown = JSON.parse(sent);
+    return Array.isArray(list) ? list.map((x: { id?: unknown } | null) => ({ ...x, id: typeof x?.id === "string" ? x.id : "" })) : [];
+  } catch {
+    return [];
+  }
+}
 
 /**
  * 確認全部有把握的 (docs/adr/0010-confirm-the-sure-cards-at-once.md): confirms the cards the page showed (`sent`, as
  * `sureItems` wrote it), each on the 分類 it showed, through reviewTxn, so each is the same commit and audit entry as
- * its own 確認. It makes no 規則. A card that changed since (another 分類 or amount, no longer 有把握, a closed month,
- * gone) or an item that is not one is skipped, not confirmed: the owner looks at it on its own. The write holds the card
- * as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too. A card confirmed
- * meanwhile, by itself or by a 規則 another card made, is neither: there is nothing left to do or to look at.
+ * its own 確認. It makes no 規則. A card that changed since (another 分類, amount or payee, no longer 有把握, a closed
+ * month, gone) or an item that is not one is skipped, not confirmed: the owner looks at it on its own. The write holds
+ * the card as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too. A card
+ * confirmed meanwhile, by itself or by a 規則 another card made, is neither: there is nothing left to do or to look at.
  */
 export async function confirmSure(db: D1Database, sent: string, s: ReviewSettings): Promise<{ confirmed: number; skipped: number }> {
-  const items = sent.split(",").filter(Boolean);
+  const items = sentItems(sent);
   let confirmed = 0;
   let already = 0;
-  for (const item of items) {
-    const row = await getReviewRow(db, item.split(":")[0], s);
+  for (const { id, ...shown } of items) {
+    const row = await getReviewRow(db, id, s);
     if (row?.review_status === "confirmed") already++;
-    if (!row || row.status !== "posted" || row.review_status !== "needs_review" || !row.ai_sure || sureItem(row) !== item) continue;
+    if (!row || row.status !== "posted" || row.review_status !== "needs_review" || !row.ai_sure || changedSince("transaction", shown, txnShown(row))) continue;
     try {
-      const { status, txn_date, amount_cents, category_code, review_status, classified_by, ai_confidence, note } = row;
-      await reviewTxn(db, row.id, { category_code }, { status, txn_date, amount_cents, category_code, review_status, classified_by, ai_confidence, note });
+      const { status, review_status, classified_by, ai_confidence, note } = row;
+      await reviewTxn(db, id, { category_code: row.category_code }, { ...txnShown(row), status, review_status, classified_by, ai_confidence, note });
       confirmed++;
     } catch (e) {
       if (!(e instanceof LedgerError)) throw e;

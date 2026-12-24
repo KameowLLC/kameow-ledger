@@ -6,8 +6,8 @@ import type { FC } from "hono/jsx";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
 import { provenanceLabel } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
-import { TXN_FIELDS as F, correctCategory, decidedFrom, noteBlocker, txnShown, updateTxnNote, voidManualTxn } from "../ledger/write";
-import { ACTION_LABEL, ACTOR_LABEL, changeLines, label } from "../lib/audit";
+import { TXN_FIELDS as F, correctCategory, noteBlocker, txnShown, updateTxnNote, voidManualTxn } from "../ledger/write";
+import { ACTION_LABEL, ACTOR_LABEL, changeLines, label, shownBy } from "../lib/audit";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT, UPLOAD_HINT } from "../lib/upload";
@@ -198,7 +198,7 @@ txnDetailRoutes.get("/transactions/:id", async (c) => {
 txnDetailRoutes.post("/transactions/:id/edit", async (c) => {
   const b = await c.req.parseBody();
   const id = c.req.param("id");
-  await reviewTxn(c.env.DB, id, { category_code: str(b.category_code), note: str(b.note), make_rule: !!b.make_rule }, decidedFrom(b));
+  await reviewTxn(c.env.DB, id, { category_code: str(b.category_code), note: str(b.note), make_rule: !!b.make_rule }, shownBy(b));
   return c.redirect(`/transactions/${id}`, 303);
 });
 
@@ -206,12 +206,12 @@ txnDetailRoutes.post("/transactions/:id/edit", async (c) => {
 txnDetailRoutes.post("/transactions/:id/note", async (c) => {
   const b = await c.req.parseBody();
   const id = c.req.param("id");
-  await updateTxnNote(c.env.DB, id, str(b.note), { decidedOn: decidedFrom(b) });
+  await updateTxnNote(c.env.DB, id, str(b.note), { decidedOn: shownBy(b) });
   return c.redirect(`/transactions/${id}`, 303);
 });
 
 txnDetailRoutes.post("/transactions/:id/void", async (c) => {
-  await voidManualTxn(c.env.DB, c.req.param("id"));
+  await voidManualTxn(c.env.DB, c.req.param("id"), { decidedOn: shownBy(await c.req.parseBody()) });
   return c.redirect(`/transactions/${c.req.param("id")}`, 303);
 });
 
@@ -219,7 +219,7 @@ txnDetailRoutes.post("/transactions/:id/void", async (c) => {
 // (an edit if the month was reopened meanwhile and no 調整 moved it)
 txnDetailRoutes.post("/transactions/:id/adjust", async (c) => {
   const b = await c.req.parseBody();
-  await correctCategory(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), reason: str(b.reason) }, { decidedOn: decidedFrom(b) });
+  await correctCategory(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), reason: str(b.reason) }, { decidedOn: shownBy(b) });
   return c.redirect(`/transactions/${c.req.param("id")}`, 303);
 });
 
