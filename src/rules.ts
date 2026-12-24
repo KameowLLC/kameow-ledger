@@ -73,6 +73,12 @@ async function categoryProblem(db: D1Database, code: string, keep?: string): Pro
   return ok ? null : new LedgerError("分類不存在或已停用");
 }
 
+/**
+ * Why 規則 `r`, which is off, cannot be turned on now, or null: its 會計科目 is one it cannot use (turned off since, or
+ * 待分類). setRuleActive refuses with it, and the AI 指令's 啟用 提案 shows it.
+ */
+export const switchOnProblem = async (db: D1Database, r: Rule): Promise<LedgerError | null> => (r.active ? null : categoryProblem(db, r.category_code));
+
 async function requireCategory(db: D1Database, code: string) {
   const problem = await categoryProblem(db, code);
   if (problem) throw problem;
@@ -155,7 +161,8 @@ export async function removeRule(db: D1Database, id: string, opts: CommitWith = 
  */
 export async function setRuleActive(db: D1Database, id: string, active: boolean, from?: string, opts: CommitWith = {}): Promise<boolean> {
   const old = await mustGet(db, id);
-  if (active && !old.active) await requireCategory(db, old.category_code);
+  const problem = active ? await switchOnProblem(db, old) : null;
+  if (problem) throw problem;
   if (!(await changeRule(db, old, { active: active ? 1 : 0 }, { action: active ? "activate" : "deactivate", from }, opts))) return false;
   if (active) await reapplyRules(db);
   return true;

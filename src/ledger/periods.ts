@@ -266,7 +266,10 @@ export async function lockPeriod(db: D1Database, period: string, today: string, 
 /** Why a closed month is reopened, which 紀錄 keeps. */
 export const UNLOCK_REASON = textField("解除原因", 300, { required: true });
 
-/** Reopens a closed month. If it should be closed by today, its period_unclosed 警示 is back at once. */
+/**
+ * Reopens a closed month. It owes no archive files any more (archive_not_stored); if it should be closed by today, its
+ * period_unclosed 警示 is back at once.
+ */
 export async function unlockPeriod(db: D1Database, period: string, reason: string, today: string): Promise<void> {
   const why = UNLOCK_REASON.read(reason);
   if (!(await isLocked(db, period))) return;
@@ -274,5 +277,6 @@ export async function unlockPeriod(db: D1Database, period: string, reason: strin
     db.prepare("DELETE FROM period_locks WHERE period = ?").bind(period),
     auditEntry(db, { actor: "user", action: "unlock", entity: "period", id: period, after: { reason: why } }),
   ]);
+  await conditionEnded(db, "archive_not_stored", period);
   await checkUnclosedPeriods(db, today);
 }

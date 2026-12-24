@@ -43,7 +43,7 @@ import { listReceipts, newReceipts, receiptStatements, recordReceipts, sameRecei
 import { renewalReminder } from "../reminders-ai";
 import { AI_CONDITIONS, NO_CONDITIONS, aiConditionsForm, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
 import {
-  GL_RULE_PRIORITY, RULE_FIELDS, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, ruleShown, sameRules, saveRule, setRuleActive,
+  GL_RULE_PRIORITY, RULE_FIELDS, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, ruleShown, sameRules, saveRule, setRuleActive, switchOnProblem,
   type Rule, type RuleInput,
 } from "../rules";
 import { filesOf, type ConversationFiles, type StoredFile } from "./files";
@@ -1144,8 +1144,9 @@ const RULE_SWITCH = {
     const [rule, ctx] = await Promise.all([getRule(db, d.rule_id), ruleContext(db)]);
     const on = RULE_SWITCHES[d.kind];
     const current = rule && ctx.words(rule);
+    const problem = !rule ? new LedgerError("找不到這條規則", 404) : on ? await switchOnProblem(db, rule) : null;
     return {
-      problems: rule ? [] : [new LedgerError("找不到這條規則", 404)],
+      problems: problem ? [problem] : [],
       already: rule && !!rule.active === on ? alreadySwitched(on) : null,
       would: current && switchWords(on, current),
       on: rule && { entity: "rule", fields: ruleShown(rule) },

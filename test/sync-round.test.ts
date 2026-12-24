@@ -58,9 +58,16 @@ describe("one sync round, one result for every source", () => {
     await round(async () => { throw new Error("HTTP 529"); });
     expect(await progress()).toMatchObject({ ai: { error: "AI 分類失敗：HTTP 529" }, finished: "跑了 1 輪，還有沒完成的部分，下次同步會再試。" });
     // An answer that cannot be used is no failure, but the 交易 is not filed either
-    await db().prepare("UPDATE sync_requests SET status = 'running', finished_at = NULL, round = 0").run();
+    const again = () => db().prepare("UPDATE sync_requests SET status = 'running', finished_at = NULL, round = 0").run();
+    await again();
     await round(async () => ({ model: "m", results: [] }));
     expect(await progress()).toMatchObject({ ai: { done: 0, total: 1 }, finished: "跑了 1 輪，還有沒完成的部分，下次同步會再試。" });
+    // Asked for the third time, it is not asked again: that is for the owner, not for the next sync
+    for (let i = 0; i < 2; i++) {
+      await again();
+      await round(async () => ({ model: "m", results: [] }));
+      expect((await progress()).finished).toBe("有 1 筆 AI 試了 3 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次。");
+    }
   });
 
   it("one source failing does not hide what the other did: the progress shows its figures and the error", async () => {

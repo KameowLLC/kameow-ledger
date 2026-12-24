@@ -5,8 +5,9 @@
 //
 // That 警示 is opened in the batch that closes the month and ended by the files' store, so a request that ends in
 // between (the tab closed, a time limit) leaves it behind. 關帳 sent again while it is open finishes what is left, once
-// that request must have ended: before, it is the one still storing them (關帳 pressed twice).
-import { openAlerts } from "../alerts";
+// that request must have ended: before, it is the one still storing them (關帳 pressed twice). Of several sent then, one
+// takes it up.
+import { conditionTakenUp } from "../alerts";
 import { archiveOwed, sendArchiveEmail, storeArchive } from "../archive-email";
 import type { Env } from "../env";
 import { runJob, type JobResult } from "../job-runs";
@@ -16,8 +17,7 @@ import { lockPeriod, type CloseCheck } from "./periods";
 const LEFT_BEHIND_MS = 60_000;
 
 export async function closeMonth(env: Env, period: string, today: string): Promise<CloseCheck & { justLocked: boolean }> {
-  const leftBehind = async () =>
-    (await openAlerts(env.DB, { kinds: ["archive_not_stored"], limit: 1000 })).some((a) => a.ref === period && Date.parse(a.created_at) < Date.now() - LEFT_BEHIND_MS);
+  const leftBehind = () => conditionTakenUp(env.DB, "archive_not_stored", period, new Date(Date.now() - LEFT_BEHIND_MS).toISOString());
   const r = await lockPeriod(env.DB, period, today, await archiveOwed(env.DB, period));
   if (r.justLocked || (r.ok && (await leftBehind()))) {
     await runJob(env.DB, "archive_files", () => storeArchive(env, period));

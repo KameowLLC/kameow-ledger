@@ -66,7 +66,8 @@ All notable changes to this project are documented here. The format follows
   交易 is there already), and one to 待分類 is not made.
 - A 規則 or a GL code 對照 to 待分類 is refused: it took 交易 out of the AI's queue
   without filing them. One from before is turned off by this update.
-- A 規則 whose 會計科目 was turned off cannot be turned on: it filed nothing.
+- A 規則 whose 會計科目 was turned off cannot be turned on: it filed nothing. The
+  交易 such a 規則 had kept on 待分類 go to the AI.
 - 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
   sent to the AI.
 - A page or a 提案 card left open no longer decides on what it never showed. When
@@ -107,12 +108,14 @@ All notable changes to this project are documented here. The format follows
   balance, or an older list of accounts.
 - One account that cannot be read no longer stops the ones after it. 立刻同步 goes
   on with the others, counts what they brought, and says when something is left
-  instead of 全部完成, or that the AI did not answer.
+  instead of 全部完成, that the AI did not answer, or how many 交易 it is not asked
+  about any more after three tries.
 - Stripe and Treasury: what arrives while a long import is under way is read when
   it ends, and a sync that failed halfway, was cut short or ran beside another one
   leaves no 交易 unread. The first sync after this update reads each account's
   whole listing once.
-- A month whose 關帳 was cut off before its files were stored has a 警示.
+- A month whose 關帳 was cut off before its files were stored has a 警示, which ends
+  when the month is reopened.
 - Two 關帳 sent at once no longer show an error, and store the files and send the
   mail once. A 交易 that arrives at that moment keeps the month open.
 - After a restore into a new database, the daily backup no longer goes on

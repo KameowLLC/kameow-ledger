@@ -3,7 +3,7 @@ import { classifierItem, type ClassifierItem, type ClassifierTxn, type HintBy } 
 import { INTERNAL_TRANSFER, UNCATEGORIZED } from "../category-roles";
 import { answerDropped, applyClassification, assertTxnAction, autoClassifiableSql, getTxn, releaseToAiQueue, txnStateSql, type CommitWith, type Txn } from "../ledger/write";
 import { confirmedOfPayee } from "../ledger/query";
-import { classifiedBy, isAi, type ClassifiedBy } from "../ledger/provenance";
+import { classifiedBy, isAi, isAiSql, ruleIdOf, type ClassifiedBy } from "../ledger/provenance";
 import { isLarge } from "../ledger/review";
 import { getCategories, type Category } from "../categories";
 import { getSettings, type Settings } from "../settings";
@@ -107,18 +107,19 @@ async function deterministicDecision(db: D1Database, txn: Txn, rules: ActiveRule
 }
 
 /**
- * An earlier version stored a Treasury 交易 whose type has no 固定對應 and no 規則 on 待分類 as "fixed", which kept it
- * out of the AI's queue although nothing had filed it. Each such 交易 still open to automatic 分類 goes through the
- * stages again: a 規則 that matches it now files it; otherwise it is handed back to the AI's queue
- * (`releaseToAiQueue`), where it waits like any 待分類 交易. One in a closed month is left as it is.
+ * An earlier version marked 交易 it left on 待分類 as filed, which kept them out of the AI's queue: a Treasury 交易 whose
+ * type has no 固定對應 as "fixed", and one a 規則 matched that files nothing (to 待分類, or its 會計科目 was off) as that
+ * 規則's. Each such 交易 still open to automatic 分類 goes through the stages again: a 規則 that matches it now files it;
+ * otherwise it is handed back to the AI's queue (`releaseToAiQueue`), where it waits like any 待分類 交易. One in a closed
+ * month is left as it is.
  */
-async function releaseHeldAsFixed(db: D1Database, ctx: ClassifyContext): Promise<void> {
+async function releaseHeld(db: D1Database, ctx: ClassifyContext): Promise<void> {
   const { results } = await db
-    .prepare(`SELECT * FROM transactions WHERE ${autoClassifiableSql()} AND classified_by = '${classifiedBy.fixed}' AND category_code = '${UNCATEGORIZED}'`)
+    .prepare(`SELECT * FROM transactions WHERE ${autoClassifiableSql()} AND category_code = '${UNCATEGORIZED}' AND classified_by IS NOT NULL AND NOT ${isAiSql("classified_by")}`)
     .all<Txn>();
   for (const t of results) {
     if (await deterministicDecision(db, t, ctx.rules)) await classifyDeterministic(db, t.id, ctx);
-    else await releaseToAiQueue(db, t, "Treasury 的這個類型沒有固定對應，改送 AI 建議分類");
+    else await releaseToAiQueue(db, t, `${ruleIdOf(t.classified_by) ? "規則不再把交易留在待分類" : "Treasury 的這個類型沒有固定對應"}，改送 AI 建議分類`);
   }
 }
 
@@ -220,26 +221,31 @@ const BATCH_SIZE = 20;
 
 /**
  * Sends the 已入帳 交易 nobody has classified to the AI in batches, one call per batch, so a history import does not
- * flood the API; first it hands back the 交易 an earlier version held as "fixed" (`releaseHeldAsFixed`). When the AI
+ * flood the API; first it hands back the 交易 an earlier version kept out of the queue (`releaseHeld`). When the AI
  * fails, or its answer for a 交易 is missing or unusable, the 交易 stays on 待分類 and 待確認 and is tried again next
- * time, up to 3 times. An answer for a 交易 that was filed or confirmed, or whose month closed, while the AI was
- * answering is dropped (counted in neither classified nor failed). `error`: why the AI did not answer, when it did not.
+ * time, up to 3 times: then it is the owner's (`given_up`). An answer for a 交易 that was filed or confirmed, or whose
+ * month closed, while the AI was answering is dropped (counted in neither classified nor failed). `error`: why the AI
+ * did not answer, when it did not.
  */
-export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier, maxBatches = 5): Promise<{ classified: number; failed: number; remaining: number; error?: string }> {
+export async function classifyQueueWithAI(
+  db: D1Database,
+  classify: AiClassifier,
+  maxBatches = 5,
+): Promise<{ classified: number; failed: number; remaining: number; given_up: number; error?: string }> {
   const ctx = await loadContext(db);
-  await releaseHeldAsFixed(db, ctx);
+  await releaseHeld(db, ctx);
   const activeCats = [...ctx.cats.values()].filter((c) => c.active);
   let classified = 0;
   let failed = 0;
   let answered = false;
   let error: string | undefined;
   // A Stripe payment with sales tax is never sent (ADR 0011 §11)
-  const queueSql = `FROM transactions t WHERE ${autoClassifiableSql("t")} AND t.classified_by IS NULL AND t.category_code = '${UNCATEGORIZED}'
-      AND t.ai_attempts < ${AI_MAX_ATTEMPTS} AND NOT ${carriesSalesTaxSql("t")}`;
+  const unfiledSql = `FROM transactions t WHERE ${autoClassifiableSql("t")} AND t.classified_by IS NULL AND t.category_code = '${UNCATEGORIZED}' AND NOT ${carriesSalesTaxSql("t")}`;
+  const triedOutSql = `t.ai_attempts >= ${AI_MAX_ATTEMPTS}`;
 
   for (let b = 0; b < maxBatches; b++) {
     const { results: batch } = await db
-      .prepare(`SELECT t.*, ${ACCOUNT_COLS} ${queueSql} ORDER BY t.ai_attempts, t.txn_date LIMIT ${BATCH_SIZE}`)
+      .prepare(`SELECT t.*, ${ACCOUNT_COLS} ${unfiledSql} AND NOT ${triedOutSql} ORDER BY t.ai_attempts, t.txn_date LIMIT ${BATCH_SIZE}`)
       .all<QueuedTxn>();
     if (!batch.length) break;
 
@@ -270,6 +276,6 @@ export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier
   }
   // The AI answered again: an earlier failure no longer holds. A round that sent nothing says nothing either way.
   if (answered && !error) await conditionEnded(db, "ai_failed", null);
-  const rem = await db.prepare(`SELECT COUNT(*) AS n ${queueSql}`).first<{ n: number }>();
-  return { classified, failed, remaining: rem?.n ?? 0, ...(error ? { error } : {}) };
+  const left = (await db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(${triedOutSql}), 0) AS given_up ${unfiledSql}`).first<{ n: number; given_up: number }>())!;
+  return { classified, failed, remaining: left.n - left.given_up, given_up: left.given_up, ...(error ? { error } : {}) };
 }

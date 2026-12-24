@@ -167,6 +167,15 @@ export async function conditionEnded<K extends ConditionKind>(db: D1Database, ki
 }
 
 /**
+ * Takes up what an open condition says is still to be done, once whoever began it has had their time (it is open since
+ * before `before`). True for one caller: from then on it counts as begun now, so another that asks meanwhile gets false.
+ */
+export async function conditionTakenUp<K extends ConditionKind>(db: D1Database, kind: K, ref: Ref<K>, before: string): Promise<boolean> {
+  const r = await db.prepare("UPDATE alerts SET created_at = ? WHERE kind = ? AND ref IS ? AND resolved_at IS NULL AND created_at < ?").bind(nowIso(), kind, ref, before).run();
+  return r.meta.changes > 0;
+}
+
+/**
  * The condition holds for exactly these subjects (ref → message) and for no other: the ones already open are refreshed,
  * the new ones opened, and every other open 警示 of this kind resolved.
  */

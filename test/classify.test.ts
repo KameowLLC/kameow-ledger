@@ -286,7 +286,7 @@ describe("AI 分類", () => {
   it("新對象：寫入 AI 的分類，但送待確認", async () => {
     const a = await upsertSourceTxn(db(), src());
     const r = await classifyQueueWithAI(db(), answer("6200"));
-    expect(r).toEqual({ classified: 1, failed: 0, remaining: 0 });
+    expect(r).toEqual({ classified: 1, failed: 0, remaining: 0, given_up: 0 });
     const row = (await getTxn(db(), a.id))!;
     expect([row.category_code, row.review_status, row.classified_by, row.ai_confidence, row.ai_reason]).toEqual(["6200", "needs_review", "ai:test-model", 0.95, "測試"]);
     const [h] = await auditHistory(db(), "transaction", a.id);
@@ -335,7 +335,7 @@ describe("AI 分類", () => {
     let calls = 0;
     const r = await classifyQueueWithAI(db(), async (i, c) => (calls++, answer("6200")(i, c)));
     expect(calls).toBe(0);
-    expect(r.remaining).toBe(0);
+    expect(r).toEqual({ classified: 0, failed: 0, remaining: 0, given_up: 1 });
     const row = (await getTxn(db(), a.id))!;
     expect([row.category_code, row.review_status, row.ai_attempts]).toEqual(["9999", "needs_review", 3]);
     expect(await openAlerts(db(), { kinds: ["ai_failed"] })).toHaveLength(1);
@@ -353,6 +353,19 @@ describe("AI 分類", () => {
     await classifyQueueWithAI(db(), boom);
     await classifyQueueWithAI(db(), answer("6200"), 0); // 這一輪沒問 AI：不知道它好了沒
     expect(await openAlerts(db(), { kinds: ["ai_failed"] })).toHaveLength(1);
+  });
+
+  it("a 交易 an earlier version kept on 待分類 for a 規則 (one to 待分類, or whose 會計科目 was off) goes to the AI after all", async () => {
+    const [kept, matched] = [await upsertSourceTxn(db(), src({ payee_raw: "Example Studio" })), await upsertSourceTxn(db(), src())];
+    await db().prepare("UPDATE transactions SET classified_by = 'rule:old'").run();
+    await insertRule(rule({}));
+    const asked: string[] = [];
+    await classifyQueueWithAI(db(), async (items, cats) => (asked.push(...items.map((i) => i.id)), answer("6210")(items, cats)));
+    expect(asked).toEqual([kept.id]);
+    expect(await getTxn(db(), kept.id)).toMatchObject({ category_code: "6210", classified_by: "ai:test-model" });
+    expect(await getTxn(db(), matched.id)).toMatchObject({ category_code: "6200", classified_by: "rule:r1" });
+    const released = (await auditHistory(db(), "transaction", kept.id)).at(-1)!;
+    expect(changeLines(released)).toEqual(["原因：規則不再把交易留在待分類，改送 AI 建議分類", "分類依據：規則 → （空）"]);
   });
 
   it("信心度超出範圍會被夾到 0 到 1；確認筆數設成 0 也一樣待確認", async () => {
@@ -439,7 +452,7 @@ describe("automatic 分類 never overwrites what the owner decided", () => {
   it("when the owner files one 交易 of a queued batch before the AI answers, then it keeps the owner's 分類 and the others are classified", async () => {
     const a = await upsertSourceTxn(db(), src());
     const b = await upsertSourceTxn(db(), src());
-    expect(await classifyQueueWithAI(db(), meanwhile(() => updateTxnByUser(db(), a.id, { category_code: "6210" })))).toEqual({ classified: 1, failed: 0, remaining: 0 });
+    expect(await classifyQueueWithAI(db(), meanwhile(() => updateTxnByUser(db(), a.id, { category_code: "6210" })))).toEqual({ classified: 1, failed: 0, remaining: 0, given_up: 0 });
     expect(await getTxn(db(), a.id)).toMatchObject({ category_code: "6210", review_status: "confirmed", classified_by: "user" });
     expect(await getTxn(db(), b.id)).toMatchObject({ category_code: "6200", classified_by: "ai:test-model" });
     expect(await count("audit_log WHERE entity_id = ? AND action = 'classify'", a.id)).toBe(0);
@@ -460,7 +473,7 @@ describe("automatic 分類 never overwrites what the owner decided", () => {
 
   it("when the AI names a 會計科目 that is not active, then the queue and 請 AI 重新分類 both refuse the answer", async () => {
     const a = await upsertSourceTxn(db(), src());
-    expect(await classifyQueueWithAI(db(), answer("6065"), 1)).toEqual({ classified: 0, failed: 1, remaining: 1 });
+    expect(await classifyQueueWithAI(db(), answer("6065"), 1)).toEqual({ classified: 0, failed: 1, remaining: 1, given_up: 0 });
     expect(await getTxn(db(), a.id)).toMatchObject({ category_code: "9999", classified_by: null, ai_attempts: 1 });
     await expect(reclassifyWithAI(db(), answer("6065"), a.id)).rejects.toThrow("不能用的分類 6065");
     expect(await getTxn(db(), a.id)).toMatchObject({ category_code: "9999", classified_by: null });

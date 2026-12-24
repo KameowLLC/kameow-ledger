@@ -3,6 +3,7 @@
 // reads to show progress. Whether a run is still going, and which writes count, is the rule in background-run.ts.
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { backgroundRun, STEP, type Attempt, type RunColumns } from "./background-run";
+import { AI_MAX_ATTEMPTS } from "./classify/engine";
 import type { Env } from "./env";
 import { runSync, type Deps } from "./jobs";
 import { recordAudit, type Actor } from "./lib/audit";
@@ -87,7 +88,8 @@ export async function runSyncRound(env: Env, run: Attempt, deps: Deps = {}, cloc
     binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error, aiError],
   });
   if (!counted) return false;
-  if (!again) await finish(env.DB, run, clock(), "done");
+  const givenUp = r.ai.stats?.given_up;
+  if (!again) await finish(env.DB, run, clock(), "done", givenUp ? `有 ${givenUp} 筆 AI 試了 ${AI_MAX_ATTEMPTS} 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次` : null);
   return again;
 }
 
@@ -100,7 +102,7 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
       for (let i = 1; i <= MAX_ROUNDS; i++) {
         if (!(await step.do(`round ${i}`, STEP, () => runSyncRound(this.env, run)))) return;
       }
-      await step.do("max rounds", STEP, () => finish(this.env.DB, run, Date.now(), "done", `跑了 ${MAX_ROUNDS} 輪還沒做完，剩下的明天排程會繼續`));
+      await step.do("max rounds", STEP, () => finish(this.env.DB, run, Date.now(), "done"));
     });
   }
 }
@@ -122,7 +124,7 @@ export interface SyncProgress {
   ai: ProgressLine | null;
   /** 整個背景同步失敗的原因 */
   failed: string | null;
-  /** What is said when it ends: 「配對轉帳 2 對。全部完成（3 輪）。」, or that some of it is left for the next sync */
+  /** What is said when it ends: 「配對轉帳 2 對。全部完成（3 輪）。」, or that some of it is left for the next sync, or for the owner */
   finished: string | null;
 }
 
@@ -149,6 +151,11 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
       text: aiTotal ? `${r.classified} / ${aiTotal} 筆${r.ai_remaining ? "" : "，完成"}` : "沒有要分類的交易",
     },
     failed: r.status === "failed" ? r.error ?? "" : null,
-    finished: r.status === "done" ? `${r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : ""}${r.error ? `${r.error}。` : leftOver ? `跑了 ${r.round} 輪，還有沒完成的部分，下次同步會再試。` : `全部完成（${r.round} 輪）。`}` : null,
+    // The `error` of a run that is done is what is left to the owner
+    finished: r.status !== "done" ? null : [
+      r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : "",
+      leftOver ? `跑了 ${r.round} 輪，還有沒完成的部分，下次同步會再試。` : r.error ? "" : `全部完成（${r.round} 輪）。`,
+      r.error ? `${r.error}。` : "",
+    ].join(""),
   };
 }

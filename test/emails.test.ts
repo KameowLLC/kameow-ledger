@@ -333,7 +333,9 @@ describe("關帳封存信", () => {
     expect(Object.keys(await stored("archives/"))).toEqual(["archives/2026-04/pnl-2026-04.csv", "archives/2026-04/transactions-2026-04.csv"]);
     expect((await openArchiveAlerts()).map((a) => [a.kind, a.ref])).toEqual([["archive_not_stored", "2026-03"]]);
 
+    // Reopened, the month owes no files: its 警示 would ask to reopen it
     await post("/periods/2026-03/unlock", { reason: "R2 was down" });
+    expect(await count("alerts WHERE kind = 'archive_not_stored' AND resolved_at IS NULL")).toBe(0);
     expect((await post("/periods/2026-03/lock")).status).toBe(303);
     expect(Object.keys(await stored("archives/2026-03/"))).toHaveLength(2);
     expect(await openArchiveAlerts()).toEqual([]);
@@ -354,8 +356,10 @@ describe("關帳封存信", () => {
     await post("/periods/2026-03/lock", {}, { env: E });
     expect([Object.keys(await stored("archives/2026-03/")), sent.length]).toEqual([[], 1]);
     await minutesLater();
-    expect((await post("/periods/2026-03/lock", {}, { env: E })).status).toBe(303);
-    expect(Object.keys(await stored("archives/2026-03/"))).toHaveLength(2);
+    // Pressed twice then, too, one of the two finishes it
+    const again = await Promise.all([0, 1].map(async () => post("/periods/2026-03/lock", {}, { env: E })));
+    expect(again.map((r) => r.status)).toEqual([303, 303]);
+    expect([Object.keys(await stored("archives/2026-03/")).length, sent.length]).toEqual([2, 2]);
     expect(await openArchiveAlerts()).toEqual([]);
     expect(await count("audit_log WHERE action = 'lock'")).toBe(1);
     // Finished: sent once more, it does nothing

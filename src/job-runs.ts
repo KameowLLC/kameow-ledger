@@ -37,7 +37,7 @@ export type Job = keyof typeof JOBS;
 export interface JobStats {
   stripe_sync: StripeSyncStats;
   mercury_sync: SyncStats;
-  ai_classify: { classified: number; failed: number; remaining: number; error?: string };
+  ai_classify: { classified: number; failed: number; remaining: number; given_up: number; error?: string };
   transfer_pairing: { paired: number; unmatched: number };
   reconcile: BalanceRow[];
   deadlines: { open: number; soon: number; overdue: number; unclosed: number };
@@ -57,7 +57,7 @@ type StatKey = { [J in Job]: Shown<JobStats[J]> }[Job];
 
 const STAT_LABEL: Record<StatKey, string> = {
   accounts: "帳戶", seen: "看到", inserted: "新增", updated: "更新", blocked: "擋下", voided_missing: "作廢", more: "還有下一輪", pending_accounts: "還在匯入的帳戶",
-  classified: "分類", failed: "失敗", remaining: "剩下", paired: "配對", unmatched: "沒配到",
+  classified: "分類", failed: "失敗", remaining: "剩下", given_up: "AI 沒有答案", paired: "配對", unmatched: "沒配到",
   open: "未完成", soon: "快到期", overdue: "逾期", unclosed: "沒關帳的月份",
   sent: "寄出", count: "件數", deleted: "刪除", size_bytes: "大小（位元組）", files: "檔案", attached: "附上檔案",
 };
