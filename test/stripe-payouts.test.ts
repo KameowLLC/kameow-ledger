@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { reapplyRules } from "../src/classify/engine";
 import { payoutsForDeposit } from "../src/classify/stripe-deposit";
 import { runSync } from "../src/jobs";
 import { NO_CONDITIONS } from "../src/rule-conditions";
@@ -8,7 +9,7 @@ import { memoryMercury, type MercuryTxn } from "../src/sync/mercury-source";
 import { ingestStripeEvent } from "../src/sync/stripe";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripePayoutRecord, type StripeRecords } from "../src/sync/stripe-source";
 import { envWith, oneStripe, STRIPE } from "./env";
-import { db, fakeAi, freshDb, lock, one, post } from "./helpers";
+import { db, fakeAi, freshDb, lock, one, post, setSetting } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -99,6 +100,27 @@ describe("the Mercury side of a Stripe payout", () => {
     await runSync(env, { mercury: mercury([deposit("dep1", 19.12), deposit("odd", 50)]), ai });
     expect(await depositRow("dep1")).toMatchObject({ category_code: "4000", classified_by: expect.stringMatching(/^rule:/) });
     expect(await depositRow("odd")).toMatchObject({ category_code: "4000", classified_by: expect.stringMatching(/^rule:/) });
+  });
+});
+
+describe("Stripe taken out of the settings", () => {
+  it("while a payout was on its way: its deposit is not counted as income a second time; one that is no payout's is the 規則's again", async () => {
+    await incomeRule();
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: memoryMercury(), ai });
+    await runSync(env, { mercury: mercury([deposit("dep1", 19.12), deposit("other", 50)]), ai });
+    expect(await depositRow("dep1")).toMatchObject({ category_code: "8000", classified_by: "fixed", linked_txn_id: await payoutId() });
+    expect(await depositRow("other")).toMatchObject({ category_code: "4000", classified_by: expect.stringMatching(/^rule:/) });
+  });
+
+  it("a deposit paired before, still waiting for the owner, stays 8000 when a 規則 is saved", async () => {
+    await setSetting(db(), "large_amount_cents", 1000);
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
+    await runSync(env, { mercury: mercury([deposit("dep1", 19.12)]), ai });
+    const paired = { category_code: "8000", review_status: "needs_review", linked_txn_id: await payoutId() };
+    expect(await depositRow("dep1")).toMatchObject(paired);
+    await incomeRule();
+    await reapplyRules(db());
+    expect(await depositRow("dep1")).toMatchObject(paired);
   });
 });
 

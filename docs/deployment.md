@@ -232,6 +232,10 @@ filed as income are put back in 待確認, or proposed as a 調整 if their mont
 closed. Only US dollars are recorded; a balance in another currency raises a
 警示.
 
+Before you take an account out of the list, let Stripe pay out all its money. A
+payout made after that is unknown here, so a 規則 may file its deposit as income
+again. One already on its way is still recognised.
+
 ## Mail
 
 Optional. See [Usage](usage.md#mail) for what is sent.

@@ -43,6 +43,8 @@ All notable changes to this project are documented here. The format follows
   could be closed on an older balance, with the 交易 of its last days missing.
 - An account closed at Mercury, or taken out of `STRIPE_ACCOUNTS`, is marked 已停用,
   and a 警示 says what balance it was left at. It kept every month from closing.
+- Saving a 規則 leaves a 交易 alone that already waits in 待確認 under that same 分類
+  by that same 規則: it waits for you, because its amount changed, say.
 - `BUSINESS_TZ` is no longer a setting: nothing read it. Days are Wyoming's.
 - A card confirmed with 「這個對象以後都這樣分」 takes the payee's other cards along:
   those the new 規則 confirms go too, and one that still waits shows its new 分類.
@@ -82,14 +84,18 @@ All notable changes to this project are documented here. The format follows
 - A sync no longer fails when a webhook records the same new 交易 first, or when a
   month is closed while it is running.
 - A 交易 that passed on its own (自動) goes to 待確認 too when the bank changes its
-  amount.
+  amount, with a 警示.
 - A change the bank made to a 交易 of a closed month is written by the first sync
   after 解除關帳, however old the 交易 is, and its 警示 ends by itself.
 - Two sides of a transfer are no longer kept as a pair once the bank changes the
   amount of one.
 - A 交易 corrected with a 調整 keeps its new 分類 when the bank changes its amount
   after its month is reopened. It was split between the two, and could not be
-  adjusted again.
+  adjusted again. Each 調整 is taken back in the month it was made in, so no tax
+  year keeps half of it.
+- A change the bank takes back while the month is still closed ends its 警示.
+- A payout still on its way when its Stripe account is taken out of
+  `STRIPE_ACCOUNTS` is not counted as income a second time.
 - No false 餘額不一致 警示 when a sync read the bank's balance but could not read
   the 交易 behind it, or could not read the balance at all.
 - One account that cannot be read no longer stops the ones after it. 立刻同步 goes

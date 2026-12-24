@@ -59,10 +59,12 @@ again. The AI command's cards do the same.
   once, in the year it happened
   ([ADR 13](adr/0013-two-readings-of-the-books.md)).
 - **The bank can change a 交易 after you did.** Your 分類 and 備註 stay. A new
-  amount sends it back to 待確認, unless its month is closed: then nothing is
-  written, and a 警示 says what the bank wanted. Reopen the month, and the next
-  sync writes the change. If a 調整 had corrected the 交易, the 調整 is taken back by
-  another pair, and the 交易 is booked under the 分類 the 調整 gave it.
+  amount sends it to 待確認 with a 警示, also when it had passed on its own, unless
+  its month is closed: then nothing is written, and a 警示 says what the bank
+  wanted. Reopen the month, and the next sync writes the change. If 調整 had
+  corrected the 交易, each is taken back by another pair on its own day (today, if
+  that month is closed), so its month reads as if it had not been made, and the
+  交易 is booked under the 分類 they left it in.
 - **Late transactions are kept.** One dated in a closed month is recorded today,
   with its own date in `source_date`, and raises a 警示.
 - **Refunds are new transactions** on the day they arrive. Filed under the

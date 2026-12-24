@@ -91,8 +91,8 @@ export async function loadContext(db: D1Database): Promise<ClassifyContext> {
  * What the first two stages decide for a 交易, from what is stored (what Mercury sent, in raw_json), so the answer is
  * the same on arrival and when 規則 are re-applied: its 固定對應, which always wins; else the first 規則 that matches.
  * null: neither stage applies, and the 交易 is left as it is. One nobody has classified goes to classifyQueueWithAI,
- * a Treasury 交易 whose type has no 固定對應 included. A Mercury deposit from Stripe, once a Stripe account is in the
- * ledger, is the Mercury side of a payout: 8000 when a payout matches it, else no 規則 (src/classify/stripe-deposit.ts).
+ * a Treasury 交易 whose type has no 固定對應 included. A Mercury deposit from Stripe a payout matches is the Mercury side
+ * of it: 8000; one that none matches gets no 規則 while a Stripe account is in use (src/classify/stripe-deposit.ts).
  */
 async function deterministicDecision(db: D1Database, txn: Txn, rules: ActiveRules): Promise<(Decision & { rule?: Rule }) | null> {
   const fixed = txn.source === "stripe" ? stripeFixedCategory(stripeFacts(txn.raw_json)) : fixedCategory(mercuryFacts(txn.raw_json));
@@ -124,9 +124,10 @@ async function releaseHeldAsFixed(db: D1Database, ctx: ClassifyContext): Promise
 
 /**
  * Classifies a 交易 by its 固定對應, then the 規則 (deterministicDecision): when it is first 已入帳, and again when
- * a 規則 is added or changed while it waits in 待確認. Writes only a 分類 other than the one the 交易 has, and
- * counts a hit for the 規則 that wrote it. Returns whether it wrote (a 交易 the owner decided, or in a closed month,
- * is left as it is).
+ * a 規則 is added or changed while it waits in 待確認. Writes only a 分類 other than the one the 交易 has, or the same
+ * by another decision, and counts a hit for the 規則 that wrote it: one that waits under this very decision waits for the
+ * owner (its amount changed since, say), so deciding the same again does not pass it. Returns whether it wrote (a 交易 the
+ * owner decided, or in a closed month, is left as it is).
  */
 export async function classifyDeterministic(db: D1Database, txnId: string, ctx: ClassifyContext): Promise<boolean> {
   const txn = await getTxn(db, txnId);
@@ -134,7 +135,7 @@ export async function classifyDeterministic(db: D1Database, txnId: string, ctx: 
   const d = await deterministicDecision(db, txn, ctx.rules);
   if (!d) return false;
   const f = finalReview(txn, d, ctx.cats, ctx.settings);
-  if (f.code === txn.category_code && f.review === txn.review_status && d.by === txn.classified_by) return false;
+  if (f.code === txn.category_code && d.by === txn.classified_by) return false;
   if (!(await applyClassification(db, txn, { code: f.code, review: f.review, by: d.by }))) return false;
   if (d.rule) await recordHit(db, d.rule);
   return true;
