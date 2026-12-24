@@ -308,6 +308,8 @@ describe("關帳封存信", () => {
     expect(await stored("archives/2025-12/")).toEqual(asStored("2025-12", (await buildArchiveMail(db(), "2025-12")).attachments));
   });
 
+  /** The request that closed the month ended a while ago */
+  const minutesLater = () => db().prepare("UPDATE alerts SET created_at = ? WHERE kind = 'archive_not_stored'").bind(new Date(Date.now() - 2 * 60_000).toISOString()).run();
   const openArchiveAlerts = async () =>
     (await db().prepare("SELECT kind, ref, severity, message FROM alerts WHERE resolved_at IS NULL ORDER BY ref").all()).results;
 
@@ -348,6 +350,10 @@ describe("關帳封存信", () => {
       { kind: "archive_not_stored", ref: "2026-03", severity: "warning", message: "2026-03 的關帳封存檔沒有存進 R2（關帳時沒有存完）。解除這個月再關一次就會重存。" },
     ]);
 
+    // At first the request that closed the month may still be storing them: 關帳 pressed twice stores and mails once
+    await post("/periods/2026-03/lock", {}, { env: E });
+    expect([Object.keys(await stored("archives/2026-03/")), sent.length]).toEqual([[], 1]);
+    await minutesLater();
     expect((await post("/periods/2026-03/lock", {}, { env: E })).status).toBe(303);
     expect(Object.keys(await stored("archives/2026-03/"))).toHaveLength(2);
     expect(await openArchiveAlerts()).toEqual([]);
@@ -368,8 +374,21 @@ describe("關帳封存信", () => {
     const dies = { put: async () => { left = await openArchiveAlerts(); throw new Error("the request ended"); } } as unknown as R2Bucket;
     await post("/periods/2025-06/lock", {}, { env: envWith({ BUCKET: dies }) });
     expect(left).toMatchObject([{ ref: "2025-06" }, { ref: "2025-12" }]);
+    await minutesLater();
     await post("/periods/2025-06/lock");
     expect(await openArchiveAlerts()).toEqual([]);
+  });
+
+  it("when the year has more 交易 than one export may hold, then its archive holds them all", async () => {
+    await db()
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= 20000)
+         INSERT INTO transactions (id, account_id, source, external_id, txn_date, source_date, amount_cents, payee_raw, payee_norm, category_code, status, review_status, created_at, updated_at, updated_by)
+         SELECT 'big' || i, 'chk', 'mercury', 'big' || i, '2025-12-20', '2025-12-20', -1, 'Example', 'EXAMPLE', '6200', 'posted', 'confirmed', 'x', 'x', 'system' FROM n`,
+      )
+      .run();
+    const year = (await buildArchiveMail(db(), "2025-12")).attachments.find((a) => a.filename === "transactions-2025.csv")!;
+    expect(year.content.trim().split("\n")).toHaveLength(1 + 20_001);
   });
 
   it("when the month is not closed, then nothing is stored", async () => {

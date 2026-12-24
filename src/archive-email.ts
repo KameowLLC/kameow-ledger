@@ -51,7 +51,7 @@ export async function buildArchiveMail(db: D1Database, period: string, siteUrl =
   ];
   const sections: Section[] = [
     { title: `${period} 損益（${txns.length} 筆已入帳交易）`, lines: pnlLines(report) },
-    { title: `${to} 帳上餘額`, lines: balances.filter((b) => b.active).map((b) => `${b.name}：${fmtMoney(b.book_cents)}`) },
+    { title: `${to} 帳上餘額`, lines: balances.filter((b) => b.active || b.book_cents).map((b) => `${b.name}：${fmtMoney(b.book_cents)}`) },
   ];
 
   if (period.endsWith("-12")) {

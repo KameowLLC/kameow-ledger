@@ -24,7 +24,7 @@ const ROW_SQL = `SELECT ${ROW_COLS} ${ROW_FROM}`;
 /** 「待確認」的定義：已入帳、還沒確認分類。t 是 transactions 的別名。 */
 export const NEEDS_REVIEW = "t.status = 'posted' AND t.review_status = 'needs_review'";
 
-/** The most 交易 one export holds: a Worker holds them all in memory */
+/** The most 交易 one export from a page holds: a Worker holds them all in memory */
 const EXPORT_LIMIT = 20000;
 export const PAGE_SIZE = 50;
 
@@ -112,16 +112,21 @@ export async function countTxns(db: D1Database, q: TxnFilter): Promise<number> {
   return (await db.prepare(`SELECT COUNT(*) AS n FROM transactions t ${f.where}`).bind(...f.binds).first<{ n: number }>())?.n ?? 0;
 }
 
-/** All the 交易 a filter finds, oldest first, for an export. Refused when there are more than `limit`: never a part of them. */
-export async function exportTxns(db: D1Database, q: TxnFilter, limit = EXPORT_LIMIT): Promise<TxnRowData[]> {
+/** All the 交易 a filter finds, oldest first (at most `limit` of them, when given). */
+async function txnsOldestFirst(db: D1Database, q: TxnFilter, limit = -1): Promise<TxnRowData[]> {
   const f = whereOf(q);
-  const { results } = await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ?`).bind(...f.binds, limit + 1).all<TxnRowData>();
-  if (results.length > limit) throw new LedgerError(`一次最多匯出 ${limit} 筆，選一段比較短的期間再匯出`);
-  return results;
+  return (await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ?`).bind(...f.binds, limit).all<TxnRowData>()).results;
 }
 
-/** 期間內已入帳的交易，舊的在前（封存信的附件）。 */
-export const postedBetween = (db: D1Database, from: string, to: string) => exportTxns(db, { from, to, status: "posted" });
+/** All the 交易 a filter finds, oldest first, for an export. Refused when there are more than `limit`: never a part of them. */
+export async function exportTxns(db: D1Database, q: TxnFilter, limit = EXPORT_LIMIT): Promise<TxnRowData[]> {
+  const found = await txnsOldestFirst(db, q, limit + 1);
+  if (found.length > limit) throw new LedgerError(`一次最多匯出 ${limit} 筆，選一段比較短的期間再匯出`);
+  return found;
+}
+
+/** The 已入帳 交易 of a period, oldest first, for its archive: all of them, however many, as no shorter period can be asked for. */
+export const postedBetween = (db: D1Database, from: string, to: string) => txnsOldestFirst(db, { from, to, status: "posted" });
 
 /**
  * SQL, a FROM with its WHERE: the 交易 `h` the owner confirmed for the payee `payee` (an SQL expression), other than the
