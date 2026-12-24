@@ -1,16 +1,16 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { emailConfigured, mailResultText, ownerMailer } from "../src/email";
-import { mailer } from "./helpers";
+import { envWith, mailer } from "./env";
 
 describe("寄信給主人", () => {
   it("binding、寄件人、收件人缺一個就算沒設定", () => {
     const { E } = mailer();
     expect(emailConfigured(E)).toBe(true);
     expect(ownerMailer(env)).toBeNull();
-    expect(emailConfigured({ ...E, STATUS_EMAIL_FROM: "" })).toBe(false);
-    expect(emailConfigured({ ...E, STATUS_EMAIL_TO: undefined })).toBe(false);
-    expect(emailConfigured({ ...E, EMAIL: undefined })).toBe(false);
+    expect(emailConfigured(envWith(E, { STATUS_EMAIL_FROM: "" }))).toBe(false);
+    expect(emailConfigured(envWith(E, { STATUS_EMAIL_TO: undefined }))).toBe(false);
+    expect(emailConfigured(envWith(E, { EMAIL: undefined }))).toBe(false);
   });
 
   it("寄出時帶上寄件人和收件人；有附件才帶附件", async () => {
@@ -25,7 +25,7 @@ describe("寄信給主人", () => {
   // The send_email binding reads a string attachment as base64, so a CSV's text has to be sent encoded.
   it("文字附件用 UTF-8 的 base64 送出，中文和 BOM 不會壞", async () => {
     const raw: { attachments?: { content: unknown }[] }[] = [];
-    const E = { ...mailer().E, EMAIL: { send: async (m: (typeof raw)[number]) => (raw.push(m), { messageId: "m1" }) } as unknown as SendEmail };
+    const E = envWith(mailer().E, { EMAIL: { send: async (m: (typeof raw)[number]) => (raw.push(m), { messageId: "m1" }) } as unknown as SendEmail });
     const csv = "\uFEFF對象,金額\r\nAcme Example,12.34\r\n";
     await ownerMailer(E)!({ subject: "a", text: "t", html: "h", attachments: [{ filename: "x.csv", content: csv }] });
     const sent = raw[0].attachments![0].content as string;

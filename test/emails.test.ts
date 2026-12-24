@@ -11,11 +11,10 @@ import { addDays } from "../src/lib/util";
 import { addCustomDeadline, checkDeadlines, completeDeadline, extendDeadline } from "../src/deadlines";
 import { buildReminderMail, sendReminderEmail } from "../src/reminder-email";
 import { buildStatus } from "../src/status-email";
-import { bankReports, brokenMailer, categorise, count, db, fakeAi, freshDb, html, lock, mailer, one, post, setSetting, src } from "./helpers";
+import { brokenMail, envWith, mailer } from "./env";
+import { bankReports, categorise, count, db, fakeAi, freshDb, html, lock, one, post, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
-
-const broken = brokenMailer;
 
 const T0 = "2026-06-01";
 /** A custom 提醒事項 added on T0 (or the given day) the way the site adds one. Returns its ID. */
@@ -84,7 +83,7 @@ describe("提醒事項通知信", () => {
     const { sent, E } = mailer();
     await setSetting(db(), "company_name", "Acme LLC");
     await reminder("年報", addDays(T0, 10));
-    await expect(sendReminderEmail(broken(E), T0)).rejects.toThrow("E_SENDER_NOT_VERIFIED");
+    await expect(sendReminderEmail(envWith(brokenMail), T0)).rejects.toThrow("E_SENDER_NOT_VERIFIED");
     expect(await sendReminderEmail(E, T0)).toMatchObject({ sent: true, count: 1 }); // 沒寄出的不算寄過
     expect(sent[0].subject).toBe("Acme LLC 提醒：年報（還有 10 天）");
   });
@@ -196,12 +195,11 @@ describe("關帳封存信", () => {
   });
 
   it("寄信失敗不影響關帳，會記一筆警示", async () => {
-    const { E } = mailer();
     await seed();
-    expect((await post("/periods/2026-03/lock", {}, { env: broken(E) })).status).toBe(303);
+    expect((await post("/periods/2026-03/lock", {}, { env: envWith(brokenMail) })).status).toBe(303);
     expect(await isLocked(db(), "2026-03")).toBe(true);
     expect(await count("alerts WHERE kind = 'job_failed' AND ref = 'archive_email' AND resolved_at IS NULL")).toBe(1);
-    expect(await (await post("/periods/2026-03/archive-email", {}, { env: broken(E) })).text()).toContain("E_SENDER_NOT_VERIFIED");
+    expect(await (await post("/periods/2026-03/archive-email", {}, { env: envWith(brokenMail) })).text()).toContain("E_SENDER_NOT_VERIFIED");
   });
 
   it("a resend runs as the archive_email job: a failed one leaves its 紀錄 row and 警示, a sent one ends the 警示; the page's message is unchanged", async () => {
@@ -212,7 +210,7 @@ describe("關帳封存信", () => {
     const openAlerts = () => all("SELECT message, severity FROM alerts WHERE kind = 'job_failed' AND ref = 'archive_email' AND resolved_at IS NULL");
     const runs = () => all("SELECT status, error FROM sync_runs WHERE job = 'archive_email' ORDER BY rowid");
 
-    expect(await (await post("/periods/2026-03/archive-email", {}, { env: broken(E) })).text()).toBe('<span class="neg">寄信失敗：E_SENDER_NOT_VERIFIED</span>');
+    expect(await (await post("/periods/2026-03/archive-email", {}, { env: envWith(brokenMail) })).text()).toBe('<span class="neg">寄信失敗：E_SENDER_NOT_VERIFIED</span>');
     expect(await runs()).toEqual([{ status: "ok", error: null }, { status: "failed", error: "E_SENDER_NOT_VERIFIED" }]);
     expect(await openAlerts()).toEqual([{ message: "關帳封存信執行失敗：E_SENDER_NOT_VERIFIED", severity: "warning" }]);
 
@@ -316,7 +314,7 @@ describe("關帳封存信", () => {
   it("when R2 refuses the write, then the month stays closed, the email still goes and an alert names the month to close again", async () => {
     const { sent, E } = mailer();
     await seed();
-    expect((await post("/periods/2026-03/lock", {}, { env: { ...E, BUCKET: brokenBucket } })).status).toBe(303);
+    expect((await post("/periods/2026-03/lock", {}, { env: envWith(E, { BUCKET: brokenBucket }) })).status).toBe(303);
     expect(await isLocked(db(), "2026-03")).toBe(true);
     expect(sent).toHaveLength(1);
     expect(await openArchiveAlerts()).toEqual([
@@ -328,7 +326,7 @@ describe("關帳封存信", () => {
 
   it("when another month is stored after a failed store, then the failed month's alert stays open until that month is stored", async () => {
     await seed();
-    await post("/periods/2026-03/lock", {}, { env: { ...env, BUCKET: brokenBucket } });
+    await post("/periods/2026-03/lock", {}, { env: envWith({ BUCKET: brokenBucket }) });
     expect((await post("/periods/2026-04/lock")).status).toBe(303);
     expect(Object.keys(await stored("archives/"))).toEqual(["archives/2026-04/pnl-2026-04.csv", "archives/2026-04/transactions-2026-04.csv"]);
     expect((await openArchiveAlerts()).map((a) => [a.kind, a.ref])).toEqual([["archive_not_stored", "2026-03"]]);

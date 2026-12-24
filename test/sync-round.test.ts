@@ -5,12 +5,11 @@ import { runSyncRound, syncProgress, type SyncRequest } from "../src/sync-workfl
 import { MAX_WRITES_PER_RUN, syncRound, type RoundSource } from "../src/sync/round";
 import { memoryMercury } from "../src/sync/mercury-source";
 import { httpStripe } from "../src/sync/stripe-source";
+import { envWith, oneStripe } from "./env";
 import { db, fakeAi, freshDb, jobRun, one, syncRequest } from "./helpers";
 
 beforeEach(freshDb);
 
-// Made-up accounts and test-mode keys only (hard rule 10)
-const CONFIG = JSON.stringify([{ name: "Example Stripe", key: "rk_test_round" }]);
 const stats = (inserted: number, updated: number, more = false) => ({ accounts: 1, seen: inserted + updated, inserted, updated, blocked: 0, more, pending_accounts: more ? 1 : 0 });
 
 describe("one sync round, one result for every source", () => {
@@ -40,7 +39,7 @@ describe("one sync round, one result for every source", () => {
   it("a Stripe failure shows in 立刻同步's progress", async () => {
     await syncRequest("q", new Date().toISOString());
     const broken = (a: { key: string }) => httpStripe(a.key, (async () => new Response("{}", { status: 401 })) as typeof fetch);
-    await runSyncRound({ ...env, STRIPE_ACCOUNTS: CONFIG }, { id: "q", attempt: "q" }, { stripe: broken, mercury: memoryMercury(), ai: fakeAi({ classifier: async () => ({ model: "m", results: [] }) }) });
+    await runSyncRound(envWith(oneStripe), { id: "q", attempt: "q" }, { stripe: broken, mercury: memoryMercury(), ai: fakeAi({ classifier: async () => ({ model: "m", results: [] }) }) });
     const row = (await one<SyncRequest>("SELECT * FROM sync_requests WHERE id = 'q'"))!;
     expect(row.sync_error).toContain("Stripe 同步失敗");
     expect(syncProgress(row, Date.now()).sync).toMatchObject({ error: row.sync_error });
@@ -58,7 +57,7 @@ describe("one sync round, one result for every source", () => {
   it("上次同步 reads every source of a round: a failed Stripe sync shows while Stripe is configured", async () => {
     await jobRun({ id: "s1", job: "stripe_sync", status: "failed", started: "2026-03-10T12:00:00Z", finished: "2026-03-10T12:00:30Z", error: "HTTP 401" });
     await jobRun({ id: "m1", job: "mercury_sync", status: "ok", started: "2026-03-10T12:01:00Z", finished: "2026-03-10T12:02:00Z" });
-    expect(syncSummary((await loadStatus({ ...env, STRIPE_ACCOUNTS: CONFIG }, "2026-03-17")).lastSync)).toBe("2026-03-10（失敗：Stripe 同步：HTTP 401）");
+    expect(syncSummary((await loadStatus(envWith(oneStripe), "2026-03-17")).lastSync)).toBe("2026-03-10（失敗：Stripe 同步：HTTP 401）");
     expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("2026-03-10（成功）");
   });
 });

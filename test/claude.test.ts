@@ -8,12 +8,13 @@ import { commandTools } from "../src/command/tools";
 import { runSync } from "../src/jobs";
 import { upsertSourceTxn } from "../src/ledger/write";
 import { getCategories } from "../src/categories";
+import { aiKeys, envWith } from "./env";
 import { count, db, fakeAi, freshDb, src } from "./helpers";
 
 beforeEach(freshDb);
 afterEach(() => vi.unstubAllGlobals());
 
-const KEYED = { ...env, ANTHROPIC_API_KEY: "test", AI_MODEL: "" };
+const KEYED = envWith(aiKeys);
 const item: ClassifierItem = { id: "T1", date: "2026-03-10", amount_usd: 49, direction: "out", account: "Checking", account_type: "公司銀行存款帳戶", payee: "Example SaaS", description: "EXAMPLE.COM", confirmed_history: [] };
 
 /** A Messages API answer. */
@@ -62,7 +63,7 @@ describe("one Claude call module behind the two adapters", () => {
 
   it("AI_MODEL and ANTHROPIC_BASE_URL change every adapter at once", async () => {
     const sent = fakeClaude(() => message(json({ results: [] }), "end_turn", "claude-sonnet-5-5"));
-    const ports = aiPorts({ ...KEYED, AI_MODEL: "claude-sonnet-5-5", ANTHROPIC_BASE_URL: "https://gateway.example.com/anthropic" });
+    const ports = aiPorts(envWith(aiKeys, { AI_MODEL: "claude-sonnet-5-5", ANTHROPIC_BASE_URL: "https://gateway.example.com/anthropic" }));
     for (const call of await callAll(ports)) await call();
     expect(sent.map((s) => s.body.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
     expect(sent.every((s) => s.url.startsWith("https://gateway.example.com/anthropic/v1/messages"))).toBe(true);
@@ -117,7 +118,7 @@ describe("one Claude call module behind the two adapters", () => {
 
   it("without ANTHROPIC_API_KEY every adapter fails before anything is sent", async () => {
     const sent = fakeClaude(() => message([], "end_turn"));
-    for (const call of await callAll(aiPorts({ ...env, ANTHROPIC_API_KEY: undefined }))) await expect(call()).rejects.toThrow("沒有設定 ANTHROPIC_API_KEY");
+    for (const call of await callAll(aiPorts(envWith(aiKeys, { ANTHROPIC_API_KEY: undefined })))) await expect(call()).rejects.toThrow("沒有設定 ANTHROPIC_API_KEY");
     expect(sent).toHaveLength(0);
   });
 });

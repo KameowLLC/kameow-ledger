@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { classifyQueueWithAI, reclassifyWithAI, type AiClassifier } from "../src/classify/engine";
 import { SYSTEM_ASSIGNED } from "../src/classify/fixed";
@@ -9,6 +8,7 @@ import { saveRule } from "../src/rules";
 import { syncStripe } from "../src/sync/stripe";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripeRecords } from "../src/sync/stripe-source";
 import { memoryMercury } from "../src/sync/mercury-source";
+import { envWith, oneStripe, STRIPE } from "./env";
 import { count, db, fakeAi, freshDb, html, lock, one } from "./helpers";
 
 beforeEach(freshDb);
@@ -40,9 +40,9 @@ function stripe(txns: StripeBalanceTxnRecord[], extra: Partial<StripeRecords> = 
     checkoutSessions: [SESSION],
     ...extra,
   };
-  return { records, connect: memoryStripes({ rk_test_sponsor: records }) };
+  return { records, connect: memoryStripes({ [STRIPE.key]: records }) };
 }
-const CONFIG = JSON.stringify([{ name: "Example Stripe", key: "rk_test_sponsor" }]);
+const CONFIG = oneStripe.STRIPE_ACCOUNTS;
 const ACCT = "stripe_acct_test1";
 const rows = () => db().prepare("SELECT external_id, amount_cents, payee_raw, description, category_code, review_status, classified_by, txn_date, source_date FROM transactions WHERE source = 'stripe' ORDER BY external_id").all().then((r) => r.results);
 
@@ -176,7 +176,7 @@ describe("Stripe balance transactions", () => {
 
   it("Stripe runs before Mercury in a round", async () => {
     const s = stripe([PAYMENT]);
-    const r = await runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { mercury: memoryMercury(), stripe: s.connect, ai: fakeAi({ classifier: async () => ({ model: "m", results: [] }) }) });
+    const r = await runSync(envWith(oneStripe), { mercury: memoryMercury(), stripe: s.connect, ai: fakeAi({ classifier: async () => ({ model: "m", results: [] }) }) });
     expect(r.stripe).toMatchObject({ ok: true, stats: { inserted: 2 } });
     const jobs = (await db().prepare("SELECT job FROM sync_runs ORDER BY id").all<{ job: string }>()).results.map((j) => j.job);
     expect(jobs.indexOf("stripe_sync")).toBeLessThan(jobs.indexOf("mercury_sync"));

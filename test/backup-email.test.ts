@@ -6,7 +6,8 @@ import type { Env } from "../src/env";
 import { runDaily } from "../src/jobs";
 import { runJob } from "../src/job-runs";
 import { bizDate } from "../src/lib/util";
-import { brokenMailer, count, db, freshDb, mailer, setSetting, urlOf, type SentMail } from "./helpers";
+import { backups, brokenMail, envWith, mailer, staging, type SentMail } from "./env";
+import { count, db, freshDb, setSetting, urlOf } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -114,19 +115,19 @@ describe("每週備份信", () => {
   });
 
   it("staging 沒有設定備份時不寄，回報 staging 不備份，不算失敗也不警示", async () => {
-    const { sent, E } = mailer({ ...env, ENV_NAME: "staging", CF_API_TOKEN: undefined, CF_ACCOUNT_ID: "acc", D1_DATABASE_ID: "dbid" });
+    const { sent, E } = mailer(staging);
     expect(await run(E, MON)).toMatchObject({ ok: true, stats: { sent: false, reason: "staging_no_backup", week: MON } });
     expect(await openAlerts(db())).toEqual([]);
     expect(sent).toHaveLength(0);
     // With its settings, staging mails its backup like production.
     await backup(MON);
-    expect((await run({ ...E, CF_API_TOKEN: "t" }, MON)).stats).toMatchObject({ sent: true, backup_date: MON });
+    expect((await run(envWith(E, backups), MON)).stats).toMatchObject({ sent: true, backup_date: MON });
   });
 
   it("寄信失敗記成工作失敗並發注意警示，同一週隔天會再試", async () => {
     const { sent, E } = mailer();
     await backup(MON);
-    expect(await run(brokenMailer(E), MON)).toMatchObject({ ok: false, error: "E_SENDER_NOT_VERIFIED" });
+    expect(await run(envWith(brokenMail), MON)).toMatchObject({ ok: false, error: "E_SENDER_NOT_VERIFIED" });
     expect((await openAlerts(db())).map((a) => [a.ref, a.severity, a.message])).toEqual([["backup_email", "warning", "每週備份信執行失敗：E_SENDER_NOT_VERIFIED"]]);
     expect((await run(E, "2026-03-17")).stats).toMatchObject({ sent: true, backup_date: MON });
     expect(await openAlerts(db())).toEqual([]);
@@ -134,8 +135,7 @@ describe("每週備份信", () => {
   });
 
   it("每日排程：備份成功後寄出當天的備份，同一週跑兩次只寄一封", async () => {
-    const { sent, E: mail } = mailer();
-    const E = { ...mail, CF_API_TOKEN: "t", CF_ACCOUNT_ID: "acc", D1_DATABASE_ID: "dbid" };
+    const { sent, E } = mailer(backups);
     await setSetting(db(), "email_mode", "off");
     const f = (async (input: RequestInfo | URL) => {
       const url = urlOf(input);

@@ -7,6 +7,7 @@ import { addCustomDeadline, completeDeadline } from "../src/deadlines";
 import { upsertSourceTxn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { lastRun, loadStatus, syncSummary } from "../src/status";
+import { envWith, staging } from "./env";
 import { count, db, freshDb, jobRun, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -152,7 +153,7 @@ describe("系統狀態", () => {
   it("什麼都還沒發生", async () => {
     expect(await loadStatus(env, "2026-03-17")).toEqual({ alerts: [], review: 0, upcoming: [], lastSync: [], backup: { off: null, last: null } });
     // Staging without its backup settings says so in place of the last backup (test/backup.test.ts has the rest).
-    expect((await loadStatus({ ...env, ENV_NAME: "staging", CF_API_TOKEN: undefined }, "2026-03-17")).backup.off).toMatch(/^staging 不備份（沒有設定 CF_API_TOKEN/);
+    expect((await loadStatus(envWith(staging), "2026-03-17")).backup.off).toMatch(/^staging 不備份（沒有設定 CF_API_TOKEN/);
     expect(syncSummary([])).toBe("還沒同步過");
   });
 

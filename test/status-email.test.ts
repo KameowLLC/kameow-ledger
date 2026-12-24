@@ -8,7 +8,8 @@ import { addCustomDeadline } from "../src/deadlines";
 
 import { addDays, bizDate } from "../src/lib/util";
 import { buildStatus, sendStatusEmail, shouldSend } from "../src/status-email";
-import { brokenMailer, count, db, fakeAi, freshDb, html, mailer, post, setSetting, src } from "./helpers";
+import { brokenMail, envWith, mailer } from "./env";
+import { count, db, fakeAi, freshDb, html, post, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -75,8 +76,7 @@ describe("寄送", () => {
     expect(await count("sync_runs WHERE job = 'status_email' AND status = 'ok'")).toBe(2);
 
     await db().prepare("DELETE FROM sync_runs WHERE job = 'status_email'").run();
-    const broken = brokenMailer(E);
-    await runDaily(broken, deps);
+    await runDaily(envWith(brokenMail), deps);
     expect(await count("alerts WHERE kind = 'job_failed' AND ref = 'status_email' AND resolved_at IS NULL")).toBe(1);
   });
 });
@@ -92,7 +92,7 @@ describe("設定頁", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].subject).toContain(bizDate());
 
-    expect(await (await post("/settings/test-email", {}, { env: brokenMailer(E) })).text()).toContain("E_SENDER_NOT_VERIFIED");
+    expect(await (await post("/settings/test-email", {}, { env: envWith(brokenMail) })).text()).toContain("E_SENDER_NOT_VERIFIED");
     expect(await (await post("/settings/test-email")).text()).toContain("還沒設定寄信");
   });
 });

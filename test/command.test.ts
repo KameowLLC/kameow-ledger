@@ -18,6 +18,7 @@ import { conditionHolds } from "../src/alerts";
 import { buildReport } from "../src/reports/report";
 import { startSync } from "../src/sync-workflow";
 import { addDays, bizDate } from "../src/lib/util";
+import { aiKeys, envWith, noSignIn } from "./env";
 import { categorise, count, db, fakeWorkflow, freshDb, html, inline, lock, one, post, scripted, sendMessage, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -322,9 +323,9 @@ describe("AI 指令頁", () => {
     const fd = new FormData();
     for (const [k, v] of Object.entries(fields)) fd.append(k, v);
     const COMMAND = typeof agent === "function" ? inline(agent) : agent;
-    return app.request(`http://localhost${path}`, { method: "POST", body: fd, headers: { Origin: "http://localhost", "HX-Request": "true" } }, { ...env, DEV_NO_AUTH: "1", COMMAND });
+    return app.request(`http://localhost${path}`, { method: "POST", body: fd, headers: { Origin: "http://localhost", "HX-Request": "true" } }, envWith(noSignIn, { COMMAND: COMMAND as typeof env.COMMAND }));
   };
-  const get = (path: string) => app.request(`http://localhost${path}`, {}, { ...env, DEV_NO_AUTH: "1" });
+  const get = (path: string) => app.request(`http://localhost${path}`, {}, envWith(noSignIn));
 
   it("新對話跳到對話網址；回答用 Markdown 顯示、跳脫 HTML、交易 id 變連結；圖片有預覽；接著問只回這一輪", async () => {
     expect(await html("/command")).toContain('href="/command" class="on"');
@@ -688,7 +689,7 @@ describe("Claude adapter（假的 API 回應）", () => {
       Response.json({ id: "msg", type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: "| 日期 | 金額 |" }], stop_reason: "max_tokens", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }),
     );
     try {
-      const agent = aiPorts({ ...env, ANTHROPIC_API_KEY: "test", AI_MODEL: "" }).commandAgent;
+      const agent = aiPorts(envWith(aiKeys)).commandAgent;
       const { turn } = await sendMessage(db(), env.BUCKET, agent, { text: "列出今年每一筆交易", files: [] }, TODAY);
       expect(turn).toMatchObject({ status: "failed", error: "AI 的回答太長被截斷了，請把問題縮小" });
       expect(await html(`/command/turns/${turn.id}`)).toContain("AI 的回答太長被截斷了，請把問題縮小");
@@ -711,7 +712,7 @@ describe("Claude adapter（假的 API 回應）", () => {
       return replies.shift()!;
     });
     try {
-      const agent = aiPorts({ ...env, ANTHROPIC_API_KEY: "test", AI_MODEL: "" }).commandAgent;
+      const agent = aiPorts(envWith(aiKeys)).commandAgent;
       const { tools } = commandTools(db(), { today: TODAY });
       const loadFile = async () => "JVBERg==";
       const file = { index: 1, name: "a.pdf", type: "application/pdf", size: 8, key: "command-uploads/X/Y.pdf" };
@@ -745,7 +746,7 @@ describe("Claude adapter（假的 API 回應）", () => {
       return new Response(JSON.stringify({ id: "msg", type: "message", role: "assistant", model: "claude-opus-5-5", content, stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }), { headers: { "content-type": "application/json" } });
     });
     try {
-      const agent = aiPorts({ ...env, ANTHROPIC_API_KEY: "test", AI_MODEL: "" }).commandAgent;
+      const agent = aiPorts(envWith(aiKeys)).commandAgent;
       const files = [
         { index: 1, name: "a.pdf", type: "application/pdf", size: 8, key: "command-uploads/X/A.pdf" },
         { index: 2, name: "IMG.heic", type: "image/heic", size: 8, key: "command-uploads/X/B.heic" },

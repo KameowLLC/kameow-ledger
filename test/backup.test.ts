@@ -3,17 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conditionHolds, openAlerts } from "../src/alerts";
 import { runDailyBackup } from "../src/backup/daily";
 import { backupState, runBackupJob } from "../src/backup/job";
-import type { Env } from "../src/env";
 import { runJob } from "../src/job-runs";
 import { bizDate } from "../src/lib/util";
 import { sendStatusEmail } from "../src/status-email";
-import { count, db, freshDb, html, mailer, setSetting, urlOf } from "./helpers";
+import { backups, envWith, mailer, staging } from "./env";
+import { count, db, freshDb, html, setSetting, urlOf } from "./helpers";
 
 beforeEach(freshDb);
 
-const E = { ...env, CF_API_TOKEN: "t", CF_ACCOUNT_ID: "acc", D1_DATABASE_ID: "dbid" };
-// Staging as deployed: CF_ACCOUNT_ID and D1_DATABASE_ID are vars, CF_API_TOKEN is a secret nobody set.
-const STAGING = { ...env, ENV_NAME: "staging", CF_API_TOKEN: undefined, CF_ACCOUNT_ID: "acc", D1_DATABASE_ID: "dbid" };
+const E = envWith(backups);
+const STAGING = envWith(staging);
 const noCall = (async () => { throw new Error("must not call Cloudflare's API"); }) as typeof fetch;
 const denied = (async () => Response.json({ success: false, errors: [{ message: "denied" }] }, { status: 403 })) as typeof fetch;
 const backupAlerts = () => count("alerts WHERE resolved_at IS NULL AND (kind = 'backup_stale' OR (kind = 'job_failed' AND ref = 'daily_backup'))");
@@ -77,12 +76,12 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
   });
 
   it("production with a backup setting missing still runs and fails, naming only what is missing", async () => {
-    await expect(runDailyBackup({ ...E, D1_DATABASE_ID: "" }, noCall, "2026-03-20", 1)).rejects.toThrow(/^沒有設定 D1_DATABASE_ID$/);
-    await expect(runDailyBackup({ ...E, CF_API_TOKEN: undefined, CF_ACCOUNT_ID: "" }, noCall, "2026-03-20", 1)).rejects.toThrow(/^沒有設定 CF_API_TOKEN、CF_ACCOUNT_ID$/);
+    await expect(runDailyBackup(envWith(backups, { D1_DATABASE_ID: "" }), noCall, "2026-03-20", 1)).rejects.toThrow(/^沒有設定 D1_DATABASE_ID$/);
+    await expect(runDailyBackup(envWith(backups, { CF_API_TOKEN: undefined, CF_ACCOUNT_ID: "" }), noCall, "2026-03-20", 1)).rejects.toThrow(/^沒有設定 CF_API_TOKEN、CF_ACCOUNT_ID$/);
     // A missing ENV_NAME, or any other name, is production.
     for (const ENV_NAME of [undefined, "production"]) {
       await db().prepare("DELETE FROM alerts").run();
-      await runBackupJob({ ...E, ENV_NAME, CF_API_TOKEN: undefined }, noCall);
+      await runBackupJob(envWith(backups, { ENV_NAME, CF_API_TOKEN: undefined }), noCall);
       const backup = (await openAlerts(db())).filter((a) => a.kind === "job_failed" || a.kind === "backup_stale");
       expect(Object.fromEntries(backup.map((a) => [a.kind, [a.severity, a.message]]))).toEqual({
         backup_stale: ["error", "超過 2 天沒有成功的備份（上次：從未成功）。"],
@@ -105,11 +104,11 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
   });
 
   it("staging with every setting backs up as usual", async () => {
-    await runBackupJob({ ...STAGING, CF_API_TOKEN: "t" }, d1api("CREATE TABLE t (id TEXT);\n".repeat(50), 0));
+    await runBackupJob(envWith(staging, backups), d1api("CREATE TABLE t (id TEXT);\n".repeat(50), 0));
     expect(await count("sync_runs WHERE job = 'daily_backup' AND status = 'ok'")).toBe(1);
     expect(await backupAlerts()).toBe(0);
     expect(await env.BUCKET.head(`backups/daily/${bizDate()}.sql.gz`)).not.toBeNull();
-    expect(await html("/", { env: { ...STAGING, CF_API_TOKEN: "t" } })).toContain(`backups/daily/${bizDate()}.sql.gz`);
+    expect(await html("/", { env: envWith(staging, backups) })).toContain(`backups/daily/${bizDate()}.sql.gz`);
   });
 });
 
@@ -122,7 +121,7 @@ describe("the backup's state here", () => {
   });
 
   it("the 總覽 and the status mail say staging does not back up, not an error or no successful backup", async () => {
-    const { sent, E: mail } = mailer(STAGING as Env);
+    const { sent, E: mail } = mailer(staging);
     await setSetting(db(), "email_mode", "daily");
     await sendStatusEmail(mail);
     expect(sent.map((m) => m.subject)).toEqual([`Ledger Book：一切正常（${bizDate()}）`]);

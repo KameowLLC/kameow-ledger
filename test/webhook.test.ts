@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { memoryMercury, type MercurySource, type MercuryTxn } from "../src/sync/mercury-source";
 import { pruneWebhookEvents, signWebhook, MAX_UNPROCESSED_PER_DAY } from "../src/webhook-delivery";
+import { envWith, mercuryWebhook } from "./env";
 import { count, db, freshDb, html, one, withMercury } from "./helpers";
 
-const SECRET = "whsec_test_secret";
+const SECRET = mercuryWebhook.MERCURY_WEBHOOK_SECRET;
 // No MERCURY_API_TOKEN: the site asks the Mercury each test gives it, never the API
-const E = { ...env, MERCURY_WEBHOOK_SECRET: SECRET };
+const E = envWith(mercuryWebhook);
 const WEBHOOK_URL = "https://ledger.example.com/webhooks/mercury";
 
 beforeEach(async () => {
@@ -53,7 +54,7 @@ describe("簽章", () => {
 
   it("沒設定密鑰時回 200 讓 Mercury 的驗證通過，但不處理也不查 Mercury", async () => {
     const m = mercury(mtx("t1"));
-    const r = await deliver(m, event("e1", "t1"), { signature: null, env: { ...E, MERCURY_WEBHOOK_SECRET: undefined } });
+    const r = await deliver(m, event("e1", "t1"), { signature: null, env });
     expect(r.status).toBe(200);
     expect(m.reads).toHaveLength(0);
     // 只記一筆「還沒設密鑰」給紀錄頁看，不算真正的事件
