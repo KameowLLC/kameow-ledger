@@ -39,9 +39,11 @@ function over(base, own, path = "") {
 const host = (url) => (URL.canParse(url) ? new URL(url).host : undefined);
 
 /**
- * The settings of `target` with what follows from them: the database the backup exports is the one the Worker uses, and
- * mails link to the site's address. A file from before may state the two as well, but not differently. The Workflows
- * have the Worker's name in theirs, as in `base`: a Workflow belongs to the account, so two Workers need two.
+ * The settings of `target` with what follows from them filled in:
+ * - The backup exports the database the Worker uses, and mails link to the site's address. A file from before may state
+ *   the two as well, but not differently.
+ * - A Workflow is named after the Worker, as in `base`. The name is unique in the account, so two Workers cannot share it.
+ * - With a sender there is mail, so the Worker gets the binding.
  */
 function complete(target, settings, base, own) {
   const { name, vars } = settings;
@@ -54,6 +56,7 @@ function complete(target, settings, base, own) {
   return {
     ...settings,
     workflows: settings.workflows.map((w) => (named(w) ? w : { ...w, name: w.name.replace(base.name, name) })),
+    send_email: own.send_email ?? (vars.STATUS_EMAIL_FROM ? [{ name: "EMAIL" }] : []),
     vars: { ...vars, D1_DATABASE_ID: id, ...(domain && { SITE_URL: `https://${domain}` }) },
   };
 }

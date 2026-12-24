@@ -4,6 +4,7 @@
 //   vars.D1_DATABASE_ID   the database_id of DB: the daily backup exports it
 //   vars.SITE_URL         the first custom domain in routes: the links in mails
 //   workflows[].name      the installation's Worker name in place of the one here
+//   send_email            the binding EMAIL, when STATUS_EMAIL_FROM is set
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ledger",
@@ -35,8 +36,6 @@
     // AI 指令的每一則訊息在背景回答，關掉頁面也會做完
     { "name": "ledger-command", "binding": "COMMAND", "class_name": "CommandWorkflow" }
   ],
-  // Mail is optional. An installation that sends it adds "send_email": [{ "name": "EMAIL" }] and STATUS_EMAIL_FROM
-  // (docs/deployment.md, Mail)
   "vars": {
     "BUSINESS_TZ": "America/Denver",
     "AI_MODEL": "claude-opus-5-5",
@@ -47,8 +46,8 @@
     "ACCESS_AUD": "",
     // For the daily backup
     "CF_ACCOUNT_ID": "",
-    // 每日狀態信（選用）：寄件人要在已啟用 Email Service 的網域上。收件人（你自己的信箱）是 secret STATUS_EMAIL_TO，
-    // 不寫在這裡，信箱才不會進 git
+    // Mail is optional (docs/deployment.md, Mail). The sender must be on a domain with Email Service. The recipient, your
+    // own mailbox, is the secret STATUS_EMAIL_TO and not written here, so that it does not get into git
     "STATUS_EMAIL_FROM": ""
   },
   // The API keys are secrets of the Worker: deploy/template/secrets.example lists them
@@ -71,7 +70,7 @@
         }
       ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-staging-backups" }],
-      // staging 也寄信，用來驗證寄信。收件人是 secret STATUS_EMAIL_TO
+      // For `npm run dev:sandbox`, which reads this file as it is. A mail sent there is only written to a local file
       "send_email": [{ "name": "EMAIL" }],
       "workflows": [
         { "name": "ledger-staging-sync", "binding": "SYNC", "class_name": "SyncWorkflow" },

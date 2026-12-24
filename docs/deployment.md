@@ -235,7 +235,8 @@ closed. Only US dollars are recorded; a balance in another currency raises a
 Optional. See [Usage](usage.md#mail) for what is sent.
 
 1. Turn on Cloudflare Email Service for your domain and verify it.
-2. In your `wrangler.jsonc`, uncomment `send_email` and set `STATUS_EMAIL_FROM`.
+2. In your `wrangler.jsonc`, set `STATUS_EMAIL_FROM`, the sender. Empty means no
+   mail.
 3. Set the recipient: `npx wrangler secret put STATUS_EMAIL_TO`
 4. Deploy, then press 「寄一封測試信」 in 設定.
 

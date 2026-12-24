@@ -99,6 +99,18 @@ test("a renamed Worker gets Workflows of its own: two installations in one accou
   }
 });
 
+test("mail needs a sender and nothing else: the binding follows STATUS_EMAIL_FROM", () => {
+  for (const target of TARGETS) {
+    const binding = (own) => settings(target, own).send_email;
+    assert.deepEqual(binding({ vars: { STATUS_EMAIL_FROM: "ledger@books.test" } }), [{ name: "EMAIL" }]);
+    assert.deepEqual(binding({ vars: { STATUS_EMAIL_FROM: "" } }), []);
+    // The file's own, such as one that can only send to the owner
+    const send_email = [{ name: "EMAIL", destination_address: "me@books.test" }];
+    assert.deepEqual(binding({ send_email, vars: { STATUS_EMAIL_FROM: "ledger@books.test" } }), send_email);
+    assert.deepEqual(binding({ send_email: [], vars: { STATUS_EMAIL_FROM: "ledger@books.test" } }), []);
+  }
+});
+
 test("the template asks for every value that wrangler.jsonc only gives an example of", () => {
   const config = merge(base, parse(filledIn));
   assert.equal(exampleLeft(config, "production"), undefined);
