@@ -19,7 +19,7 @@ Traditional Chinese; [the switch](#language) is at the bottom of the sidebar.
 | Settings | 設定 | The company, the AI, reminders and mail |
 | Activity | 紀錄 | The history of syncs, webhooks and every change |
 
-The [glossary](GLOSSARY.md) defines the terms, in both languages.
+The [glossary](GLOSSARY.md) defines the terms, in Chinese and in English.
 [ai-guide.md](ai-guide.md) says more about each page and which to read first, in
 Chinese; the AI command reads the same file.
 
@@ -40,6 +40,11 @@ The switch at the bottom of the sidebar (on a phone, the globe at the top right)
 changes the pages, the mails, and what an AI answers and gives as its reasons. It
 is one setting for the ledger, so it holds on every device. It changes nothing in
 the books, and you can switch back at any time.
+
+There are nine: Traditional Chinese, Simplified Chinese, English, Japanese,
+Korean, Spanish, Portuguese (Brazil), French and German. Amounts and dates are
+written the same in each of them (`$1,234.56`, `2026-03-05`). This guide is in
+English only.
 
 What was already written stays as it was:
 

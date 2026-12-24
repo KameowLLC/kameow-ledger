@@ -53,6 +53,7 @@ in one language is found by whoever meets it, which for the mail about a failed 
 - Nothing finds a translation that is wrong where it stands. One Chinese word can need two in English (關帳 is a page and
   a button): such a text has a note after `##`, which is never shown, and a translation has to be read on its page.
 - Another language is a line in `LANGS` and a file like `en.ts`, named in `TEXTS`. The compiler lists what is missing.
+  *Note (2026-12-25):* there are nine now, and a test that reads the translations ([ADR 15](0015-nine-languages.md)).
 - Codes, file names and the columns of a CSV are the same in every language. The names of 會計科目 and 帳戶 in a CSV, and
   the 描述 the ledger gives a Stripe 交易 (its fee, a refund), are not. A webhook's sender is answered in Chinese, as
   before.

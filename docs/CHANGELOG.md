@@ -8,9 +8,10 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - First public version.
-- Every page can be read in English or in Traditional Chinese. The switch is at
-  the bottom of the sidebar (on a phone, the globe at the top right). The mails,
-  and what an AI answers, are in the language chosen.
+- Every page can be read in nine languages: Traditional Chinese, Simplified
+  Chinese, English, Japanese, Korean, Spanish, Portuguese (Brazil), French and
+  German. The switch is at the bottom of the sidebar (on a phone, the globe at the
+  top right). The mails, and what an AI answers, are in the language chosen.
 
 ### Changed
 

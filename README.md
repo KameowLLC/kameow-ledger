@@ -10,9 +10,10 @@ profit and loss. It runs on your own Cloudflare account.
   <img src="docs/screenshot.png" alt="kameow-ledger: the overview page, with made-up data" width="800">
 </p>
 
-It is built for **one company and one user**. Every page has a switch between
-**Traditional Chinese and English**. It helps you keep books and hand figures to
-your accountant; it is not tax or accounting advice.
+It is built for **one company and one user**. Every page can be read in **nine
+languages**: English, 繁體中文, 简体中文, 日本語, 한국어, Español, Português (Brasil),
+Français and Deutsch. It helps you keep books and hand figures to your
+accountant; it is not tax or accounting advice.
 
 ## Features
 

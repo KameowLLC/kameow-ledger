@@ -35,7 +35,7 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
 - `src/pages/` — one module per page: data, view and routes. `src/views/` —
   parts shared by pages; `send.tsx` is the form every write is sent with.
 - `src/i18n.ts` — the languages: every text the owner reads goes through it.
-  `src/i18n/en.ts` has each of them in English.
+  `src/i18n/` has a file for each other language, with every text in it.
 - `src/reports/`, `src/backup/`, `src/lib/` — reports and CSV; backups; shared
   helpers.
 - `public/` — static files. `htmx.min.js` is vendored: do not edit.
@@ -51,7 +51,7 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
 
 ## Build and test
 
-Requires Node 22.
+Requires Node 22, 22.18 or later: one test reads TypeScript with Node alone.
 
 ```sh
 npm install
@@ -75,9 +75,10 @@ The tests' environment is the production settings of `wrangler.jsonc` and
 nothing of your own: `vitest.config.ts` keeps `.dev.vars` and `.env` out. What
 a test needs on top of that has a name in `test/env.ts`.
 
-CI (`.github/workflows/ci.yml`) runs `make check`, `make e2e` and a scan of the
-whole history for secrets (gitleaks) on every pull request, on every push to
-`main` and once a week.
+CI (`.github/workflows/ci.yml`) runs `make check`, `make e2e`, the check of the
+translations (`node --test test/translations.test.mjs`, also a part of
+`make check`) and a scan of the whole history for secrets (gitleaks) on every
+pull request, on every push to `main` and once a week.
 
 Dependabot opens one pull request a month for the npm packages and one for the
 actions; a new major version gets its own. For a new htmx, also copy
@@ -134,9 +135,13 @@ Also:
   Log a caught error with `forLog` (`src/lib/errors.ts`), not its message, which
   can name a payee and an amount.
 - Text the owner reads is written in Traditional Chinese, through `src/i18n.ts`
-  (`say`, `msg`, `rich`), with its English in `src/i18n/en.ts` in the same commit
-  ([ADR 14](docs/adr/0014-languages.md)). Read a new translation on its page, in
-  both languages: no test sees one that is wrong where it stands.
+  (`say`, `msg`, `rich`), with its translation in every file of `src/i18n/` in the
+  same commit ([ADR 14](docs/adr/0014-languages.md),
+  [ADR 15](docs/adr/0015-nine-languages.md)). The top of each file says how that
+  language is written here; a term keeps the word the file has for it.
+  `test/translations.test.mjs` finds a value, a name, a character or a mark that
+  is not right, and `e2e/languages.e2e.ts` words that have no room, but neither
+  finds a wrong meaning: read a new translation on its page.
 - Everything else is in English: docs, commits, issues and new code comments.
   Translate existing Chinese comments when you substantially edit the code around
   them.

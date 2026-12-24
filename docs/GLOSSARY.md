@@ -3,8 +3,9 @@
 Domain terms used in the pages, code, docs and issues. The product's terms are
 Chinese; use those words and do not invent English synonyms. The words in quotes
 are the pages' own in English (`src/i18n/en.ts`): an English text on a page, in
-a mail or in the user guide uses them and no others. Table and column names are
-in `migrations/`.
+a mail or in the user guide uses them and no others. The other languages each
+have one word for a term too: the one its text has in their file of `src/i18n/`.
+Table and column names are in `migrations/`.
 
 **交易** ("transaction", `transactions`): one movement of money on one account,
 in integer cents (`amount_cents`), positive when money comes in. Its `status` is
