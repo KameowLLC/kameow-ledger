@@ -10,7 +10,7 @@ import { eventTxns, type EventTxn, type WebhookOutcome } from "../webhook-delive
 import { page, pageRoutes } from "./page";
 
 export const ACTIVITY_TABS = [
-  ["all", "全部"],
+  ["all", "全部##頁籤"],
   ["jobs", "排程與同步"],
   ["webhook", "Webhook"],
   ["ops", "操作"],
@@ -126,7 +126,7 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
             return (
               <tr>
                 {when}
-                <td><span class="chip">Webhook</span></td>
+                <td><span class="chip">{say("Webhook")}</span></td>
                 <td>
                   {stripe ? `Stripe ${what}` : what}
                   {(txnsOf.get(r.id) ?? []).map(({ id, txn }) => (

@@ -83,7 +83,7 @@ export async function systemPrompt(db: D1Database, tools: Pick<CommandTool, "nam
   const list = tools.map((t) => `- ${t.name}：${t.promptLine}`).join("\n");
   const prompt = SYSTEM.replaceAll("{LANGUAGE}", LANGS[lang()]).replace("{GUIDE}", () => guide.trim()).replace("{ENV}", env).replace("{TOOLS}", () => list);
   const shown = wordsIn(prompt).map(([name, words]) => `${name.replace(/##(.+)$/, "（$1）")}＝${words}`);
-  const words = shown.length ? `\n這份說明用中文寫，負責人的畫面是 ${LANGS[lang()]}。提到畫面上的名稱時，用畫面上的字（說明裡的字＝畫面上的字）：\n${shown.join("\n")}\n` : "";
+  const words = shown.length ? `\n這份說明用中文寫，負責人的畫面是 ${LANGS[lang()]}，你的提案在那裡叫「${say("提案")}」。提到畫面上的名稱時，用畫面上的字（說明裡的字＝畫面上的字）：\n${shown.join("\n")}\n` : "";
   return prompt.replace("{WORDS}", () => words) + categoryTable(cats);
 }
 

@@ -233,7 +233,7 @@ export const TxnRow: FC<{ t: TxnRowData; cats: Category[] }> = ({ t, cats }) => 
     </td>
     <td>
       <StatusChips t={t} />
-      {!!t.locked && t.status === "posted" && <span class="chip">{say("已關帳")}</span>}
+      {!!t.locked && t.status === "posted" && <span class="chip">{say("已關帳##交易")}</span>}
       {t.receipts > 0 && <span class="chip">{say("收據 {n}", { n: t.receipts })}</span>}
     </td>
     <td class="num amt"><Money cents={t.amount_cents} signed /></td>

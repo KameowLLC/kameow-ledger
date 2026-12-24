@@ -60,7 +60,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       <PageHead back={["/transactions", say("交易")]} title={<>{t.payee_raw || say("（無對象）")} <Money cents={t.amount_cents} signed /></>} sub={dots(t.txn_date, t.account_name)} />
       <div class="panel">
         <dl class="kv">
-          <dt>{say("狀態")}</dt><dd><StatusChips t={t} />{lockedPosted && <span class="chip">{say("已關帳")}</span>}</dd>
+          <dt>{say("狀態")}</dt><dd><StatusChips t={t} />{lockedPosted && <span class="chip">{say("已關帳##交易")}</span>}</dd>
           <dt>{say("記帳日")}</dt><dd>{t.txn_date}{t.source_date !== t.txn_date && <span class="muted">{say("（來源日期 {date}）", { date: t.source_date })}</span>}</dd>
           <dt>{say("帳戶##一個")}</dt><dd>{t.account_name}<span class="muted small">{say("（{note}）", { note: d.accountType })}</span></dd>
           <dt>{say("描述")}</dt><dd>{t.description || "—"}</dd>
@@ -87,7 +87,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
                 <dt>{r.label}</dt>
                 <dd>
                   {r.href ? <a href={r.href} target="_blank" rel="noopener noreferrer">{r.value} ↗</a> : r.value}
-                  {r.ai && <span class="chip" style="margin-left:6px" title={say("AI 分類時也會看到這個欄位")}>AI</span>}
+                  {r.ai && <span class="chip" style="margin-left:6px" title={say("AI 分類時也會看到這個欄位")}>{say("AI")}</span>}
                   {r.label === say("相關交易") && relTxns.length > 0 && (
                     <div class="small">
                       {relTxns.map((x) => <div><a href={`/transactions/${x.id}`}>{x.txn_date} {x.payee_raw ?? ""} {fmtMoney(x.amount_cents)}</a> <span class="muted">{x.kind}</span></div>)}

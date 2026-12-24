@@ -21,7 +21,7 @@ export const AccountsView: FC<AccountsPage> = ({ accounts }) => (
     <div class="acct-cards">
       {accounts.map((a) => (
         <article class="panel acct-card" style={a.active ? "" : "opacity:.5"}>
-          <div class="hd"><a href={`/transactions?account=${a.id}`}>{a.name}</a><span><span class="chip">{accountTypeName(a)}</span>{!a.active && <span class="chip">{say("已停用")}</span>}</span></div>
+          <div class="hd"><a href={`/transactions?account=${a.id}`}>{a.name}</a><span><span class="chip">{accountTypeName(a)}</span>{!a.active && <span class="chip">{say("已停用##帳戶")}</span>}</span></div>
           <div class="v"><Money cents={a.book_cents} /></div>
           <dl class="acct-facts small">
             <div><dt>{say("來源")}</dt><dd>{a.source === "mercury" ? "Mercury" : a.source === "stripe" ? "Stripe" : say("手動")}</dd></div>

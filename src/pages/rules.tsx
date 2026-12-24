@@ -137,7 +137,7 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
       </p>
       <div class="tablewrap">
         <table class="cards">
-          <thead><tr><th>GL code</th><th class="num">{say("交易")}</th><th>{say("對照科目")}</th></tr></thead>
+          <thead><tr><th>{say("GL code")}</th><th class="num">{say("交易")}</th><th>{say("對照科目")}</th></tr></thead>
           <tbody>
             {opts.gl_code.length === 0 && <tr><td colspan={3} class="muted">{say("帳上的 Mercury 交易還沒有 GL code。")}</td></tr>}
             {opts.gl_code.map((g) => {

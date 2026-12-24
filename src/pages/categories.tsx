@@ -102,7 +102,7 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
       </Dialog>
       <div class="toolbar">
         <Tabs label={say("科目的類型")} items={[
-          [href(), say("全部 {n}", { n: cats.length }), !tab],
+          [href(), `${say("全部##頁籤")} ${cats.length}`, !tab],
           ...COA_TABS.map(([key, label, kinds]): [string, string, boolean] => [href(key), `${say(label)} ${cats.filter((k) => kinds.includes(k.kind)).length}`, tab?.[0] === key]),
         ]} />
         {/* A 停用 會計科目 is off the list until asked for: here it is found again and switched back on */}

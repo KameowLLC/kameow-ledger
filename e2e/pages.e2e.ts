@@ -165,8 +165,13 @@ test("one typeface everywhere: headings and figures use the body's system font, 
   const family = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).fontFamily);
   const body = await family("body");
   // Chromium on macOS reports BlinkMacSystemFont as "system-ui"
-  expect(body).toMatch(/^-apple-system, (BlinkMacSystemFont|"system-ui"), "SF Pro Text", "PingFang TC"/);
+  expect(body).toMatch(/^-apple-system, (BlinkMacSystemFont|"system-ui"), "SF Pro Text"/);
   for (const selector of [".org", "h1", "h2", ".tile .v"]) expect(await family(selector), selector).toBe(body);
+  // One character is drawn differently in each of these languages
+  for (const [lang, font] of Object.entries({ "zh-Hant": "PingFang TC", "zh-Hans": "PingFang SC", ja: "Hiragino Sans", ko: "Apple SD Gothic Neo" })) {
+    await page.evaluate((l) => { document.documentElement.lang = l; }, lang);
+    expect(await family("body"), lang).toContain(`"${font}"`);
+  }
 });
 
 test("交易's month picker waits for a whole year while a month is typed digit by digit", async ({ page }) => {

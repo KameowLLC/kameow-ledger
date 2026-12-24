@@ -1,34 +1,8 @@
 import { jsx } from "hono/jsx";
 import { describe, expect, it } from "vitest";
-import { browserLang, cut, dots, inLang, kept, labels, lang, listOf, msg, monthName, named, rich, said, say, sentences, stored, wordsIn, type Lang, type Text } from "../src/i18n";
-import { en } from "../src/i18n/en";
+import { LANGS, browserLang, cut, dots, inLang, kept, labels, lang, listOf, msg, monthName, named, rich, said, say, sentences, stored, wordsIn, type Lang } from "../src/i18n";
 
 const inEnglish = <T>(fn: () => T): T => inLang("en", fn);
-
-describe("the catalogue", () => {
-  const names = (s: string) => new Set([...s.matchAll(/\{(\w+)(?:\|[^}]*)?\}/g)].map((m) => m[1]));
-  const tags = (s: string) => new Set([...s.matchAll(/<(\w+)>/g)].map((m) => m[1]));
-  const TEXTS: Record<Exclude<Lang, "zh-Hant">, Record<Text, string>> = { en };
-
-  it.each(Object.entries(TEXTS))("%s has the placeholders and the tags of each text", (_, texts) => {
-    for (const [text, translated] of Object.entries(texts)) {
-      expect(names(translated), text).toEqual(names(text));
-      expect(tags(translated), text).toEqual(tags(text));
-      for (const tag of tags(translated)) expect(translated.split(`<${tag}>`).length, text).toBe(translated.split(`</${tag}>`).length);
-    }
-  });
-
-  it.each(Object.entries(TEXTS))("%s gives as many forms as the language has plurals", (l, texts) => {
-    const forms = new Intl.PluralRules(l).resolvedOptions().pluralCategories.length;
-    for (const [text, translated] of Object.entries(texts)) {
-      for (const m of translated.matchAll(/\{\w+\|([^}]*)\}/g)) expect(m[1].split("|").length, text).toBe(forms);
-    }
-  });
-
-  it("the English has no Chinese left in it", () => {
-    for (const [text, translated] of Object.entries(en)) expect(translated, text).not.toMatch(/[\p{Script=Han}（）「」、，。；：・？！]/u);
-  });
-});
 
 describe("the language a text is in", () => {
   it("is Traditional Chinese unless something says another", () => {
@@ -59,9 +33,19 @@ describe("the language a text is in", () => {
     expect(browserLang(undefined)).toBe("zh-Hant");
     expect(browserLang("en-US,en;q=0.9,zh-TW;q=0.8")).toBe("en");
     expect(browserLang("zh-TW,zh;q=0.9,en;q=0.8")).toBe("zh-Hant");
-    expect(browserLang("tlh;q=0.9,en-GB;q=0.5,zh;q=0.7")).toBe("zh-Hant");
+    expect(browserLang("tlh;q=0.9,en-GB;q=0.5,ja;q=0.7")).toBe("ja");
     expect(browserLang("tlh-US, tlh")).toBe("zh-Hant");
     expect(browserLang("*;q=;,,;q=x")).toBe("zh-Hant");
+  });
+
+  it("tells traditional Chinese from simplified by the region, where a browser does not name the characters", () => {
+    expect(["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-CN", "ZH-tw"].map(browserLang)).toEqual(Array(6).fill("zh-Hant"));
+    expect(["zh-CN", "zh-SG", "zh", "zh-Hans", "zh-Hans-HK"].map(browserLang)).toEqual(Array(5).fill("zh-Hans"));
+  });
+
+  it("is the one there is of a language, whatever the region", () => {
+    expect(["ja-JP", "ko-KR", "es-MX", "es-419", "pt-PT", "pt", "fr-CA", "de-CH", "en-IN"].map(browserLang)).toEqual(["ja", "ko", "es", "es", "pt-BR", "pt-BR", "fr", "de", "en"]);
+    expect((Object.keys(LANGS) as Lang[]).map(browserLang)).toEqual(Object.keys(LANGS));
   });
 });
 

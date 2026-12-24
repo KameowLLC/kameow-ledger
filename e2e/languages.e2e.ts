@@ -1,15 +1,16 @@
 import { expect, test, type Page } from "@playwright/test";
-import { d1 } from "./d1";
+import { LANGS, type Lang } from "../src/i18n";
+import { aiProposals, aiSuggested, d1, syncedFiled } from "./d1";
 
-// The language switch in the sidebar. What the pages say in each language is the unit tests' (test/languages.test.ts).
+// The language switch in the sidebar, and whether every language has room on the pages. What they say in each is the unit
+// tests' (test/languages.test.ts, test/translations.test.mjs).
 
-const HTML = { "zh-Hant": "繁體中文", en: "English" } as const;
 const languages = (page: Page) => page.locator("aside .lang select");
 
 /** Chooses a language and waits until the page has loaded again in it */
-async function choose(page: Page, lang: keyof typeof HTML) {
+async function choose(page: Page, lang: Lang) {
   const loaded = page.waitForEvent("load");
-  await languages(page).selectOption({ label: HTML[lang] });
+  await languages(page).selectOption({ label: LANGS[lang] });
   await loaded;
   await expect(page.locator("html")).toHaveAttribute("lang", lang);
 }
@@ -85,4 +86,41 @@ test("on a phone the longest answer to a webhook is not cut", async ({ page }) =
   const answer = page.getByText("200 No Stripe webhook secret is set, so the event was not processed");
   await answer.scrollIntoViewIfNeeded();
   await expect(answer).toBeInViewport({ ratio: 1 });
+});
+
+/** The words a page has no room for: a page's entry, a tab or a button on two lines, and a page wider than the screen */
+const withoutRoom = () => {
+  const twoLines = (el: Element) => {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const lines = [...words.getClientRects()].filter((line) => line.width > 1);
+    return lines.some((a) => lines.some((b) => b.top >= a.bottom - 1));
+  };
+  const found = [...document.querySelectorAll("aside nav a, .tabs a, main button, main a.btn")].filter(twoLines).map((el) => el.textContent!.trim());
+  return document.documentElement.scrollWidth > innerWidth ? [...found, "(wider than the screen)"] : found;
+};
+
+// The words of one language are twice as long as another's
+test("every language has room on every page, on a computer and on a phone", async ({ page }) => {
+  test.setTimeout(240_000);
+  aiSuggested("e2e-lang-review", "2024-07-05", "Example Language Review", -700, "6060", 0.4);
+  syncedFiled("e2e-lang-month", "2024-08-05", -4900, "6200", null, { payee: "Example Language Month" });
+  aiProposals("e2e-lang", [{ kind: "owner_paid", account_id: "owner_paid", txn_date: "2024-08-06", amount_cents: 4200, payee: "Example Language Shop", category_code: "6200", description: null, file: null }]);
+  const pages = [
+    "/", "/command", "/command/e2e-lang", "/transactions?new=1", "/transactions?direction=out", "/transactions/e2e-lang-review", "/transactions/e2e-lang-month", "/review", "/reports", "/reconciliation",
+    "/periods", "/deadlines", "/deadlines?new=1", "/categories?new=1", "/rules?new=1", "/accounts", "/settings", "/activity",
+  ];
+  const found: string[] = [];
+  for (const lang of Object.keys(LANGS) as Lang[]) {
+    await page.goto("/settings");
+    if (lang !== "zh-Hant") await choose(page, lang);
+    for (const path of pages) {
+      await page.goto(path);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const words of await page.evaluate(withoutRoom)) found.push(`${lang} ${path} at ${width} px: ${words}`);
+      }
+    }
+  }
+  expect(found).toEqual([]);
 });

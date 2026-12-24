@@ -64,7 +64,7 @@ export const ReportsView: FC<ReportsPage> = ({ picker, report: r, owner: o, toda
   );
   return (
     <>
-      <PageHead title={say("報表")} sub={`${from} – ${to}`}>
+      <PageHead title={say("報表")} sub={say("{from} – {to}", { from, to })}>
         <a class="btn ghost" href={`/reports/export.csv?${csvQs}`}>{say("匯出損益 CSV")}</a>
         <a class="btn ghost" href={`/reports/5472.csv?${csvQs}`}>{say("匯出股東往來 CSV")}</a>
       </PageHead>

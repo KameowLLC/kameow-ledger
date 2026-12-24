@@ -143,14 +143,14 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
             <div><label for="filter-receipt">{say("收據")}</label>
               <select id="filter-receipt" name="receipt"><option value="">{say("全部")}</option><option value="missing" selected={q.receipt === "missing"}>{say("沒有收據")}</option><option value="has" selected={q.receipt === "has"}>{say("有收據")}</option></select>
             </div>
-            <div><label for="filter-q">{say("關鍵字")}</label><input type="text" id="filter-q" name="q" size={24} value={q.q ?? ""} placeholder={say("對象、描述、備註")} /></div>
+            <div><label for="filter-q">{say("關鍵字")}</label><input type="text" id="filter-q" name="q" size={36} value={q.q ?? ""} placeholder={say("對象、描述、備註")} /></div>
             <button type="submit">{say("套用")}</button>
             {filtered > 0 && <a class="btn ghost" href="/transactions">{say("清除")}</a>}
           </form>
         </details>
         <form method="get" class="row" style="gap:6px">
           {Object.entries(q).filter(([k, v]) => v && k !== "q" && k !== "page").map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-          <input type="text" name="q" size={31} value={q.q ?? ""} placeholder={say("搜尋對象、描述、備註")} aria-label={say("搜尋")} />
+          <input type="text" name="q" size={43} value={q.q ?? ""} placeholder={say("搜尋對象、描述、備註")} aria-label={say("搜尋")} />
         </form>
       </div>
       <div class="tablewrap">

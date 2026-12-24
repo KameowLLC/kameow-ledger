@@ -65,7 +65,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
           <textarea id="settings-owner_names" name="owner_names" rows={3} aria-describedby="settings-owner_names-help">{s.owner_names.join("\n")}</textarea>
         </Setting>
       </section>
-      <section class="panel settings-group" id="settings-ai"><h2>AI</h2><p class="small muted">{say("AI 分類、偵測續約和 AI 指令用哪一家。")}</p>
+      <section class="panel settings-group" id="settings-ai"><h2>{say("AI")}</h2><p class="small muted">{say("AI 分類、偵測續約和 AI 指令用哪一家。")}</p>
         <Setting label={say(F.ai_provider.label)} id="settings-ai_provider" help={say("已經開始的 AI 指令對話繼續用原本那一家")}>
           <select id="settings-ai_provider" name="ai_provider" aria-describedby="settings-ai_provider-help">
             {ai.providers.map((p) => <option value={p.id} selected={s.ai_provider === p.id}>{p.label}</option>)}

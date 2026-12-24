@@ -308,7 +308,7 @@ export const RULE_CONDITIONS = {
   }),
   // No `ai` here nor on 卡片: the AI is not sent their ids (docs/usage.md, What is sent to the AI), so it cannot give one
   counterparty: pick({
-    label: "Mercury 對象", hint: "對方改名也認得", column: "counterparty_id", max: 200, values: (f) => [f.counterpartyId], named: (id) => id,
+    label: "Mercury 對象", inside: "Mercury 對象##句中", hint: "對方改名也認得", column: "counterparty_id", max: 200, values: (f) => [f.counterpartyId], named: (id) => id,
     choices: async (db) => {
       const { results } = await db
         .prepare(`SELECT ${mercurySql.counterpartyId(RAW)} AS cp_id, MAX(${mercurySql.counterpartyName(RAW)}) AS cp_name, COUNT(*) AS n FROM transactions t WHERE ${LIVE} AND cp_id IS NOT NULL GROUP BY cp_id ORDER BY n DESC, cp_name LIMIT 300`)
@@ -327,7 +327,7 @@ export const RULE_CONDITIONS = {
   }),
   // By product ID, so a product renamed in Stripe keeps its 規則 (ADR 0011 §8)
   stripe_product: pick({
-    label: "Stripe 商品", hint: "商品改名也認得", column: "stripe_product_id", max: 200, values: (f) => f.stripeProducts, every: true, named: (id) => id,
+    label: "Stripe 商品", inside: "Stripe 商品##句中", hint: "商品改名也認得", column: "stripe_product_id", max: 200, values: (f) => f.stripeProducts, every: true, named: (id) => id,
     choices: stripeProductChoices,
     ai: {
       fields: { stripe_product: aiText(200, "Stripe 商品的名稱（list_rules 的 stripe_products）") },

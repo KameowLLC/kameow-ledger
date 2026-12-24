@@ -1,13 +1,15 @@
 // Nothing on a page, in a mail or in a CSV file is in Chinese while the owner reads English. The types see to it that
-// every text has an English one (src/i18n.ts), and test/texts.test.mjs that none stands in the code by itself; this
-// reads the pages, for a text that is shown as it is kept, or was said in the wrong language. Everything the ledger here
-// holds is in Latin letters, so a Chinese character in an answer is always the program's. The last test is the other way
-// round: words that are not the program's are never translated.
+// every text is in every language (src/i18n.ts), test/translations.test.mjs that it says the same there, and
+// test/texts.test.mjs that none stands in the code by itself; this reads the pages, for a text that is shown as it is
+// kept, or was said in the wrong language. English shows it best: everything the ledger here holds is in Latin letters,
+// so a Chinese character in an answer is always the program's. The other languages go through the same code. The last
+// test is the other way round: words that are not the program's are never translated.
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ALERT_KINDS } from "../src/alerts";
 import { app } from "../src/app";
-import { LANGS, inLang, msg, stored, type Lang } from "../src/i18n";
+import { categoryEditProblem, editOf, getCategories } from "../src/categories";
+import { LANGS, inLang, msg, say, stored, type Lang, type Text } from "../src/i18n";
 import { startTurn, systemPrompt } from "../src/command/run";
 import { commandTools } from "../src/command/tools";
 import { getTxn, returnToReview, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
@@ -28,6 +30,9 @@ const CHINESE = /[\p{Script=Han}（）「」、，。；：？！｜・]/u;
  */
 const chineseIn = (answer: string) =>
   [...new Set(Object.values(LANGS).reduce((rest, name) => rest.replaceAll(name, ""), answer.replace(/<input type="hidden" name="shown"[^>]*>/g, "")).split(/[<>"\n]/).filter((x) => CHINESE.test(x)))];
+
+const EVERY = Object.keys(LANGS) as Lang[];
+const TRANSLATED = EVERY.filter((l) => l !== "zh-Hant");
 
 const TODAY = bizDate();
 /** Day d of the month n months ago */
@@ -404,6 +409,32 @@ describe("while the owner reads English, nothing the program says is in Chinese"
   });
 });
 
+describe("in every language", () => {
+  it("each page answers, and says which language it is in", async () => {
+    const { shop } = await busyLedger();
+    await everyConversation();
+    await everyPoint();
+    await everyKind(shop);
+    const paths = Object.values(await addresses()).flatMap((of) => of.slice(0, 5));
+    for (const l of EVERY) {
+      await setSetting(db(), "language", l);
+      for (const path of paths) {
+        const r = await get(path, { env: E });
+        const answer = await r.text();
+        expect(r.status, `${path} in ${l}`).toBeLessThan(500);
+        if (answer.startsWith("<!DOCTYPE html>")) expect(answer, path).toContain(`<html lang="${l}"`);
+      }
+    }
+  });
+
+  it.each(EVERY)("a 會計科目 the ledger comes with can be saved as its form shows it: %s", async (l) => {
+    await emptyLedger(l);
+    const refused = await inLang(l, async () => Promise.all((await getCategories(db())).map((c) => categoryEditProblem(db(), c, editOf(c)))));
+    expect(refused.length).toBeGreaterThan(30);
+    expect(refused.flatMap((x) => (x ? [x.message] : []))).toEqual([]);
+  });
+});
+
 describe("in the language of now", () => {
   beforeEach(() => emptyLedger());
   const inBoth = async (path: string) => {
@@ -443,14 +474,17 @@ describe("in the language of now", () => {
     expect(await inLang("en", reason)).toBe("收據");
   });
 
-  it("the AI 指令 is told what the pages call each name that its instructions quote", async () => {
-    const prompt = await inLang("en", () => systemPrompt(db(), commandTools(db(), { today: TODAY }).tools));
+  it.each(TRANSLATED)("the AI 指令 is told what the pages call each name that its instructions quote: %s", async (l) => {
+    const prompt = await inLang(l, () => systemPrompt(db(), commandTools(db(), { today: TODAY }).tools));
     const told = new Map([...prompt.matchAll(/^([^\n＝]+)＝(.+)$/gm)].map((m) => [m[1], m[2]]));
     const quoted = new Set([...prompt.matchAll(/「([^」]+)」/g)].map((m) => m[1].replace(/ \d{4}$/, "")));
     // What is quoted but is no name on a page: the guide itself, an example, and how a thing is spoken of
     for (const x of ["系統導覽", "為什麼變成這樣", "金額：-$24.00 → -$25.00", "照記的", "現在算在哪", "確認後才會記帳"]) expect(quoted.delete(x), x).toBe(true);
-    expect([...quoted].filter((x) => !told.has(x))).toEqual([]);
-    expect(told.get("確認全部有把握的")).toBe("Confirm all that are sure");
+    // One that is the same in this language (交易 in simplified characters) needs no telling
+    expect([...quoted].filter((x) => !told.has(x) && inLang(l, () => say({ text: x as Text })) !== x)).toEqual([]);
+    // Not a name on a page, but what every card and refusal calls it
+    expect(told.get("提案") ?? "提案").toBe(inLang(l, () => say("提案")));
+    expect(told.get("確認全部有把握的")).toBe(inLang(l, () => say({ text: "確認全部有把握的（{n} 筆）", with: { n: "" } })).replace(/ ?[（(].*/, ""));
   });
 
   it("a 提醒事項 due today: with a capital by itself, without one in a sentence", async () => {
