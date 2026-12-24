@@ -2,7 +2,8 @@
 // - its loader, `load…`: everything the page shows, read from the domain modules (no JSX);
 // - its view, `…View`: renders what the loader read (no reads of its own);
 // - its routes, `…Routes`: the page's GET, and the writes and fragments its controls send. A route parses the request,
-//   calls the domain module (where any sequencing of domain steps lives) and answers.
+//   calls the domain module (where any sequencing of domain steps lives) and answers: a redirect or the part of the page
+//   that changed. A refusal is thrown, and the form that was sent shows it (src/views/send.tsx).
 // src/app.tsx mounts the modules after its middleware and error handler, so a module adds neither of its own.
 // View pieces more than one page uses are in src/views/.
 import { Hono, type Context } from "hono";

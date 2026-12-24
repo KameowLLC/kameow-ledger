@@ -52,7 +52,7 @@ test("the 關帳 page says up front what an open month still needs, or that it c
   // refused, with every reason.
   syncedUncategorized("e2e-may-supplies", "2025-05-20", "Example Supplies", -800);
   await may.getByRole("button", { name: "關帳" }).click();
-  const refusal = page.locator(".alert.error", { hasText: "2025-05 不能關帳" });
-  await expect(refusal.getByRole("listitem")).toHaveText(["還有 1 筆待確認的交易", "還有 1 筆待分類的交易"]);
+  await expect(may.getByRole("alert")).toHaveText("2025-05 不能關帳：\n・還有 1 筆待確認的交易\n・還有 1 筆待分類的交易", { useInnerText: true });
+  await page.reload();
   await expect(may.getByText("未關帳")).toBeVisible();
 });

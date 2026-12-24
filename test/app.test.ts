@@ -212,7 +212,7 @@ describe("頁面", () => {
     const page = await (await get("/rules")).text();
     expect(page).toContain(`data-open="dlg-rule-${rule.id}"`);
     expect(page).toContain('value="GITHUB"'); // 編輯視窗帶入目前的值
-    expect(page).toContain(`hx-post="/rules/${rule.id}/delete"`);
+    expect(page).toContain(`formaction="/rules/${rule.id}/delete"`);
 
     const confirmed = await upsertSourceTxn(db(), src({ payee_raw: "Slack" }));
     await updateTxnByUser(db(), confirmed.id, { category_code: "6200" });
@@ -254,7 +254,7 @@ describe("頁面", () => {
     const rule = (await db().prepare("SELECT id FROM rules").first<{ id: string }>())!;
     const page = await (await get("/rules")).text();
     expect(page).toContain('<strong>對象等於「GITHUB」</strong><span class="muted">，且 </span><strong>方向是流出</strong><span class="muted">，且 </span><strong>金額不超過 $50.00</strong>');
-    expect(page).toContain('hx-confirm="確定刪除「對象等於「GITHUB」，且 方向是流出，且 金額不超過 $50.00」這條規則？已經分好的交易不會變。"');
+    expect(page).toContain('data-confirm="確定刪除「對象等於「GITHUB」，且 方向是流出，且 金額不超過 $50.00」這條規則？已經分好的交易不會變。"');
     await post(`/rules/${rule.id}`, { ...form, amount_min: "10", amount_max: "60" });
     const [edit] = await auditHistory(db(), "rule", rule.id);
     expect(changeLines(edit)).toEqual(["金額下限：（空） → $10.00", "金額上限：$50.00 → $60.00"]);
@@ -442,7 +442,7 @@ describe("頁面", () => {
 
   it("列表上改分類：回傳更新後的那一列，並標成已確認", async () => {
     const a = await upsertSourceTxn(db(), src());
-    const res = await post(`/transactions/${a.id}`, { category_code: "6200" }, { method: "PATCH" });
+    const res = await post(`/transactions/${a.id}/category`, { category_code: "6200" });
     expect(res.status).toBe(200);
     const htmlText = await res.text();
     expect(htmlText).toContain(`id="t-${a.id}"`);
@@ -465,7 +465,7 @@ describe("頁面", () => {
     const a = await upsertSourceTxn(db(), src());
     await updateTxnByUser(db(), a.id, { category_code: "6200" });
     await lock("2026-03");
-    const res = await post(`/transactions/${a.id}`, { category_code: "6210" }, { method: "PATCH" });
+    const res = await post(`/transactions/${a.id}/category`, { category_code: "6210" });
     expect(res.status).toBe(409);
     expect(await res.text()).toContain("調整");
     expect((await post(`/transactions/${a.id}/adjust`, { category_code: "6210", reason: "更正" })).status).toBe(303);
@@ -497,17 +497,14 @@ describe("頁面", () => {
   it("關帳頁：檢查沒過時列出原因，不關帳；檢查的網址回同一個答案", async () => {
     await upsertSourceTxn(db(), src({ date: "2026-02-10" }));
     const res = await post("/periods/2026-02/lock", {});
-    expect(res.status).toBe(200);
-    const page = await res.text();
-    expect(page).toContain("不能關帳");
+    expect(res.status).toBe(409);
+    const refusal = await res.text();
     expect(await count("period_locks")).toBe(0);
     const check = await (await get("/periods/2026-02/check")).json<{ ok: boolean; problems: string[] }>();
     expect(check.ok).toBe(false);
     // The full list, the month's own and the accounts', in the check and in the refusal alike
     expect(check.problems).toEqual(expect.arrayContaining(["還有 1 筆待確認的交易", "Checking 還沒有銀行餘額"]));
-    const at = page.indexOf("2026-02 不能關帳：");
-    const refusal = page.slice(at, page.indexOf("</ul>", at));
-    for (const p of check.problems) expect(refusal).toContain(`<li>${p}</li>`);
+    expect(refusal.split("\n")).toEqual(["2026-02 不能關帳：", ...check.problems.map((p) => `・${p}`)]);
   });
 
   it("關帳頁 lists, for every month not yet closed, what still stands in the way of closing it, or that it can be closed; the accounts' problems once, above the cards", async () => {

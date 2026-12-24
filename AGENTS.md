@@ -33,7 +33,7 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
 - `src/command/` — the AI command: conversations, read-only tools, proposals,
   the tool loop.
 - `src/pages/` — one module per page: data, view and routes. `src/views/` —
-  parts shared by pages.
+  parts shared by pages; `send.tsx` is the form every write is sent with.
 - `src/reports/`, `src/backup/`, `src/lib/` — reports and CSV; backups; shared
   helpers.
 - `public/` — static files. `htmx.min.js` is vendored: do not edit.
@@ -143,6 +143,10 @@ Also:
   `numberField` and the others in `src/lib/form.ts`): the page's control, the
   server's check, the refusal and the AI tool's schema take its name and its
   limits from there.
+- A form that writes is a `Send` (`src/views/send.tsx`). Its route answers a
+  redirect or the part of the page that changed, or throws a `LedgerError`; what
+  the owner sees while it is sent, when it is refused and when no answer comes is
+  that module's, and never handled on a page.
 - No front-end build step. New dependencies need a strong reason.
 - Add a line to `docs/CHANGELOG.md` under *Unreleased* for every user-visible
   change. When a change affects setup or behavior, update `docs/` and both

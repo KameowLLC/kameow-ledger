@@ -26,7 +26,7 @@ async function corrected(over: Parameters<typeof src>[0], from: string, to: stri
 describe("the P&L reads the books as booked", () => {
   it("keeps the closed month and shows the 調整 in the month it was made", async () => {
     await corrected({ amount_cents: -4900 }, "6200", "6210");
-    const lines = async (from: string, to: string) => (await buildReport(db(), from, to)).expenses.map((l) => [l.code, l.cents]).sort();
+    const lines = async (from: string, to: string) => (await buildReport(db(), from, to)).expenses.map((l) => [l.code, l.cents] as const).sort(([a], [b]) => a.localeCompare(b));
     expect(await lines("2026-03-01", "2026-03-31")).toEqual([["6200", 4900]]);
     expect(await lines("2026-04-01", "2026-04-30")).toEqual([["6200", -4900], ["6210", 4900]]);
   });

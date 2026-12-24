@@ -6,6 +6,7 @@ import { accountTypeName } from "../ledger/accounts";
 import { bookBalances, compared, type BalanceRow } from "../ledger/reconcile";
 import { bizDate, fmtMoney } from "../lib/util";
 import { activeSync, type SyncProgress } from "../sync-workflow";
+import { Send } from "../views/send";
 import { AlertLink, BalanceChip, SyncStatus } from "../views/status";
 import { Money, PageHead, Tiles } from "../views/ui";
 import { page, pageRoutes } from "./page";
@@ -30,7 +31,7 @@ export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, s
   return (
     <>
       <PageHead title="對帳" sub="每天同步後，系統把每個銀行帳戶的帳上餘額（期初餘額加上所有已入帳交易）和銀行回報的餘額比對。內部轉帳超過 7 天沒配到另一邊也會列在下面。">
-        <button hx-post="/sync" hx-target="#sync-status" hx-swap="outerHTML" hx-disabled-elt="this" hx-indicator="#sync-status">立刻同步</button>
+        <Send to="/sync" replace="#sync-status"><button type="submit">立刻同步</button></Send>
       </PageHead>
       <SyncStatus p={sync} />
       <Tiles items={[
@@ -62,7 +63,7 @@ export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, s
       {alerts.map((a) => (
         <div class={`alert ${a.severity}`} id={`al-${a.id}`}>
           <div>{a.message} <AlertLink a={a} here="/reconciliation" /></div>
-          <button class="ghost" hx-post={`/alerts/${a.id}/resolve`} hx-target={`#al-${a.id}`} hx-swap="outerHTML">已處理</button>
+          <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`}><button class="ghost" type="submit">已處理</button></Send>
         </div>
       ))}
     </>

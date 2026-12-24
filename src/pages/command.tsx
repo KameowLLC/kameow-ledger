@@ -35,6 +35,7 @@ import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT } from "../lib/upload";
 import { bizDate, fmtDateTime, fmtDollars } from "../lib/util";
 import { renderMarkdown } from "../lib/markdown";
+import { Reason, Send, SendButton } from "../views/send";
 import { CategorySelect, Field, Money, PageHead } from "../views/ui";
 import { page, pageRoutes, type C } from "./page";
 
@@ -420,18 +421,15 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
   }
   const card = cardOf(now.kind);
   return (
-    <form
-      class="card proposal" id={id} method="post" action={`/command/proposals/${p.id}/confirm`}
-      hx-post={`/command/proposals/${p.id}/confirm`} hx-target={`#${id}`} hx-swap="outerHTML" hx-disabled-elt="find button"
-    >
+    <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`}>
       <div class="hd"><span>{p.label} · {card.title?.(now) ?? PROPOSAL_KINDS[now.kind].name}</span><Status p={p} /></div>
       {card.body(now, { id, cats, cat })}
       <Warnings warnings={now.warnings} />
       <div class="row" style="margin-top:8px">
         <button type="submit">{typeof card.button === "string" ? card.button : card.button(now)}</button>
-        <button type="button" class="ghost" hx-post={`/command/proposals/${p.id}/dismiss`} hx-target={`#${id}`} hx-swap="outerHTML">不要</button>
+        <SendButton to={`/command/proposals/${p.id}/dismiss`} class="ghost">不要</SendButton>
       </div>
-    </form>
+    </Send>
   );
 };
 
@@ -439,14 +437,14 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
 type TurnProps = { turn: Turn; cats: Category[]; now: Map<string, ProposalNow>; last?: boolean };
 
 /**
- * The AI's reply. While it answers: its progress, reading itself again after 1.5 seconds (replacing itself); failed: why,
- * with 重試 on the last turn; done: the answer and the 提案 cards.
+ * The AI's reply. While it answers: its progress, reading itself again after 1.5 seconds (replacing itself), and every 10
+ * while a read gets no answer; failed: why, with 重試 on the last turn; done: the answer and the 提案 cards.
  */
 export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
   const id = `turn-${turn.id}`;
   if (turn.status === "running") {
     return (
-      <div class="msg msg-ai thinking" id={id} hx-get={`/command/turns/${turn.id}`} hx-trigger="load delay:1500ms" hx-swap="outerHTML" aria-live="polite">
+      <div class="msg msg-ai thinking" id={id} hx-get={`/command/turns/${turn.id}`} hx-trigger="load delay:1500ms, every 10s" hx-swap="outerHTML" aria-live="polite">
         <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="muted small">{turn.progress ? `AI 正在處理：${turn.progress}` : "AI 正在思考…"}（可以離開這一頁，回來再看）</span>
       </div>
@@ -457,9 +455,7 @@ export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
       <div class="msg msg-ai" id={id}>
         <span class="chip err">失敗</span> <span class="small">{turn.error ?? "AI 沒有回覆"}</span>
         {last && (
-          <div style="margin-top:6px">
-            <button type="button" class="ghost" hx-post={`/command/turns/${turn.id}/retry`} hx-target={`#${id}`} hx-swap="outerHTML">重試</button>
-          </div>
+          <Send to={`/command/turns/${turn.id}/retry`} replace={`#${id}`} style="margin-top:6px"><button type="submit" class="ghost">重試</button></Send>
         )}
       </div>
     );
@@ -482,10 +478,6 @@ export const TurnView: FC<TurnProps> = (props) => (
   </>
 );
 
-export const ChatError: FC<{ message: string }> = ({ message }) => (
-  <div class="msg msg-ai"><span class="chip err">失敗</span> {message}</div>
-);
-
 /**
  * The 常用指令 of a new conversation, under its message box: each button puts its prompt in the message box and does
  * not send it (public/app.js), so the owner can attach invoices or add details first.
@@ -496,11 +488,15 @@ const Presets: FC = () => (
   </section>
 );
 
-/** The message box; `text` is what it starts with (a 常用指令's prompt). */
+/**
+ * The message box; `text` is what it starts with (a 常用指令's prompt). While a message is on its way the script shows it
+ * in the conversation, with `data-wait` under it, and empties the box only once it was taken.
+ */
 export const Composer: FC<{ conversationId?: string; text?: string }> = ({ conversationId, text }) => {
   const action = conversationId ? `/command/${conversationId}` : "/command";
   return (
-    <form class="composer" method="post" action={action} hx-post={action} hx-target="#chat" hx-swap="beforeend" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]">
+    <Send class="composer" to={action} append="#chat" files data-wait="AI 正在查資料…">
+      <Reason />
       {/* One box, as a chat's: the text on top, 附檔案 and 送出 along its foot */}
       <div class="composer-box">
         <textarea name="text" rows={2} maxlength={MAX_COMMAND_TEXT} placeholder={conversationId ? "接著問，或請 AI 再記一筆…" : "問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？"} aria-label="訊息" autofocus={!conversationId}>{text ?? ""}</textarea>
@@ -518,7 +514,7 @@ export const Composer: FC<{ conversationId?: string; text?: string }> = ({ conve
           </button>
         </div>
       </div>
-    </form>
+    </Send>
   );
 };
 
@@ -556,9 +552,7 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
           <div class="chat-main">
             <PageHead title={conv.conversation.title}>
               <span class="chip" title="這個對話用的 AI">{PRIMARY_AIS[conv.conversation.provider as AiProvider]?.name ?? conv.conversation.provider}</span>
-              <form method="post" action={`/command/${id}/delete`}>
-                <button type="submit" class="ghost">刪除這個對話</button>
-              </form>
+              <Send to={`/command/${id}/delete`}><button type="submit" class="ghost">刪除這個對話</button></Send>
             </PageHead>
             <div id="chat" class="chat" data-files={String(conv.files.all.length)}>
               {turns.map((t, i) => <TurnView turn={t} cats={cats} now={now} last={i === turns.length - 1} />)}
@@ -567,7 +561,7 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
           </div>
           </>
         ) : (
-          // A new conversation: the start page. #chat is where a message that could not be sent says why
+          // A new conversation: the start page. #chat is where its first message shows until its own page loads
           <div class="chat-main chat-new">
             <div class="chat-hero">
               <h1>今天要處理哪一筆帳？</h1>
@@ -607,20 +601,14 @@ const commandPage = async (c: C, id?: string, preset?: string) => {
 
 // Sending a message: it is stored and handed to the background to answer, and the request answers at once. A new
 // conversation goes to its own address (the whole page); a follow-up answers with its turn, which htmx adds to the end
-// of the conversation and whose reply refreshes itself. A message that cannot be sent (nothing in it, a refused file,
-// the last one still being answered) answers 200 too, with the reason shown in the conversation.
+// of the conversation and whose reply refreshes itself.
 const postMessage = async (c: C, conversationId?: string) => {
   const db = c.env.DB;
   const b = await c.req.parseBody({ all: true });
   const files = ([] as unknown[]).concat(b.file ?? []).filter((f): f is File => f instanceof File && f.size > 0);
-  try {
-    const r = await startTurn(db, c.env.BUCKET, c.env.COMMAND, { conversationId, text: str(b.text as string), files }, bizDate());
-    if (!conversationId) return c.redirect(`/command/${r.conversationId}`, 303);
-    return c.html(<TurnView {...await loadTurn(db, r.turn.id)} />);
-  } catch (e) {
-    if (e instanceof LedgerError) return c.html(<ChatError message={e.message} />);
-    throw e;
-  }
+  const r = await startTurn(db, c.env.BUCKET, c.env.COMMAND, { conversationId, text: str(b.text as string), files }, bizDate());
+  if (!conversationId) return c.redirect(`/command/${r.conversationId}`, 303);
+  return c.html(<TurnView {...await loadTurn(db, r.turn.id)} />);
 };
 
 export const commandRoutes = pageRoutes();

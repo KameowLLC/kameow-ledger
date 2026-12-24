@@ -242,7 +242,7 @@ describe("關帳", () => {
     await bankReports("sav", 0);
     const both = await Promise.all([lockPeriod(db(), "2026-02", "2026-03-05"), lockPeriod(db(), "2026-02", "2026-03-05")]);
     expect(both.map((r) => r.ok)).toEqual([true, true]);
-    expect(both.map((r) => r.justLocked).sort()).toEqual([false, true]);
+    expect(both.filter((r) => r.justLocked)).toHaveLength(1);
     expect(await count("audit_log WHERE action = 'lock'")).toBe(1);
   });
 

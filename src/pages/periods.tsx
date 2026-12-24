@@ -2,28 +2,24 @@
 // month today is shown up front: the accounts' problems (the same for every month) once above the cards, and each month
 // not closed its own, or that it can be closed. 關帳 is offered once a month has ended, disabled with the reasons while
 // the close check refuses it; a closed month offers 解除 (with a reason) and the archive email's resend. A 關帳 refused
-// anyway (the page had gone stale) shows every reason on the page.
+// anyway (the page had gone stale) says every reason.
 import type { FC } from "hono/jsx";
 import { emailConfigured, mailResultText } from "../email";
 import type { Env } from "../env";
 import { closeMonth, resendArchiveEmail } from "../ledger/close-month";
 import { UNLOCK_REASON, checkClose, closeBoard, unlockPeriod, type BoardMonth, type CloseBoard, type CloseCheck } from "../ledger/periods";
+import { LedgerError } from "../lib/errors";
 import { str } from "../lib/form";
 import { bizDate, monthEnd } from "../lib/util";
 import { monthReportLink } from "../reports/period";
+import { Send } from "../views/send";
 import { PageHead, Tiles } from "../views/ui";
-import { page, pageRoutes, type C } from "./page";
+import { page, pageRoutes } from "./page";
 
 /** The close board for today (closeBoard): its accounts' problems shown once above the cards, a card per month */
 export interface PeriodsPage extends CloseBoard {
   /** Email is set up, so a closed month offers to send its archive email again */
   archiveEmail: boolean;
-}
-
-/** A 關帳 that was refused, and why */
-export interface Refused {
-  period: string;
-  problems: string[];
 }
 
 export async function loadPeriods(env: Env, today: string): Promise<PeriodsPage> {
@@ -47,12 +43,9 @@ const CheckLine: FC<{ check: CloseCheck }> = ({ check }) =>
     <div class="small">只差上方的帳戶問題</div>
   );
 
-export const PeriodsView: FC<PeriodsPage & { refused?: Refused }> = ({ months: periods, archiveEmail, accounts, refused }) => (
+export const PeriodsView: FC<PeriodsPage> = ({ months: periods, archiveEmail, accounts }) => (
   <>
     <PageHead title="關帳" sub="關帳後那個月的交易不能再改，數字交給會計師之後就不會變。要更正分類，在交易明細用「調整」。" />
-    {refused && (
-      <div class="alert error"><div>{refused.period} 不能關帳：<ul>{refused.problems.map((p) => <li>{p}</li>)}</ul></div></div>
-    )}
     {accounts.length > 0 && (
       <div class="alert"><div>關帳前要先處理的帳戶問題（每個月份都一樣）：<ul>{accounts.map((x) => <li>{x}</li>)}</ul><a href="/reconciliation">去對帳</a></div></div>
     )}
@@ -81,21 +74,23 @@ export const PeriodsView: FC<PeriodsPage & { refused?: Refused }> = ({ months: p
             <div class="period-actions">
               {p.locked_at ? (
                 <>
-                  <form method="post" action={`/periods/${p.period}/unlock`} class="row">
-                    <input type="text" name="reason" placeholder="解除原因" aria-label={`解除 ${p.period} 關帳的原因`} {...UNLOCK_REASON.input} />
-                    <button class="ghost" type="submit">解除</button>
-                  </form>
+                  <Send to={`/periods/${p.period}/unlock`}>
+                    <div class="row">
+                      <input type="text" name="reason" placeholder="解除原因" aria-label={`解除 ${p.period} 關帳的原因`} {...UNLOCK_REASON.input} />
+                      <button class="ghost" type="submit">解除</button>
+                    </div>
+                  </Send>
                   {archiveEmail && (
                     <div class="row">
-                      <button class="ghost" hx-post={`/periods/${p.period}/archive-email`} hx-target={`#arc-${p.period}`} hx-swap="innerHTML" hx-disabled-elt="this">寄封存信</button>
+                      <Send to={`/periods/${p.period}/archive-email`} into={`#arc-${p.period}`}><button class="ghost" type="submit">寄封存信</button></Send>
                       <span class="small" id={`arc-${p.period}`}></span>
                     </div>
                   )}
                 </>
               ) : p.state !== "in_progress" ? (
-                <form method="post" action={`/periods/${p.period}/lock`}>
+                <Send to={`/periods/${p.period}/lock`}>
                   <button type="submit" disabled={!p.check?.ok} title={p.check?.ok ? undefined : p.check?.problems.join("；")}>關帳</button>
-                </form>
+                </Send>
               ) : null}
             </div>
           </article>
@@ -105,16 +100,15 @@ export const PeriodsView: FC<PeriodsPage & { refused?: Refused }> = ({ months: p
   </>
 );
 
-const periodsPage = async (c: C, refused?: Refused) => page(c, "關帳", <PeriodsView {...await loadPeriods(c.env, bizDate())} refused={refused} />);
-
 export const periodsRoutes = pageRoutes();
 
-periodsRoutes.get("/periods", (c) => periodsPage(c));
+periodsRoutes.get("/periods", async (c) => page(c, "關帳", <PeriodsView {...await loadPeriods(c.env, bizDate())} />));
 
 periodsRoutes.post("/periods/:period/lock", async (c) => {
   const period = c.req.param("period");
   const r = await closeMonth(c.env, period, bizDate());
-  return r.ok ? c.redirect("/periods", 303) : periodsPage(c, { period, problems: r.problems });
+  if (!r.ok) throw new LedgerError([`${period} 不能關帳：`, ...r.problems.map((p) => `・${p}`)].join("\n"), 409);
+  return c.redirect("/periods", 303);
 });
 
 // Sends the archive email again: after a failed send, when email was not set up at the close, or when closing

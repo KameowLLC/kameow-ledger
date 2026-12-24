@@ -81,9 +81,9 @@ describe("一筆交易能做哪些操作", () => {
     // 列表：只有能改分類的那幾列有下拉選單
     const list = await html("/transactions");
     const row = (id: string) => list.slice(list.indexOf(`id="t-${id}"`)).split("</tr>")[0];
-    expect(row(open.id)).toContain("hx-patch");
-    expect(row(closed.id)).not.toContain("hx-patch");
-    expect(row(pending.id)).not.toContain("hx-patch");
+    expect(row(open.id)).toContain(`action="/transactions/${open.id}/category"`);
+    expect(row(closed.id)).not.toContain("<form");
+    expect(row(pending.id)).not.toContain("<form");
     // 沒顯示的操作直接送也會被擋
     expect((await post(`/transactions/${closed.id}/edit`, { category_code: "6200", note: "" })).status).toBe(409);
     expect((await post(`/transactions/${open.id}/void`, {})).status).toBe(400);

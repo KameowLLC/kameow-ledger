@@ -12,6 +12,7 @@ import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { getSettings } from "../settings";
 import { fmtMoney } from "../lib/util";
+import { Send, SendButton } from "../views/send";
 import { CategorySelect, Money, OpenDialog, PageHead, ReclassifyDialog, Tabs } from "../views/ui";
 import { page, pageRoutes, sentQuery } from "./page";
 
@@ -51,7 +52,7 @@ const Confidence = ({ value }: { value: number }) => {
  */
 const ReviewCard = ({ t, cats }: { t: ReviewRow; cats: Category[] }) => (
   <div class="card" id={`r-${t.id}`}>
-    <form hx-post={`/transactions/${t.id}/confirm`} hx-target={`#r-${t.id}`} hx-swap="outerHTML">
+    <Send to={`/transactions/${t.id}/confirm`} replace={`#r-${t.id}`}>
       <div class="hd">
         <span>
           <a href={`/transactions/${t.id}`}>{t.payee_raw || "（無對象）"}</a> {t.ai_unsure && <span class="chip warn">AI 沒把握</span>}{t.ai_sure && <span class="chip ok">有把握</span>}
@@ -68,7 +69,7 @@ const ReviewCard = ({ t, cats }: { t: ReviewRow; cats: Category[] }) => (
         {txnActions(t).reclassify && <OpenDialog target={`ai-${t.id}`} ghost>請 AI 重新分類</OpenDialog>}
         <button type="submit">確認</button>
       </div>
-    </form>
+    </Send>
     {txnActions(t).reclassify && <ReclassifyDialog t={t} replace={`#r-${t.id}`} />}
   </div>
 );
@@ -81,10 +82,10 @@ export const ReviewView: FC<ReviewPage> = ({ cats, sort, rows, total, done }) =>
       <PageHead title="待確認" sub={total.count ? `${total.count} 筆等你確認分類・合計 ${fmtMoney(total.cents)}` : undefined}>
         {sure.length > 0 && (
           // The cards shown, each with the 分類 shown: what the owner saw is what is confirmed
-          <form hx-post="/review/confirm-sure" hx-confirm={`照卡片上的分類確認這 ${sure.length} 筆標「有把握」的交易？不會建規則。`}>
+          <Send to="/review/confirm-sure">
             <input type="hidden" name="items" value={sureItems(rows)} />
-            <button type="submit">確認全部有把握的（{sure.length} 筆）</button>
-          </form>
+            <SendButton confirm={`照卡片上的分類確認這 ${sure.length} 筆標「有把握」的交易？不會建規則。`}>確認全部有把握的（{sure.length} 筆）</SendButton>
+          </Send>
         )}
       </PageHead>
       {done && (

@@ -5,6 +5,7 @@ import {
   COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, newCategoryFromForm, normalSide,
   postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
+import { Send } from "../views/send";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
@@ -129,10 +130,10 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
                   <td>
                     <details>
                       <summary class="small" style="white-space:nowrap">編輯</summary>
-                      <form method="post" action={`/categories/${k.code}`} style="min-width:260px;margin-top:8px">
+                      <Send to={`/categories/${k.code}`} style="min-width:260px;margin-top:8px">
                         <CoaFields id={`cat-${k.code}`} e={editOf(k)} active={{ locked: locked && !!k.active }} narrow />
                         <button type="submit">儲存</button>
-                      </form>
+                      </Send>
                     </details>
                   </td>
                 </tr>

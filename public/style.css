@@ -157,7 +157,10 @@ dl.kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; margin: 
 .receipt img, .receipt .file { display: flex; align-items: center; justify-content: center; width: 100%; height: 120px; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); font-weight: 600; }
 .receipt .small { overflow-wrap: anywhere; } .receipt button { padding: 2px 10px; font-size: 12px; margin-top: 4px; }
 .pager { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
-#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--err-bg); color: var(--err); border: 1px solid var(--err-line); padding: 10px 16px; border-radius: 8px; max-width: 90vw; display: none; z-index: 10; }
+/* Why a form was refused, or that it got no answer (src/views/send.tsx) */
+.reason { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--err-bg); color: var(--err); border: 1px solid var(--err-line); font-size: 13px; font-weight: 400; line-height: 1.5; text-align: left; white-space: pre-line; overflow-wrap: anywhere; max-width: 76ch; }
+.modal-head + .reason { margin: 12px 16px 0; max-width: none; }
+.composer .reason, .settings-save .reason { margin: 0 0 8px; max-width: none; }
 .htmx-request button { opacity: .5; }
 
 /* ---- 總覽：三欄 ---- */
@@ -219,9 +222,9 @@ dialog.modal form { display: flex; flex-direction: column; max-height: calc(100v
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line-soft); }
 .modal-head h2 { margin: 0; font-size: 17px; }
 .modal-x { padding: 2px 10px; font-size: 18px; line-height: 1; }
-.modal-error { margin: 12px 16px 0; padding: 8px 10px; border-radius: 8px; background: var(--err-bg); color: var(--err); border: 1px solid var(--err-line); font-size: 13px; }
 .modal-body { padding: 12px 16px; overflow-y: auto; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--line-soft); }
+.modal-also { order: -1; margin-right: auto; }
 
 @media (max-width: 1100px) {
   .cols3, .cols2 { grid-template-columns: 1fr; }
@@ -340,7 +343,7 @@ a.chip:hover { filter: brightness(.95); text-decoration: none; }
 .setting-control { flex: 0 1 300px; min-width: 0; }
 .setting-control input[type=text], .setting-control input[type=date], .setting-control input[type=number], .setting-control select, .setting-control textarea { width: 100%; }
 .setting.check label { cursor: pointer; }
-.settings-save { display: flex; justify-content: flex-end; position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
+.settings-save { display: flex; flex-direction: column; align-items: flex-end; position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
 
 /* AI 指令：the recent conversations on the start page */
 .chat-wrap.start { display: block; }

@@ -14,6 +14,7 @@ import { presetRange, reportLink } from "../reports/period";
 import { buildReport, type Report } from "../reports/report";
 import { loadStatus, syncSummary, type LedgerStatus } from "../status";
 import { activeSync, getSyncRequest, startSync, syncProgress, type SyncProgress } from "../sync-workflow";
+import { Send } from "../views/send";
 import { AlertLink, BalanceChip, DueChip, SyncStatus } from "../views/status";
 import { Money, OpenDialog, PageHead, Tiles } from "../views/ui";
 import { recentWebhookActivity } from "../webhook-delivery";
@@ -115,7 +116,7 @@ export const OverviewView: FC<Overview> = (o) => {
     <>
       <PageHead title="總覽" sub={`${from} – ${to}（本月至今）`}>
         <OpenDialog target="dlg-txn" ghost>＋ 新增交易</OpenDialog>
-        <button hx-post="/sync" hx-target="#sync-status" hx-swap="outerHTML" hx-disabled-elt="this" hx-indicator="#sync-status">立刻同步</button>
+        <Send to="/sync" replace="#sync-status"><button type="submit">立刻同步</button></Send>
       </PageHead>
       <NewTxnDialog {...newTxn} />
 
@@ -129,9 +130,9 @@ export const OverviewView: FC<Overview> = (o) => {
               </div>
               {isDeadlineAlert(a.kind) && a.ref ? (
                 // A 提醒事項's 警示 is marked done on the 提醒事項 itself, or it would be back tomorrow
-                <button class="ghost" hx-post={`/deadlines/${a.ref}/done`} hx-target={`#al-${a.id}`} hx-swap="outerHTML">標記完成</button>
+                <Send to={`/deadlines/${a.ref}/done`} replace={`#al-${a.id}`}><input type="hidden" name="from" value="overview" /><button class="ghost" type="submit">標記完成</button></Send>
               ) : (
-                <button class="ghost" hx-post={`/alerts/${a.id}/resolve`} hx-target={`#al-${a.id}`} hx-swap="outerHTML">已處理</button>
+                <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`}><button class="ghost" type="submit">已處理</button></Send>
               )}
             </div>
           ))}

@@ -8,6 +8,7 @@ import type { Env } from "../env";
 import { bizDate, fmtDollars } from "../lib/util";
 import { SETTING_FIELDS as F, getSettings, saveSettings, settingsFromForm, type Settings } from "../settings";
 import { sendStatusEmail } from "../status-email";
+import { Reason, Send } from "../views/send";
 import { PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
@@ -46,7 +47,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
   <>
     <PageHead title="設定" sub="改完按「儲存」；每一項改動都會記在紀錄頁。" />
     <Tabs label="設定的段落" items={SECTIONS.map(([id, name]): [string, string, boolean] => [`#${id}`, name, false])} />
-    <form method="post" action="/settings" class="settings">
+    <Send to="/settings" class="settings">
       <section class="panel settings-group" id="settings-company"><h2>公司</h2><p class="small muted">顯示在畫面上的名稱，和算報稅期限用的日期。</p>
         <Setting label={F.company_name.label} id="settings-company_name" help="顯示在側邊欄左上角，空白就顯示 Ledger Book"><input id="settings-company_name" type="text" name="company_name" value={s.company_name} {...F.company_name.input} placeholder="例如 Example LLC" aria-describedby="settings-company_name-help" /></Setting>
         <Setting label={F.theme.label} id="settings-theme">
@@ -98,14 +99,14 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
           <label><input type="checkbox" name="backup_email" value="1" checked={s.backup_email} /> 每週寄一次資料庫備份（這週最新的每日備份，整個帳本的壓縮檔；太大寄不出去時改寄說明，檔案留在 R2）</label>
         </div>
       </section>
-      <div class="settings-save"><button type="submit">儲存</button></div>
-    </form>
+      <div class="settings-save"><Reason /><button type="submit">儲存</button></div>
+    </Send>
     <h2>狀態信</h2>
     <div class="panel">
       {mail ? (
         <div class="row">
           <span class="grow small">寄給 {mail.to}（寄件人 {mail.from}），每天排程跑完後寄。</span>
-          <button class="ghost" hx-post="/settings/test-email" hx-target="#test-email" hx-swap="innerHTML" hx-disabled-elt="this">寄一封測試信</button>
+          <Send to="/settings/test-email" into="#test-email"><button class="ghost" type="submit">寄一封測試信</button></Send>
         </div>
       ) : (
         <p class="small muted">還沒設定寄信，設定方式見 docs/deployment.md 的「Mail」。</p>

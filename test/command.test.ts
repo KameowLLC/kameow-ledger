@@ -367,9 +367,14 @@ describe("AI 指令頁", () => {
     const loc = res.headers.get("HX-Redirect")!;
     const turn = (await one<{ id: string }>("SELECT id FROM command_turns"))!.id;
     const page = await html(loc);
-    expect(page).toContain(`hx-get="/command/turns/${turn}" hx-trigger="load delay:1500ms"`);
+    expect(page).toContain(`hx-get="/command/turns/${turn}" hx-trigger="load delay:1500ms, every 10s"`);
     expect(page).toContain("可以離開這一頁");
-    expect(await (await send(loc, scripted().agent, { text: "還有" })).text()).toContain("上一則還在回答");
+    // Refused as any form is: the reason alone, with a status that says so, and the message box keeps what is in it
+    const early = await send(loc, scripted().agent, { text: "還有" });
+    expect(early.ok).toBe(false);
+    expect(early.headers.get("Content-Type")).toMatch(/^text\/plain/);
+    expect(await early.text()).toContain("上一則還在回答");
+    expect((await send(loc, scripted().agent, { text: " " })).status).toBe(400);
     await runTurn(db(), env.BUCKET, scripted({ answer: "**三月**花了 $0" }).agent, { id: turn, attempt: wf.created[0].id }, { today: TODAY });
     const done = await (await get(`/command/turns/${turn}`)).text();
     expect(done).toContain("<strong>三月</strong>花了 $0");

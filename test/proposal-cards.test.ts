@@ -79,7 +79,7 @@ describe("提案 cards", () => {
     expect(html).toContain("調整原因（月份已關帳，會在今天記一對調整）");
     expect(html).toContain('<span class="chip warn">注意</span>月份已關帳');
     expect(html).toContain('<button type="submit">確認修改</button>');
-    expect(html).toContain('hx-post="/command/proposals/x1/dismiss"');
+    expect(html).toContain('formaction="/command/proposals/x1/dismiss" formnovalidate');
 
     const r = EVERY.reminder_category;
     const change = await render(row(r), { kind: "reminder_category", data: r, warnings: [], deadline: null, would: "類別從「續約」改成「報稅」" });

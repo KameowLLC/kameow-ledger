@@ -179,7 +179,7 @@ transactionsRoutes.post("/transactions", async (c) => {
 });
 
 // A row's 分類 list: answers the row as it is after the change
-transactionsRoutes.patch("/transactions/:id", async (c) => {
+transactionsRoutes.post("/transactions/:id/category", async (c) => {
   const b = await c.req.parseBody();
   await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined });
   const [row, cats] = await Promise.all([getTxnRow(c.env.DB, c.req.param("id")), getCategories(c.env.DB)]);

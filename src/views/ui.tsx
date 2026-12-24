@@ -6,6 +6,7 @@ import type { TxnRowData } from "../ledger/query";
 import { txnActions, type Txn } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
 import { fmtMoney } from "../lib/util";
+import { Reason, SEND_TEXTS, Send } from "./send";
 
 // 線條圖示（24×24、stroke = currentColor）
 const ICONS: Record<string, string> = {
@@ -71,7 +72,7 @@ export const Layout: FC<{ title: string; path: string; company?: string; theme?:
         <script src="/htmx.min.js" defer></script>
         <script src="/app.js" defer></script>
       </head>
-      <body>
+      <body {...SEND_TEXTS}>
         <div class="shell">
           <aside class="side">
             <div class="side-in">
@@ -98,7 +99,6 @@ export const Layout: FC<{ title: string; path: string; company?: string; theme?:
           </aside>
           <main>{children}</main>
         </div>
-        <div id="toast" role="alert"></div>
       </body>
     </html>
   );
@@ -122,24 +122,25 @@ export const OpenDialog: FC<{ target: string; ghost?: boolean; children?: Child 
 );
 
 /**
- * 彈出視窗（新增、請 AI 重新分類）。表單用 htmx 送出：成功時伺服器的轉址變成整頁跳轉，失敗時錯誤顯示在視窗裡，填的內容不會不見。
- * open = true 時載入頁面就打開（例如從別頁的「新增」連結過來）。
+ * A dialog with a form in it (新增, 編輯規則, 請 AI 重新分類), sent as any other (Send: `action`, `replace`); why it was
+ * refused stands under its title. `open`: it opens with the page (a 「新增」 link on another page). `also`: a button
+ * beside its own, at the foot's other end (刪除這條規則).
  */
-export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, children }) => (
+export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; also?: Child; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, also, children }) => (
   <dialog id={id} class="modal" aria-labelledby={`${id}-title`} data-autoopen={open ? "1" : undefined}>
-    {/* replace：成功時用回應換掉頁面上的這個元素（例如待確認的卡片），不轉址 */}
-    <form method="post" action={action} hx-post={action} hx-target={replace} hx-swap={replace ? "outerHTML" : "none"} hx-disabled-elt="find button[type=submit]">
+    <Send to={action} replace={replace}>
       <div class="modal-head">
         <h2 id={`${id}-title`}>{title}</h2>
         <button type="button" class="ghost modal-x" data-close aria-label="關閉">×</button>
       </div>
-      <div class="modal-error" role="alert" hidden></div>
+      <Reason />
       <div class="modal-body">{children}</div>
       <div class="modal-foot">
         <button type="button" class="ghost" data-close>取消</button>
         <button type="submit">{submit}</button>
+        {also && <div class="modal-also">{also}</div>}
       </div>
-    </form>
+    </Send>
   </dialog>
 );
 
@@ -201,7 +202,9 @@ export const TxnRow: FC<{ t: TxnRowData; cats: Category[] }> = ({ t, cats }) => 
     </td>
     <td>
       {txnActions(t).edit ? (
-        <CategorySelect cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "hx-patch": `/transactions/${t.id}`, "hx-target": `#t-${t.id}`, "hx-swap": "outerHTML", "aria-label": "分類" }} />
+        <Send to={`/transactions/${t.id}/category`} replace={`#t-${t.id}`} on="change">
+          <CategorySelect id={`t-${t.id}-category`} cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "aria-label": "分類" }} />
+        </Send>
       ) : (
         <span class="small">
           {t.category_code} {cats.find((c) => c.code === t.category_code)?.name}

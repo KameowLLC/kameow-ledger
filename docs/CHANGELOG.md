@@ -31,6 +31,9 @@ All notable changes to this project are documented here. The format follows
 - A form that is refused names every field that is wrong, in the page's words.
 - A 會計科目 whose 排序 is left empty is listed after the ones the system comes
   with, not first.
+- Every form says in place why it was refused, and keeps what was filled in. Only
+  the dialogs did; the others led to an empty page with the reason. A 關帳 that is
+  refused gives its reasons under its button.
 
 ### Fixed
 
@@ -75,3 +78,12 @@ All notable changes to this project are documented here. The format follows
   the ticked 規則 box were saved as 0.
 - The 說明 of a 新增交易 (500 characters) and the reason for 解除關帳 (300) are
   limited by the server too, not only by the page.
+- A form that gets no answer (the connection is gone, the sign-in has expired)
+  says so and can be sent again. It did nothing. Pressing twice sends once.
+- A 分類 picked in the 交易 list that is refused or gets no answer goes back to the
+  saved one. The list kept showing the one that was not saved.
+- 新增科目 on the 會計科目 page closes its dialog and shows the new 會計科目. The
+  dialog stayed open, as if nothing had been saved.
+- An AI command message that is refused keeps its text and its files.
+- The progress of 立刻同步 and of an AI command's answer goes on after a read of it
+  that failed. 重新整理 at its end reloads the page it is on, not 總覽.

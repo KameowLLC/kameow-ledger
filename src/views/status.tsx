@@ -23,11 +23,11 @@ const ProgressRow = ({ label, p }: { label: string; p: ProgressLine | null }) =>
   );
 
 /**
- * The progress of a background sync. While it runs it reads itself again every 2 seconds; with nothing running it is
- * hidden (pressing 立刻同步 shows 「同步中…」).
+ * The progress of a background sync. While it runs it reads itself again after 2 seconds, and every 10 while a read gets
+ * no answer; with nothing running it is hidden (pressing 立刻同步 shows 「同步中…」).
  */
 export const SyncStatus = ({ p }: { p?: SyncProgress | null }) => {
-  const attrs = p?.running ? { "hx-get": `/sync/${p.id}`, "hx-trigger": "load delay:2s", "hx-target": "this", "hx-swap": "outerHTML" } : {};
+  const attrs = p?.running ? { "hx-get": `/sync/${p.id}`, "hx-trigger": "load delay:2s, every 10s", "hx-target": "this", "hx-swap": "outerHTML" } : {};
   return (
     <div id="sync-status" class={`sync-status small muted${p ? "" : " idle"}`} aria-live="polite" {...attrs}>
       <span class="busy">同步中…</span>
@@ -37,7 +37,8 @@ export const SyncStatus = ({ p }: { p?: SyncProgress | null }) => {
           <ProgressRow label="同步" p={p.sync} />
           <ProgressRow label="AI 分類" p={p.ai} />
           {p.failed != null && <div class="prog-err">背景同步失敗：{p.failed}</div>}
-          {p.finished && <div>{p.finished}<a href="/">重新整理</a></div>}
+          {/* An empty address is the page it stands on (總覽, 對帳) */}
+          {p.finished && <div>{p.finished}<a href="">重新整理</a></div>}
         </>
       )}
     </div>

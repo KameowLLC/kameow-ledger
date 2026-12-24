@@ -7,6 +7,7 @@ import { str } from "../lib/form";
 import { fmtDollars } from "../lib/util";
 import { RULE_CONDITIONS, describeConditions, describeRule, ruleChoices, sameValue, type Choice, type Condition, type ConditionKey, type RuleChoices } from "../rule-conditions";
 import { GL_RULE_PRIORITY, RULE_FIELDS, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, toggleRule, type ActiveRules, type Rule, type RuleInput } from "../rules";
+import { Send, SendButton } from "../views/send";
 import { CategorySelect, Dialog, Field, OpenDialog, PageHead } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
@@ -107,14 +108,15 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
                   <td>
                     <div class="row" style="flex-wrap:nowrap">
                       <OpenDialog target={`dlg-rule-${r.id}`} ghost>編輯</OpenDialog>
-                      <form method="post" action={`/rules/${r.id}/toggle`}><button class="ghost" type="submit">{r.active ? "停用" : "啟用"}</button></form>
+                      <Send to={`/rules/${r.id}/toggle`}><button class="ghost" type="submit">{r.active ? "停用" : "啟用"}</button></Send>
                     </div>
-                    <Dialog id={`dlg-rule-${r.id}`} title="編輯規則" action={`/rules/${r.id}`} submit="儲存">
+                    <Dialog
+                      id={`dlg-rule-${r.id}`} title="編輯規則" action={`/rules/${r.id}`} submit="儲存"
+                      also={<SendButton to={`/rules/${r.id}/delete`} class="danger" confirm={`確定刪除「${describeRule(r, opts)}」這條規則？已經分好的交易不會變。`}>刪除這條規則</SendButton>}
+                    >
                       <RuleFields cats={cats} opts={opts} r={r} id={`rule-${r.id}`} />
                       {isGlMapping(r) && <p class="small muted">這條是 GL code 對照：加上其他條件就變成一般規則，下方對照表的這個 GL code 會改成「不對照」。</p>}
-                      <p class="small muted">已命中 {r.hit_count} 次。改完會重新套用到還沒確認的交易；已經確認的交易不會變。</p>
-                      <button type="button" class="danger" hx-post={`/rules/${r.id}/delete`} hx-confirm={`確定刪除「${describeRule(r, opts)}」這條規則？已經分好的交易不會變。`}>刪除這條規則</button>
-                    </Dialog>
+                      <p class="small muted">已命中 {r.hit_count} 次。改完會重新套用到還沒確認的交易；已經確認的交易不會變。</p>                    </Dialog>
                   </td>
                 </tr>
               );
@@ -140,14 +142,16 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
                   <td>{g.value}</td>
                   <td class="num">{g.n} 筆</td>
                   <td>
-                    <form method="post" action="/rules/gl" class="row" style="flex-wrap:nowrap">
+                    <Send to="/rules/gl">
                       <input type="hidden" name="gl_code" value={g.value} />
-                      <select name="category_code" aria-label={`${g.value} 對照的科目`}>
-                        <option value="">不對照</option>
-                        {choices.map((k) => <option value={k.code} selected={cur?.category_code === k.code}>{k.code} {k.name}</option>)}
-                      </select>
-                      <button class="ghost" type="submit">儲存</button>
-                    </form>
+                      <div class="row" style="flex-wrap:nowrap">
+                        <select name="category_code" aria-label={`${g.value} 對照的科目`}>
+                          <option value="">不對照</option>
+                          {choices.map((k) => <option value={k.code} selected={cur?.category_code === k.code}>{k.code} {k.name}</option>)}
+                        </select>
+                        <button class="ghost" type="submit">儲存</button>
+                      </div>
+                    </Send>
                   </td>
                 </tr>
               );

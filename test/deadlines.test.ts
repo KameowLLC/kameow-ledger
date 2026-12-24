@@ -282,9 +282,10 @@ describe("網頁", () => {
     expect(home).toContain(`hx-post="/deadlines/${d.id}/done"`);
     expect(home).toContain("近期提醒事項");
 
-    const done = await post(`/deadlines/${d.id}/done`, {}, { headers: { "HX-Request": "true" } });
-    expect(done.status).toBe(200);
-    expect(await done.text()).toBe("");
+    // From 總覽 an empty answer removes the 警示; from the 提醒事項 page the page itself comes back
+    const done = await post(`/deadlines/${d.id}/done`, { from: "overview" }, { headers: { "HX-Request": "true" } });
+    expect([done.status, done.headers.get("HX-Redirect"), await done.text()]).toEqual([200, null, ""]);
+    expect((await post(`/deadlines/${d.id}/done`)).headers.get("Location")).toBe("/deadlines");
     expect((await getDeadline(db(), d.id))!.done_at).not.toBeNull();
     expect(await html("/")).not.toContain(`hx-post="/deadlines/${d.id}/done"`);
     expect(await html("/deadlines")).toContain("已完成");

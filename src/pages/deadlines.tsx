@@ -13,6 +13,7 @@ import { getSettings, type Settings } from "../settings";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
 import { listSubscriptions } from "../reports/subscriptions";
+import { Send } from "../views/send";
 import { DueChip } from "../views/status";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
@@ -58,6 +59,15 @@ export async function loadDeadlinesPage(db: D1Database, today: string, view: Dea
 }
 
 const catLabel = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ?? c;
+
+/** The 類別 of a 提醒事項 the owner added, in its row: picking another sends at once, and the answer takes its place. */
+const CategoryPick: FC<{ id: string; category: string }> = ({ id, category }) => (
+  <Send id={`dl-${id}`} to={`/deadlines/${id}/category`} replace={`#dl-${id}`} on="change">
+    <select id={`dl-${id}-category`} name="category" aria-label={F.category.label} style="min-width:90px">
+      {CATEGORIES.map((k) => <option value={k} selected={category === k}>{catLabel(k)}</option>)}
+    </select>
+  </Send>
+);
 
 /**
  * A new 提醒事項's fields, as `deadlineFromForm` reads them: the 新增提醒事項 dialog's and the AI 指令's 新增提醒事項
@@ -144,9 +154,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                 </td>
                 <td>
                   {d.kind === "custom" ? (
-                    <select name="category" aria-label="類別" hx-post={`/deadlines/${d.id}/category`} hx-trigger="change" hx-swap="none" style="min-width:90px">
-                      {CATEGORIES.map((k) => <option value={k} selected={d.category === k}>{catLabel(k)}</option>)}
-                    </select>
+                    <CategoryPick id={d.id} category={d.category} />
                   ) : (
                     <span class="small">{catLabel(d.category)}</span>
                   )}
@@ -155,12 +163,12 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                 <td><DueChip due={d.due} /></td>
                 <td>
                   <div class="row">
-                    <form method="post" action={`/deadlines/${d.id}/done`}><button type="submit">完成</button></form>
+                    <Send to={`/deadlines/${d.id}/done`}><button type="submit">完成</button></Send>
                     {d.kind === "form_5472" && !d.extended && (
-                      <form method="post" action={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">已申請延期</button></form>
+                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">已申請延期</button></Send>
                     )}
                     {d.kind === "custom" && (
-                      <form method="post" action={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">刪除</button></form>
+                      <Send to={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">刪除</button></Send>
                     )}
                   </div>
                 </td>
@@ -183,7 +191,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                     <td>{d.title}</td>
                     <td>{d.due_date}</td>
                     <td>{bizDate(d.done_at!)}</td>
-                    <td><form method="post" action={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">改回未完成</button></form></td>
+                    <td><Send to={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">改回未完成</button></Send></td>
                   </tr>
                 ))}
               </tbody>
@@ -211,15 +219,18 @@ deadlinesRoutes.post("/deadlines", async (c) => {
   return c.redirect(`/deadlines?category=${v.category}`, 303);
 });
 
+// A row's 類別 list: answers the list as it is after the change
 deadlinesRoutes.post("/deadlines/:id/category", async (c) => {
-  await setDeadlineCategory(c.env.DB, c.req.param("id"), str((await c.req.parseBody()).category));
-  return c.body("");
+  const id = c.req.param("id");
+  const category = str((await c.req.parseBody()).category);
+  await setDeadlineCategory(c.env.DB, id, category);
+  return c.html(<CategoryPick id={id} category={category} />);
 });
 
-// 總覽's 標記完成 sends this through htmx: an empty answer removes the 警示 there
+// From this page, or from the 警示 on 總覽 (標記完成), which an empty answer removes
 deadlinesRoutes.post("/deadlines/:id/done", async (c) => {
   await completeDeadline(c.env.DB, c.req.param("id"), bizDate());
-  return c.req.header("HX-Request") ? c.body("") : c.redirect("/deadlines", 303);
+  return str((await c.req.parseBody()).from) === "overview" ? c.body("") : c.redirect("/deadlines", 303);
 });
 deadlinesRoutes.post("/deadlines/:id/reopen", async (c) => {
   await reopenDeadline(c.env.DB, c.req.param("id"), bizDate());

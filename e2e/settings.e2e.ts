@@ -1,16 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/**
- * Presses the 設定 form's 儲存 and waits until the page it redirects to has loaded: the form answers 303, so the setting
- * is written once that answer arrives, and a reload while the redirect is still loading can find no page to reload.
- */
+/** Presses the 設定 form's 儲存 and waits until the page has loaded again, which it does once the settings are saved. */
 async function save(page: Page) {
-  const saved = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/settings");
-  const back = page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/settings");
+  const loaded = page.waitForEvent("load");
   await page.locator('form[action="/settings"]').getByRole("button", { name: "儲存", exact: true }).click();
-  expect((await saved).status()).toBe(303);
-  await back;
-  await page.waitForLoadState();
+  await loaded;
 }
 
 test("設定 offers Claude or OpenAI as the primary AI, for the AI 指令 too, and the choice survives a reload", async ({ page }) => {

@@ -63,7 +63,7 @@ export interface AccountListing<E, P> {
 /** An account to import, before it is read. `what` is what a failure says was being read, in the ledger's names. */
 export interface AccountToImport<E, P> {
   what: string;
-  open(): Promise<AccountListing<E, P>>;
+  open: () => Promise<AccountListing<E, P>>;
 }
 
 export interface ImportResult {

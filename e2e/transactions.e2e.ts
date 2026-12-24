@@ -113,7 +113,7 @@ test("a 收據 upload is all or nothing: when the second of two files is refused
   // The accepted file alone is stored
   await receipts.locator('input[name="file"]').setInputFiles([pdf]);
   await receipts.getByRole("button", { name: "上傳" }).click();
-  await expect(page).toHaveURL(`${txnUrl}#receipts`);
+  await expect(page).toHaveURL(/\?#receipts$/);
   await expect(receipts.getByRole("link", { name: "invoice.pdf" })).toBeVisible();
   await expect(receipts.getByText("還沒有收據。")).toHaveCount(0);
 });
