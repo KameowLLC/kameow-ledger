@@ -1,5 +1,8 @@
 // The Worker's configuration. Every hostname and ID here is an example: an installation's own are in its private
-// repository, and deploy/deploy.mjs merges them over this file (docs/deployment.md).
+// repository, and deploy/deploy.mjs merges them over this file (docs/deployment.md). It also fills in what follows from
+// them, for production and staging alike:
+//   vars.D1_DATABASE_ID   the database_id of DB: the daily backup exports it
+//   vars.SITE_URL         the first custom domain in routes: the links in mails
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ledger",
@@ -41,14 +44,11 @@
     // Cloudflare Access：例如 yourteam.cloudflareaccess.com 與應用程式的 AUD
     "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
     "ACCESS_AUD": "",
-    // 每日備份用：帳號 ID 與 D1 資料庫 ID
+    // For the daily backup
     "CF_ACCOUNT_ID": "",
-    "D1_DATABASE_ID": "",
     // 每日狀態信（選用）：寄件人要在已啟用 Email Service 的網域上。收件人（你自己的信箱）是 secret STATUS_EMAIL_TO，
     // 不寫在這裡，信箱才不會進 git
-    "STATUS_EMAIL_FROM": "",
-    // 網站網址（狀態信裡的連結）
-    "SITE_URL": "https://ledger.example.com"
+    "STATUS_EMAIL_FROM": ""
   },
   // The API keys are secrets of the Worker: deploy/template/secrets.example lists them
 
@@ -85,9 +85,7 @@
         "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
         "ACCESS_AUD": "",
         "CF_ACCOUNT_ID": "",
-        "D1_DATABASE_ID": "",
-        "STATUS_EMAIL_FROM": "ledger-staging@example.com",
-        "SITE_URL": "https://ledger-staging.example.com"
+        "STATUS_EMAIL_FROM": "ledger-staging@example.com"
       }
     }
   }

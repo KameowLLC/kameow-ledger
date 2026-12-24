@@ -12,10 +12,16 @@ import { exampleLeft, merge, parse } from "./deploy.mjs";
 const HERE = fileURLToPath(new URL("../", import.meta.url));
 const base = parse(readFileSync(`${HERE}wrangler.jsonc`, "utf8"));
 const template = readFileSync(`${HERE}deploy/template/wrangler.jsonc`, "utf8");
-const filledIn = template
-  .replaceAll(/REPLACE_WITH_\w+/g, "11111111-2222-3333-4444-555555555555")
-  .replaceAll("example.com", "books.test")
-  .replaceAll("yourteam", "myteam");
+const ID = "11111111-2222-3333-4444-555555555555";
+const OTHER_ID = "99999999-8888-7777-6666-555555555555";
+const filledIn = template.replaceAll(/REPLACE_WITH_\w+/g, ID).replaceAll("example.com", "books.test").replaceAll("yourteam", "myteam");
+
+const TARGETS = ["production", "staging"];
+/** What wrangler gets for `target` when the private file states `own` for it */
+const settings = (target, own) => {
+  const { env, ...production } = merge(base, target === "staging" ? { env: { staging: own } } : own);
+  return target === "staging" ? env.staging : production;
+};
 
 test("the settings are read with comments, trailing commas and slashes in strings", () => {
   const text = '// a "comment"\n{ "url": "https://books.test/a", /* and\nanother */ "list": [1, 2,], "quote": "\\"//", }';
@@ -24,17 +30,18 @@ test("the settings are read with comments, trailing commas and slashes in string
 
 test("a setting takes the place of the one in the code; everything else stays", () => {
   const own = {
-    routes: [{ pattern: "books.test", custom_domain: true }],
+    triggers: { crons: ["0 9 * * *"] },
     workflows: [{ binding: "COMMAND", name: "books-command" }],
-    vars: { SITE_URL: "https://books.test" },
+    vars: { BUSINESS_TZ: "America/New_York" },
     env: { staging: { send_email: [], vars: { AI_MODEL: "other" } } },
   };
-  const { staging } = base.env;
+  const unchanged = merge(base, {});
+  const { staging } = unchanged.env;
   assert.deepEqual(merge(base, own), {
-    ...base,
-    routes: own.routes,
+    ...unchanged,
+    triggers: own.triggers,
     workflows: base.workflows.map((w) => (w.binding === "COMMAND" ? { ...w, name: "books-command" } : w)),
-    vars: { ...base.vars, SITE_URL: "https://books.test" },
+    vars: { ...unchanged.vars, BUSINESS_TZ: "America/New_York" },
     env: { staging: { ...staging, send_email: [], vars: { ...staging.vars, AI_MODEL: "other" } } },
   });
 });
@@ -43,6 +50,43 @@ test("a binding the code does not have is refused", () => {
   assert.throws(() => merge(base, { env: { staging: { r2_buckets: [{ binding: "BUKET" }] } } }), {
     message: "env.staging.r2_buckets: app/wrangler.jsonc has no binding BUKET",
   });
+});
+
+const own = {
+  routes: [{ pattern: "books.test/old/*", zone_name: "books.test" }, { pattern: "ledger.books.test", custom_domain: true }],
+  d1_databases: [{ binding: "DB", database_id: ID }],
+};
+
+test("the backup exports the database the Worker uses, and mails link to the site's address: neither is written twice", () => {
+  for (const { vars } of [base, base.env.staging, parse(template), parse(template).env.staging])
+    assert.deepEqual([vars.D1_DATABASE_ID, vars.SITE_URL], [undefined, undefined]);
+  for (const target of TARGETS) {
+    const { vars } = settings(target, own);
+    assert.deepEqual([vars.D1_DATABASE_ID, vars.SITE_URL], [ID, "https://ledger.books.test"]);
+  }
+});
+
+test("a file from before, which states them too, passes while they agree", () => {
+  for (const target of TARGETS)
+    for (const vars of [{ D1_DATABASE_ID: ID, SITE_URL: "https://ledger.books.test/" }, { D1_DATABASE_ID: "", SITE_URL: "" }])
+      assert.deepEqual(settings(target, { ...own, vars }), settings(target, own));
+});
+
+test("and is refused when they do not, without showing the IDs", () => {
+  for (const target of TARGETS) {
+    assert.throws(() => settings(target, { ...own, vars: { D1_DATABASE_ID: OTHER_ID } }), {
+      message: `${target}: D1_DATABASE_ID and database_id differ. Check database_id, then delete D1_DATABASE_ID: it is taken from there.`,
+    });
+    for (const SITE_URL of ["https://old.test", "https://books.test/ledger.books.test", "ledger.books.test"])
+      assert.throws(() => settings(target, { ...own, vars: { SITE_URL } }), {
+        message: `${target}: SITE_URL and routes differ. Check routes, then delete SITE_URL: it is taken from there.`,
+      });
+  }
+});
+
+test("a site without a custom domain states its own address", () => {
+  const vars = { SITE_URL: "https://books.test/ledger" };
+  for (const target of TARGETS) assert.equal(settings(target, { routes: ["books.test/ledger/*"], vars }).vars.SITE_URL, vars.SITE_URL);
 });
 
 test("the template asks for every value that wrangler.jsonc only gives an example of", () => {
@@ -158,14 +202,17 @@ test("a failed step stops the deployment", () => {
 });
 
 test("nothing runs while a setting is missing or wrong", () => {
-  const refused = (settings, message) => {
-    writeFileSync(join(ledger, "wrangler.jsonc"), settings);
+  const refused = (text, message) => {
+    writeFileSync(join(ledger, "wrangler.jsonc"), text);
     const { status, output } = sh("./deploy.sh staging");
     assert.deepEqual([status, calls()], [1, []]);
     assert.match(output, message);
+    assert.doesNotMatch(output, new RegExp(`${ID}|${OTHER_ID}`));
   };
   refused(template, /The staging settings still have an example value: ledger-staging\.example\.com/);
   refused(filledIn.replace('"BUCKET"', '"BUKET"'), /r2_buckets: app\/wrangler\.jsonc has no binding BUKET/);
+  // After a restore into a new database, in a file from before
+  refused(filledIn.replace('"vars": {', `"vars": { "D1_DATABASE_ID": "${OTHER_ID}",`), /Not deployed\. wrangler\.jsonc: production: D1_DATABASE_ID and database_id differ\./);
   refused(filledIn.replace("{", ""), /Not deployed\. wrangler\.jsonc: /);
   rmSync(join(ledger, "wrangler.jsonc"));
   assert.match(sh("./deploy.sh staging").output, /wrangler\.jsonc is missing/);

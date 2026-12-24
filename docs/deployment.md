@@ -53,13 +53,15 @@ in your private repository.
 
    | Setting | Value |
    | --- | --- |
-   | `routes`, `SITE_URL` | Your hostname. Its domain must be in the same Cloudflare account |
-   | `database_id`, `D1_DATABASE_ID` | The ID `d1 create` printed |
+   | `routes` | Your hostname. Its domain must be in the same Cloudflare account |
+   | `database_id` | The ID `d1 create` printed |
    | `CF_ACCOUNT_ID` | Your Cloudflare account ID |
    | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | See [Sign-in](#sign-in) |
 
    You can set any other value of `app/wrangler.jsonc` as well, such as
-   `AI_MODEL` under `vars`.
+   `AI_MODEL` under `vars`. You never set a value twice: mails link to the
+   hostname in `routes`, and the daily backup exports the database in
+   `database_id`.
 
 4. Copy `secrets.example` to `.secrets.production` and fill in the keys. git
    ignores the copy.
@@ -249,7 +251,8 @@ Optional. See [Usage](usage.md#mail) for what is sent.
   npx wrangler d1 execute <new database> --remote --file=backup.sql
   ```
 
-  Then put its ID in your `wrangler.jsonc` and deploy.
+  Then put its ID in your `wrangler.jsonc` as `database_id`, and deploy. The
+  daily backup follows it.
 
 - **R2 is gone too**: use the attachment of the latest weekly backup mail.
 - **A deleted receipt**: 紀錄 shows its path under `receipts-deleted/`. Download

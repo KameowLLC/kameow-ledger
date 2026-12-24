@@ -8,11 +8,9 @@
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-backups" }],
   // "send_email": [{ "name": "EMAIL" }], // mail, with STATUS_EMAIL_FROM below
   "vars": {
-    "SITE_URL": "https://ledger.example.com",
     "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
     "ACCESS_AUD": "",
     "CF_ACCOUNT_ID": "",
-    "D1_DATABASE_ID": "REPLACE_WITH_D1_DATABASE_ID",
     "STATUS_EMAIL_FROM": ""
   },
 
@@ -26,11 +24,9 @@
       ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-staging-backups" }],
       "vars": {
-        "SITE_URL": "https://ledger-staging.example.com",
         "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
         "ACCESS_AUD": "",
         "CF_ACCOUNT_ID": "",
-        "D1_DATABASE_ID": "",
         "STATUS_EMAIL_FROM": ""
       }
     }

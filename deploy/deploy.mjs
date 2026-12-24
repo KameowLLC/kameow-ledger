@@ -3,8 +3,8 @@
 //
 //   node app/deploy/deploy.mjs staging | production
 //
-// The private wrangler.jsonc has the shape of the one here and holds only the values that differ. Merged, the two are
-// app/wrangler.deploy.json, which wrangler reads. See docs/deployment.md.
+// The private wrangler.jsonc has the shape of the one here and holds only the values that differ. Merged, with what follows
+// from them filled in, the two are app/wrangler.deploy.json, which wrangler reads. See docs/deployment.md.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -23,17 +23,39 @@ export const parse = (text) =>
   );
 
 /** `own` over `base`: objects key by key, bindings by their name; any other list or value is replaced. */
-export function merge(base, own, path = "") {
+function over(base, own, path = "") {
   if (Array.isArray(own)) {
     if (!own[0]?.binding) return own;
     const unknown = own.find((item) => !base?.some((b) => b.binding === item.binding));
     if (unknown) throw new Error(`${path}: app/wrangler.jsonc has no binding ${unknown.binding}`);
-    return base.map((b) => merge(b, own.find((item) => item.binding === b.binding) ?? {}, path));
+    return base.map((b) => over(b, own.find((item) => item.binding === b.binding) ?? {}, path));
   }
   if (own === null || typeof own !== "object") return own;
   const merged = { ...base };
-  for (const [key, value] of Object.entries(own)) merged[key] = merge(base?.[key], value, path ? `${path}.${key}` : key);
+  for (const [key, value] of Object.entries(own)) merged[key] = over(base?.[key], value, path ? `${path}.${key}` : key);
   return merged;
+}
+
+const host = (url) => (URL.canParse(url) ? new URL(url).host : undefined);
+
+/**
+ * The settings of `target` with the vars that follow from them: the database the backup exports is the one the Worker
+ * uses, and mails link to the site's address. A file from before may state the two as well, but not differently.
+ */
+function complete(target, settings) {
+  const { vars } = settings;
+  const id = settings.d1_databases.find((d) => d.binding === "DB").database_id;
+  const domain = settings.routes.find((route) => route.custom_domain)?.pattern;
+  const differ = (name, from) => new Error(`${target}: ${name} and ${from} differ. Check ${from}, then delete ${name}: it is taken from there.`);
+  if (vars.D1_DATABASE_ID && vars.D1_DATABASE_ID !== id) throw differ("D1_DATABASE_ID", "database_id");
+  if (vars.SITE_URL && domain && host(vars.SITE_URL) !== host(`https://${domain}`)) throw differ("SITE_URL", "routes");
+  return { ...settings, vars: { ...vars, D1_DATABASE_ID: id, ...(domain && { SITE_URL: `https://${domain}` }) } };
+}
+
+/** The settings of an installation: its own over those here, completed for production and staging. */
+export function merge(base, own) {
+  const { env, ...production } = over(base, own);
+  return { ...complete("production", production), env: { ...env, staging: complete("staging", env.staging) } };
 }
 
 /** The first example value left in the settings of `target`, if any. */
