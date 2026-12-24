@@ -35,13 +35,16 @@ read `daily_balances`.
   `STRIPE_ACCOUNTS`. No later sync can bring its balance, so it would keep every month from closing for good. The sync
   marks it 停用 and raises a 警示 once (`account_gone`), with the balance it was left at. It does so only when every
   account the source listed could be opened: one that could not may be any of the ledger's.
-- One closed at Mercury and still listed is read to its end once more first (added 2026-12-25): what was moved out of it
-  last came after the last sync, and its other side would never find its pair. Mercury's documentation says neither
-  whether a closed account stays in the list nor what a 404 means there, so a kind of account the ledger has in use and
-  Mercury gives no list of (404, or no bank account at all) is a failed sync that names the account for 7 days, and gone
-  after that. A page of a listing that answers 404 is a failure too, not its end.
-- What a source said is kept with when it said it: a run that ends after one that began later puts back neither an older
-  balance nor an older list of accounts.
+- One closed at Mercury and still listed is read once more first, from its beginning (added 2026-12-25): what was moved
+  out of it last came after the last sync, and its other side would never find its pair. Its balance is not compared after
+  that, so this reading is the last to show what a day's run cannot see. What is still 處理中 then, or was changed while
+  its month was closed, every later sync asks for by its id.
+- Mercury's documentation says neither whether a closed account stays in the list nor what a 404 means there. So a kind of
+  account the ledger has in use and Mercury gives no list of (404, or no bank account at all) is a failed sync that names
+  the account, until 7 days after its last balance; then it is gone. A page of a listing that answers 404 is a failure
+  too, not its end, except for a closed account, which has no more to give.
+- What a source said is kept with when it was asked: a run that ends after one that began later puts back neither an
+  older balance nor an older list of accounts.
 - An account whose 帳上餘額 differs from the bank's balance blocks the close, and the reason names both amounts and when
   the bank reported its balance. While it differs, every sync reads the account's listing from its beginning (added
   2026-12-25): what a day's run cannot see (a 交易 skipped because one above it left the listing, an older one changed)

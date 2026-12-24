@@ -12,20 +12,21 @@
 //   That a page has nothing new does not mean that what is below it is in the ledger: a run that failed after it, a
 //   webhook or another run at the same time may have recorded that page and nothing else.
 // Two runs at once (the daily one and 立刻同步) read an account each on its own, and every entry is recorded once. What
-// they write of the accounts goes by when the source said it, not by which run ends last.
+// they write of the accounts goes by when the source was asked, not by which answer came or which run ends last.
 //
 // An entry can still be missed: one above it left the listing between two runs of an import, it came in below what a day's
 // run reads, or its change was kept out by a month closed then. The balance shows it: while the 帳上餘額 disagrees with
-// the source's, an account's listing is read again from its beginning.
+// the source's, an account's listing is read again from its beginning. So is, once, that of an account closed at the source.
 //
-// Which accounts are in use is kept here too (`active`, accountsListed): those the source lists.
+// Which accounts are in use is kept here too (`active`, accountsListed): those the source lists. One that is not can still
+// have 交易 the ledger waits for (AccountTxns.unlisted), which are asked for as before.
 import { alertOpen, conditionEnded, eventHappened, eventSettled, openAlerts } from "../alerts";
 import { loadContext, type ClassifyContext } from "../classify/engine";
 import { PartialFailure } from "../job-runs";
 import { bookBalanceSql, readToBalanceSql } from "../ledger/accounts";
 import { lockedPeriods } from "../ledger/periods";
 import { sourceTxnsByExternalId, type SourceTxn, type Txn, type UpsertResult } from "../ledger/write";
-import { fmtMoney, nowIso } from "../lib/util";
+import { fmtMoney } from "../lib/util";
 import type { WebhookOutcome } from "../webhook-delivery";
 import type { SourceStats } from "./round";
 
@@ -49,8 +50,18 @@ export interface RecordAt {
   keptOut: Set<string>;
 }
 
-/** One account of a source and its listing of 交易. E: an entry of the listing. P: where a page starts, kept as JSON. */
-export interface AccountListing<E, P> {
+/** The 交易 of one account of a source, one by one. E: what the source gives of one, an entry of its listing. */
+export interface AccountTxns<E> {
+  /** The external ids an entry is recorded under */
+  externalIds(e: E): string[];
+  /** Records an entry. `known`: the 交易 the ledger already has under its external ids */
+  record(e: E, known: Map<string, Txn>, at: RecordAt): Promise<RecordOutcome[]>;
+  /** What the ledger waits for of the account and its listing did not show (`seen`: the external ids it did) */
+  unlisted?(seen: ReadonlySet<string>): AsyncIterable<E>;
+}
+
+/** One account of a source and its listing of 交易. P: where a page starts, kept as JSON. */
+export interface AccountListing<E, P> extends AccountTxns<E> {
   /** Its row in money_accounts: made when first seen, its name and balance kept up to date */
   account: {
     id: string;
@@ -60,7 +71,7 @@ export interface AccountListing<E, P> {
     external_id: string;
     /** The day the source opened it. Its 期初餘額 is 0: every 交易 from then on is imported */
     opening_date: string;
-    /** The balance the source reports, and when it did */
+    /** The balance the source reports, and when it was asked for: it is at least as new */
     balance_cents: number;
     balance_at: string;
   };
@@ -69,20 +80,24 @@ export interface AccountListing<E, P> {
   page(at: P): Promise<{ entries: E[]; next: P | null }>;
   /** The listing gives the newest first, not the oldest */
   newestFirst: boolean;
-  /** The external ids an entry is recorded under */
-  externalIds(e: E): string[];
-  /** Records an entry. `known`: the 交易 the ledger already has under its external ids */
-  record(e: E, known: Map<string, Txn>, at: RecordAt): Promise<RecordOutcome[]>;
-  /** What is recorded once the listing has been read, although it did not show it (`seen`: the external ids it did) */
-  unlisted?(seen: ReadonlySet<string>): AsyncIterable<E>;
 }
 
 /** An account to import, before it is read. `what` is what a failure says was being read, in the ledger's names. */
 export interface AccountToImport<E, P> {
   what: string;
   open: () => Promise<AccountListing<E, P>>;
-  /** Closed at the source: in use until it has been read to its end once more */
+  /** Closed at the source: in use until it has been read once more, from its beginning to its end */
   closed?: boolean;
+}
+
+export interface ImportOpts<E> {
+  today: string;
+  /** How many 交易 the run may write */
+  budget: number;
+  /** When the source was asked for its accounts */
+  askedAt: string;
+  /** The accounts the ledger has that are not read: only what it waits for of them is asked for. `what` as above */
+  notRead?: { what: string; txns: AccountTxns<E> }[];
 }
 
 export interface ImportResult {
@@ -126,7 +141,8 @@ async function saveAccount<E, P>(db: D1Database, a: AccountListing<E, P>["accoun
  * The accounts the source has in use (ledger ids, each with when it reported the balance), as a list read `at` says; no
  * other when `complete`. One it no longer has is 停用: nothing brings its balance up to date any more, so 餘額核對 and
  * 關帳 leave it out, and a 警示 says once what it was left at. The 警示 comes first: a run that ends before the rest leaves it
- * to the next one. One listed again is back in use. What a later list has said of an account since stands.
+ * to the next one. One listed again is back in use. What a later list has said of an account since stands: `source_balance_at`
+ * is when the source was last heard of it, the list that no longer had it included.
  */
 export async function accountsListed(db: D1Database, source: SourceTxn["source"], listed: ReadonlyMap<string, string>, at: string, complete = true): Promise<void> {
   const { results } = await db
@@ -151,17 +167,16 @@ export async function accountsListed(db: D1Database, source: SourceTxn["source"]
       await eventHappened(db, "account_gone", a.id,
         `${source === "stripe" ? "Stripe" : "Mercury"} 已經沒有帳戶「${a.name}」：系統把它停用，不再同步和核對餘額，也不會再擋關帳。帳上餘額停在 ${fmtMoney(a.book_cents)}${last}。${unread}${unpaid}`);
     }
-    await db.prepare("UPDATE money_accounts SET active = ? WHERE id = ? AND COALESCE(source_balance_at, '') <= ?").bind(inUse ? 1 : 0, a.id, asOf).run();
+    await db.prepare("UPDATE money_accounts SET active = ?1, source_balance_at = ?2 WHERE id = ?3 AND COALESCE(source_balance_at, '') <= ?2").bind(inUse ? 1 : 0, asOf, a.id).run();
   }
 }
 
 /**
- * Imports the source's accounts, all it lists, in order. `budget`: how many 交易 the run may write, checked before each
- * entry (an entry is recorded whole, so one that makes two 交易 may go one over). An account it did not read to the end,
- * because the writes ran out or its reading failed, is counted in `pending_accounts` and gone on with in the next run.
+ * Imports the source's accounts, all it lists, in order. The `budget` is checked before each entry (an entry is recorded
+ * whole, so one that makes two 交易 may go one over). An account it did not read to the end, because the writes ran out or
+ * its reading failed, is counted in `pending_accounts` and gone on with in the next run.
  */
-export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["source"], accounts: AccountToImport<E, P>[], opts: { today: string; budget: number }): Promise<ImportResult> {
-  const began = nowIso();
+export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["source"], accounts: AccountToImport<E, P>[], opts: ImportOpts<E>): Promise<ImportResult> {
   const keptOut = new Set((await openAlerts(db, { kinds: ["locked_change"], limit: 1000 })).map((a) => a.ref!));
   const at: RecordAt = { ctx: await loadContext(db), today: opts.today, locked: await lockedPeriods(db), keptOut };
   const stats: SourceStats = { accounts: 0, seen: 0, inserted: 0, updated: 0, blocked: 0, more: false, pending_accounts: 0 };
@@ -170,8 +185,10 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
   let opened = 0;
   let budget = opts.budget;
 
+  const inLedger = (a: AccountTxns<E>, entries: E[]) => sourceTxnsByExternalId(db, source, entries.flatMap((e) => a.externalIds(e)));
+
   /** Records an entry; whether it wrote anything. */
-  async function record(a: AccountListing<E, P>, e: E, known: Map<string, Txn>): Promise<boolean> {
+  async function record(a: AccountTxns<E>, e: E, known: Map<string, Txn>): Promise<boolean> {
     const outcomes = await a.record(e, known, at);
     for (const o of outcomes) {
       if (o === "inserted") stats.inserted++;
@@ -182,14 +199,25 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
     return outcomes.some(wrote);
   }
 
+  /** Records what the ledger waits for of an account, one by one. False when the writes ran out first. */
+  async function importUnlisted(a: AccountTxns<E>, seen: ReadonlySet<string>): Promise<boolean> {
+    for await (const e of a.unlisted?.(seen) ?? []) {
+      if (budget <= 0) return false;
+      await record(a, e, await inLedger(a, [e]));
+    }
+    return true;
+  }
+
   /** Reads an account's listing to its end. False when the writes ran out first: the next run goes on from there. */
-  async function importAccount(a: AccountListing<E, P>): Promise<boolean> {
+  async function importAccount(a: AccountListing<E, P>, closed: boolean): Promise<boolean> {
     const { id, balance_at } = a.account;
     const row = await saveAccount(db, a.account);
-    const inLedger = (entries: E[]) => sourceTxnsByExternalId(db, source, entries.flatMap((e) => a.externalIds(e)));
-    // Something is missing or has changed out of a day's reach: from the beginning, as if it had never been read
-    const from = (await alertOpen(db, "balance_mismatch", id)) ? { ...row, last_synced_at: null, read_to: null } : row;
-    let position: Position<P> = row.sync_position ? savedPosition(row.sync_position) : { page: a.first(from), downTo: from.read_to };
+    // From the beginning, as if it had never been read: something is missing or has changed out of a day's reach, or it
+    // is read for the last time
+    const from = closed || (await alertOpen(db, "balance_mismatch", id)) ? { ...row, last_synced_at: null, read_to: null } : row;
+    const beginning = (): Position<P> => ({ page: a.first(from), downTo: from.read_to });
+    let resumed = row.sync_position !== null && !closed;
+    let position = resumed ? savedPosition<P>(row.sync_position!) : beginning();
     /** Keeps how far this run got, unless one that began after it has read the account to its end meanwhile */
     const keep = (columns: string, ...binds: (string | null)[]) =>
       db.prepare(`UPDATE money_accounts SET ${columns} WHERE id = ? AND COALESCE(last_synced_at, '') <= ?`).bind(...binds, id, balance_at).run();
@@ -198,16 +226,28 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
       await keep("sync_position = ?", JSON.stringify(position));
       return false;
     };
-    let resumed = row.sync_position !== null;
+    /** The page to read is the one an earlier run stopped at */
+    let atSaved = resumed;
     /** The entry to read down to has been seen */
     let reached = false;
     const seen = new Set<string>();
 
     while (true) {
       if (budget <= 0) return cutShort();
-      const { entries, next } = await a.page(position.page);
+      const read = await a.page(position.page).catch((error: unknown) => {
+        if (!atSaved) throw error;
+      });
+      if (!read) {
+        // The source may not go on from there any more (the card's listing goes on after a 交易, which Mercury may no
+        // longer have). When it does not answer at all, neither does this, and the position stays for the next run.
+        position = beginning();
+        resumed = atSaved = false;
+        continue;
+      }
+      atSaved = false;
+      const { entries, next } = read;
       if (a.newestFirst && entries.length) position.newest ??= a.externalIds(entries[0])[0];
-      const known = await inLedger(entries);
+      const known = await inLedger(a, entries);
       let news = false;
       for (const e of entries) {
         if (budget <= 0) return cutShort();
@@ -229,10 +269,7 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
       resumed = false;
       reached = false;
     }
-    for await (const e of a.unlisted?.(seen) ?? []) {
-      if (budget <= 0) return cutShort();
-      await record(a, e, await inLedger([e]));
-    }
+    if (!(await importUnlisted(a, seen))) return cutShort();
     await keep("last_synced_at = ?, read_to = ?, sync_position = NULL", balance_at, position.newest ?? null);
     return true;
   }
@@ -244,7 +281,7 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
       inUse.set(listing.account.id, listing.account.balance_at);
       stats.accounts++;
       stats.pending_accounts++;
-      if (!(await importAccount(listing))) continue;
+      if (!(await importAccount(listing, !!closed))) continue;
       stats.pending_accounts--;
       if (closed) inUse.delete(listing.account.id);
     } catch (error) {
@@ -253,7 +290,14 @@ export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["so
   }
   stats.more = stats.pending_accounts > 0;
   // An account that did not open may be any of those the ledger has
-  await accountsListed(db, source, inUse, began, opened === accounts.length);
+  await accountsListed(db, source, inUse, opts.askedAt, opened === accounts.length);
+  for (const { what, txns } of opts.notRead ?? []) {
+    try {
+      await importUnlisted(txns, new Set());
+    } catch (error) {
+      failed.push({ what, error });
+    }
+  }
   return { stats, failed, ctx: at.ctx };
 }
 

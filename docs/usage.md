@@ -92,9 +92,10 @@ beginning, so one that was missed comes in by itself.
 An account that is no longer there (closed at Mercury, or taken out of
 `STRIPE_ACCOUNTS`) is marked 已停用, and a 警示 says what balance it was left at. It
 is not synced or compared any more, and does not keep a month from closing. One
-closed at Mercury is read once more first. When Mercury lists no account of a
-kind at all (no card, say), the sync fails for 7 days, naming the account, before
-it counts as gone.
+closed at Mercury is read once more first, and a 交易 still 處理中 by then comes in
+when Mercury posts it. When Mercury lists no bank account at all, or answers that
+it has no list of cards or of Treasury, the sync fails and names the account;
+7 days after its last balance it counts as gone.
 
 Closing stores the month's 交易 and profit and loss as CSV in R2, under
 `archives/YYYY-MM/`. December also stores the whole year and the owner

@@ -126,7 +126,7 @@ export async function syncStripe(db: D1Database, raw: string | undefined, connec
   const imported = await importAccounts(db, "stripe", accounts.map((config) => ({
     what: ` Stripe 帳戶「${config.name}」`,
     open: () => stripeListing(db, connect(config), config, opts.pageSize ?? STRIPE_PAGE, currency),
-  })), { today: opts.today ?? bizDate(), budget: opts.budget ?? MAX_WRITES_PER_RUN });
+  })), { today: opts.today ?? bizDate(), budget: opts.budget ?? MAX_WRITES_PER_RUN, askedAt: nowIso() });
   await conditionChecked(db, "stripe_currency", currency);
   if (imported.stats.accounts) await stripeTxnsRecorded(db, imported.ctx, imported.stats.inserted);
   return importReport(imported, imported.stats);
@@ -138,6 +138,7 @@ export async function syncStripe(db: D1Database, raw: string | undefined, connec
  * USD balance; one in another currency goes to `currency`.
  */
 async function stripeListing(db: D1Database, source: StripeSource, config: StripeAccountConfig, pageSize: number, currency: Map<string, string | null>): Promise<AccountListing<StripeBalanceTxnRecord, StripePosition>> {
+  const askedAt = nowIso();
   const info = await source.account();
   const balance = await source.balance();
   const id = stripeLedgerId(info.id);
@@ -148,7 +149,7 @@ async function stripeListing(db: D1Database, source: StripeSource, config: Strip
       : null,
   );
   return {
-    account: { id, name: config.name, subtype: "stripe", source: "stripe", external_id: info.id, opening_date: bizDate(info.createdAt), balance_cents: balance.cents, balance_at: nowIso() },
+    account: { id, name: config.name, subtype: "stripe", source: "stripe", external_id: info.id, opening_date: bizDate(info.createdAt), balance_cents: balance.cents, balance_at: askedAt },
     first: () => ({}),
     page: (at) => source.page(at, pageSize),
     newestFirst: true,

@@ -133,7 +133,7 @@ async function bookDay(t: SourceTxn, at: SourceWrite): Promise<{ date: string; l
   return { date: late ? at.today : t.date, late };
 }
 const lateArrival = (db: D1Database, id: string, t: SourceTxn, today: string) =>
-  eventHappened(db, "late_arrival", id, `交易 ${t.payee_raw ?? ""} ${fmtMoney(t.amount_cents)} 的原始日期 ${t.date} 所在月份已關帳，改記在 ${today}。`);
+  eventHappened(db, "late_arrival", id, `交易 ${t.payee_raw || "（無對象）"} ${fmtMoney(t.amount_cents)} 的原始日期 ${t.date} 所在月份已關帳，改記在 ${today}。`);
 
 /** A 交易 the ledger did not have; null, with nothing written, when it has it by now, or its month was closed since. */
 async function insertSourceTxn(db: D1Database, t: SourceTxn, at: SourceWrite): Promise<UpsertResult | null> {
@@ -192,6 +192,8 @@ async function adjustmentsOf(db: D1Database, id: string): Promise<{ rows: number
 async function changeSourceTxn(db: D1Database, t: SourceTxn, existing: Txn, at: SourceWrite): Promise<UpsertResult | null> {
   const { id } = existing;
   const wasPosted = existing.status === "posted";
+  // An answer from before it was posted: the webhook recorded it between the sync's page and here
+  if (wasPosted && t.status === "pending") return { id, outcome: "unchanged", becamePosted: false };
   const changedMoney = existing.amount_cents !== t.amount_cents || existing.status !== t.status;
   /** The source says what the books have: a change of its a closed month kept out before is not asked for any more */
   const unchanged = async (): Promise<UpsertResult> => {
@@ -201,7 +203,7 @@ async function changeSourceTxn(db: D1Database, t: SourceTxn, existing: Txn, at: 
   if (wasPosted && (await at.isLocked(existing.txn_date))) {
     if (!changedMoney) return unchanged();
     await eventHappened(db, "locked_change", id,
-      `來源想修改已關帳的交易（${existing.txn_date} ${existing.payee_raw ?? ""}）：金額 ${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，狀態 ${STATUS_LABEL[existing.status]} → ${STATUS_LABEL[t.status]}。沒有寫入；請解除關帳後重新同步。`);
+      `來源想修改已關帳的交易（${existing.txn_date} ${existing.payee_raw || "（無對象）"}）：金額 ${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，狀態 ${STATUS_LABEL[existing.status]} → ${STATUS_LABEL[t.status]}。沒有寫入；請解除關帳後重新同步。`);
     return { id, outcome: "blocked", becamePosted: false };
   }
 

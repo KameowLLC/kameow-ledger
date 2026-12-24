@@ -277,24 +277,27 @@ export const usesSandbox = (env: Pick<Env, "MERCURY_API_BASE">): boolean => /san
 /** Mercury's API with the token in MERCURY_API_TOKEN, at MERCURY_API_BASE when set (staging: the sandbox). */
 export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BASE">, f: typeof fetch = fetch): MercurySource {
   /**
-   * GET a path; null when Mercury answers 404. A failure gives only the status: the path holds Mercury's ids, and the
-   * sync says what was being read, in the ledger's names.
+   * GET a path; null when Mercury answers 404, or another of `none`. A failure gives only the status: the path holds
+   * Mercury's ids, and the sync says what was being read, in the ledger's names.
    */
-  async function get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T | null> {
+  async function get<T>(path: string, query: Record<string, string | number | undefined> = {}, none = [404]): Promise<T | null> {
     if (!env.MERCURY_API_TOKEN) throw new Error("沒有設定 MERCURY_API_TOKEN");
     const base = (env.MERCURY_API_BASE?.trim() || MERCURY_API).replace(/\/+$/, "");
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) q.set(k, String(v));
     const qs = q.toString();
     const res = await f(`${base}${path}${qs ? `?${qs}` : ""}`, { headers: { Authorization: `Bearer ${env.MERCURY_API_TOKEN}`, Accept: "application/json" } });
-    if (res.status === 404) return null;
+    if (none.includes(res.status)) return null;
     if (!res.ok) throw new Error(`Mercury API 回應 ${res.status}`);
     return (await res.json()) as T;
   }
   const notFound = () => new Error("Mercury API 回應 404");
-  /** A page of the account's listing; null once a closed account has none any more */
+  /**
+   * A page of the account's listing; null once a closed account has none any more. Mercury's documentation does not say how
+   * it refuses one: taken for a failure, it would keep every month from closing for good.
+   */
   async function listing<T>(account: SourceAccount, path: string, query: Parameters<typeof get>[1]): Promise<T | null> {
-    const body = await get<T>(path, query);
+    const body = await get<T>(path, query, account.closed ? [400, 403, 404, 410] : undefined);
     if (!body && !account.closed) throw notFound();
     return body;
   }

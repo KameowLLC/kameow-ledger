@@ -79,6 +79,26 @@ describe("a 交易 changed between the sync reading it and writing it", () => {
   });
 });
 
+it("the 警示 of a closed month name a 交易 that has no payee as the pages do", async () => {
+  const t = src({ amount_cents: -4900, payee_raw: null, external_id: "x1" });
+  await upsertSourceTxn(db(), t);
+  await lock("2026-03");
+  await upsertSourceTxn(db(), { ...t, amount_cents: -5900 });
+  await upsertSourceTxn(db(), src({ amount_cents: -1200, payee_raw: null, external_id: "x2" }), { today: "2026-04-05" });
+  const says = async (kind: string) => (await one<{ message: string }>("SELECT message FROM alerts WHERE kind = ?", kind))!.message;
+  expect(await says("locked_change")).toMatch(/^來源想修改已關帳的交易（2026-03-10 （無對象））：金額/);
+  expect(await says("late_arrival")).toMatch(/^交易 （無對象） -\$12\.00 的原始日期 2026-03-10 /);
+});
+
+it("an answer from before a 交易 was posted, which still says 處理中, does not take it out of the books", async () => {
+  const pending = src({ amount_cents: -4900, external_id: "x1", status: "pending" });
+  const { id } = await upsertSourceTxn(db(), pending);
+  // The webhook recorded it between the sync's page and the sync's write
+  await upsertSourceTxn(db(), src({ amount_cents: -5100, external_id: "x1" }));
+  expect(await upsertSourceTxn(db(), pending)).toEqual({ id, outcome: "unchanged", becamePosted: false });
+  expect(await getTxn(db(), id)).toMatchObject({ status: "posted", amount_cents: -5100 });
+});
+
 describe("the source changes the amount of a 交易 that passed on its own (自動)", () => {
   it("it goes to 待確認: what passed was the amount it had", async () => {
     const t = src({ amount_cents: -4900 });

@@ -9,7 +9,7 @@ import { conditionChecked, eventHappened, openAlerts } from "../alerts";
 import { openPeriodSql } from "../ledger/periods";
 import { addDays, bizDate, fmtMoney, normalizeDay, nowIso } from "../lib/util";
 import { startAt, type MercuryEntry, type MercurySource, type Position, type SourceAccount, type TreasuryTxn } from "./mercury-source";
-import { eventOutcome, importAccounts, importReport, type AccountListing } from "./import";
+import { eventOutcome, importAccounts, importReport, type AccountListing, type AccountTxns } from "./import";
 import { MAX_WRITES_PER_RUN, type SourceStats } from "./round";
 import type { WebhookOutcome } from "../webhook-delivery";
 
@@ -91,7 +91,7 @@ function treasuryAmountMessage(m: TreasuryTxn | null): string | null {
     : null;
 }
 
-/** For how long an account whose kind Mercury gives no list of is a failure, before it is taken for gone (停用) */
+/** How many days after its last balance an account whose kind Mercury gives no list of is taken for gone (停用); a failure until then */
 const NOT_LISTED_DAYS = 7;
 
 /**
@@ -100,30 +100,35 @@ const NOT_LISTED_DAYS = 7;
  * this run may write (the round gives what Stripe left of MAX_WRITES_PER_RUN, src/sync/round.ts).
  *
  * An account closed at Mercury is read once more if the ledger has it in use: what was moved out of it last came after
- * the last sync. One in use whose kind Mercury gives no list of is a failure that names it, for NOT_LISTED_DAYS.
+ * the last sync. What the ledger still waits for of an account it does not read (處理中 when it was closed) is asked for in
+ * every run. One in use whose kind Mercury gives no list of is a failure that names it, until NOT_LISTED_DAYS after its last
+ * balance.
  */
 export async function syncMercury(db: D1Database, mercury: MercurySource, today = bizDate(), budget = MAX_WRITES_PER_RUN): Promise<SyncStats> {
+  const askedAt = nowIso();
   const { accounts, notListed } = await mercury.accounts();
-  const run: MercuryRun = { balanceAt: nowIso(), voidedMissing: 0, amountChecks: new Map() };
-  const { results: inUse } = await db
-    .prepare("SELECT id, name, subtype, source_balance_at AS reported FROM money_accounts WHERE source = 'mercury' AND active = 1 ORDER BY name")
-    .all<{ id: string; name: string; subtype: SourceAccount["type"]; reported: string | null }>();
+  const run: MercuryRun = { balanceAt: askedAt, voidedMissing: 0, amountChecks: new Map() };
+  const { results: had } = await db
+    .prepare("SELECT id, name, subtype, active, source_balance_at AS reported FROM money_accounts WHERE source = 'mercury' ORDER BY name")
+    .all<{ id: string; name: string; subtype: SourceAccount["type"]; active: number; reported: string | null }>();
+  const inUse = had.filter((b) => b.active);
   const toRead = accounts.filter((a) => !a.closed || inUse.some((b) => b.id === ledgerId(a.id)));
-  const missing = inUse.filter((b) => notListed.includes(b.subtype) && b.reported && bizDate(b.reported) > addDays(bizDate(run.balanceAt), -NOT_LISTED_DAYS));
+  const missing = inUse.filter((b) => notListed.includes(b.subtype) && b.reported && bizDate(b.reported) > addDays(bizDate(askedAt), -NOT_LISTED_DAYS));
+  const notRead = had.filter((b) => !toRead.some((a) => ledgerId(a.id) === b.id));
   const imported = await importAccounts<MercuryEntry, Position>(db, "mercury", [
     ...toRead.map((a) => {
       const name = accountName(a, toRead);
       return { what: ` ${name || "銀行帳戶"} 的交易`, closed: a.closed, open: async () => mercuryListing(db, mercury, a, name, run) };
     }),
     ...missing.map((b) => ({ what: ` ${b.name} `, open: async () => { throw new Error("Mercury 沒有列出這種帳戶"); } })),
-  ], { today, budget });
+  ], { today, budget, askedAt, notRead: notRead.map((b) => ({ what: ` ${b.name} 的交易`, txns: mercuryTxns(db, mercury, b, run) })) });
   await conditionChecked(db, "treasury_amount_check", run.amountChecks);
   return importReport(imported, { ...imported.stats, voided_missing: run.voidedMissing });
 }
 
 /** What one run of the sync shares between its accounts */
 interface MercuryRun {
-  /** When Mercury reported the accounts' balances */
+  /** When Mercury was asked for the accounts' balances */
   balanceAt: string;
   /** Pending 交易 Mercury no longer has, voided */
   voidedMissing: number;
@@ -131,20 +136,10 @@ interface MercuryRun {
   amountChecks: Map<string, string | null>;
 }
 
-/** A Mercury account's listing, as the import reads it. */
-function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount, name: string, run: MercuryRun): AccountListing<MercuryEntry, Position> {
-  const account: LedgerAccount = { id: ledgerId(a.id), subtype: a.type };
-  const treasury = a.type === "treasury";
+/** The 交易 of a Mercury account, as the import records them. */
+function mercuryTxns(db: D1Database, mercury: MercurySource, account: LedgerAccount, run: MercuryRun): AccountTxns<MercuryEntry> {
+  const treasury = account.subtype === "treasury";
   return {
-    account: { ...account, name, source: "mercury", external_id: a.id, opening_date: bizDate(a.createdAt), balance_cents: a.balanceCents, balance_at: run.balanceAt },
-    // From 7 days before the last sync; an account never read to the end, from HISTORY_LOOKBACK_DAYS before it was opened
-    first: (row) => startAt(row.last_synced_at ? addDays(bizDate(row.last_synced_at), -7) : addDays(row.opening_date, -HISTORY_LOOKBACK_DAYS)),
-    async page(at) {
-      const page = await mercury.page(a, at);
-      for (const c of page.amountCheck ?? []) run.amountChecks.set(c.external_id, treasuryAmountMessage(c.mismatch));
-      return page;
-    },
-    newestFirst: treasury,
     externalIds: (e) => [e.txn.external_id],
     async record(e, known, { ctx, ...at }) {
       const existing = known.get(e.txn.external_id) ?? null;
@@ -153,6 +148,23 @@ function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount
     },
     // Treasury has no pending 交易
     ...(treasury ? {} : { unlisted: (seen) => unlistedTxns(db, mercury, account.id, seen, () => run.voidedMissing++) }),
+  };
+}
+
+/** A Mercury account's listing, as the import reads it. */
+function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount, name: string, run: MercuryRun): AccountListing<MercuryEntry, Position> {
+  const account: LedgerAccount = { id: ledgerId(a.id), subtype: a.type };
+  return {
+    ...mercuryTxns(db, mercury, account, run),
+    account: { ...account, name, source: "mercury", external_id: a.id, opening_date: bizDate(a.createdAt), balance_cents: a.balanceCents, balance_at: run.balanceAt },
+    // From 7 days before the last sync; an account never read to the end, from HISTORY_LOOKBACK_DAYS before it was opened
+    first: (row) => startAt(row.last_synced_at ? addDays(bizDate(row.last_synced_at), -7) : addDays(row.opening_date, -HISTORY_LOOKBACK_DAYS)),
+    async page(at) {
+      const page = await mercury.page(a, at);
+      for (const c of page.amountCheck ?? []) run.amountChecks.set(c.external_id, treasuryAmountMessage(c.mismatch));
+      return page;
+    },
+    newestFirst: a.type === "treasury",
   };
 }
 

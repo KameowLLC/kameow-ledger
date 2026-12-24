@@ -139,7 +139,7 @@ function levelMessage(d: Deadline, level: Level): string {
   return level === "deadline_overdue"
     ? `${d.title}：到期日 ${d.due_date} 已經過了。辦完後到提醒事項頁標記完成。`
     : level === "deadline_urgent"
-      ? `${d.title}：到期日 ${d.due_date}，剩不到 ${URGENT_DAYS} 天。`
+      ? `${d.title}：到期日 ${d.due_date}，剩 ${URGENT_DAYS} 天以內。`
       : `${d.title}：到期日 ${d.due_date}，快到了。`;
 }
 

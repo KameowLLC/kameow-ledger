@@ -80,6 +80,11 @@ describe("每日檢查", () => {
     expect(a[0].message).toContain("已經過了");
   });
 
+  it("the 警示 of one due in exactly 7 days does not say there are fewer left", async () => {
+    const id = await addCustomDeadline(db(), { title: "網域續約", due_date: "2026-03-27", note: null, repeat_months: 0 }, "2026-03-20");
+    expect(await openAlerts(id)).toMatchObject([{ kind: "deadline_urgent", message: "網域續約：到期日 2026-03-27，剩 7 天以內。" }]);
+  });
+
   it("提醒天數可以調整", async () => {
     await setSetting(db(), "formation_date", "2024-05-20");
     await setSetting(db(), "reminder_days", 60);

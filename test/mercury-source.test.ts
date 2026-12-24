@@ -71,6 +71,9 @@ describe("Mercury 的 API（httpMercury）", () => {
     for (const a of [A1, C1, T1]) {
       await expect(httpMercury(ENV, m.f).page(a, startAt("2026-03-01"))).rejects.toThrow(/^Mercury API 回應 404$/);
       expect(await httpMercury(ENV, m.f).page({ ...a, closed: true }, startAt("2026-03-01"))).toMatchObject({ entries: [], next: null });
+      // However it refuses a closed one; not when it is the token, the pace, or Mercury itself
+      for (const status of [400, 403, 410]) expect(await httpMercury(ENV, api(() => status).f).page({ ...a, closed: true }, startAt("2026-03-01"))).toMatchObject({ entries: [], next: null });
+      for (const status of [401, 429, 500]) await expect(httpMercury(ENV, api(() => status).f).page({ ...a, closed: true }, startAt("2026-03-01"))).rejects.toThrow(`Mercury API 回應 ${status}`);
     }
   });
 
