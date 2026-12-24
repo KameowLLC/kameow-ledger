@@ -9,7 +9,7 @@
 // Deposits nothing has filed yet (待分類, or only an AI suggestion) are the 分類 engine's (fileWaitingDeposits).
 // Which deposit matches which payout is src/classify/stripe-deposit.ts; this file is what follows once Stripe 交易 are
 // recorded, by the sync or the webhook (stripeTxnsRecorded).
-import { eventHappened, eventOpen, openAlerts, resolveAlertById } from "../alerts";
+import { alertOpen, eventHappened, openAlerts, resolveAlertById } from "../alerts";
 import { INTERNAL_TRANSFER, UNCATEGORIZED } from "../category-roles";
 import { classifyDeterministic, type ClassifyContext } from "../classify/engine";
 import { awaitsFiling, awaitsFilingSql, isStripeDeposit, maybeStripeDepositSql, payoutsForDeposit } from "../classify/stripe-deposit";
@@ -109,5 +109,5 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
 /** The 調整 proposed for a deposit (its 警示 is open and nothing has moved it to 8000 yet); null when there is none. */
 export async function stripeDepositProposal(db: D1Database, t: Pick<Deposit, "id" | "effective_category_code">): Promise<{ code: string; reason: string } | null> {
   if (t.effective_category_code === INTERNAL_TRANSFER) return null;
-  return (await eventOpen(db, "stripe_deposit_adjust", t.id)) ? { code: INTERNAL_TRANSFER, reason: STRIPE_DEPOSIT_REASON } : null;
+  return (await alertOpen(db, "stripe_deposit_adjust", t.id)) ? { code: INTERNAL_TRANSFER, reason: STRIPE_DEPOSIT_REASON } : null;
 }

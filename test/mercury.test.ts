@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { runJob, runSync } from "../src/jobs";
+import { runSync } from "../src/jobs";
 import { runSyncRound, startSync, syncProgress } from "../src/sync-workflow";
 import { syncMercury } from "../src/sync/mercury";
 import { httpMercury, memoryMercury, type MercurySource, type MercuryTxn, type TreasuryTxn } from "../src/sync/mercury-source";
@@ -277,19 +277,6 @@ describe("Mercury 同步", () => {
     expect(r.ai.stats).toMatchObject({ classified: 20, remaining: 5 });
     await runSync(E, { mercury: m, ai: fakeAi({ classifier }), aiBatches: 10 });
     expect(calls).toEqual([20, 5]);
-  });
-
-  it("中途被中斷、一直停在 running 的紀錄，下次同一項工作開始時改成失敗", async () => {
-    const old = new Date(Date.now() - 20 * 60_000).toISOString();
-    const recent = new Date(Date.now() - 60_000).toISOString();
-    await db().prepare("INSERT INTO sync_runs (id, job, started_at, status) VALUES ('old', 'ai_classify', ?, 'running'), ('recent', 'ai_classify', ?, 'running'), ('other', 'mercury_sync', ?, 'running')").bind(old, recent, old).run();
-    await runJob(db(), "ai_classify", async () => ({ classified: 0, failed: 0, remaining: 0 }));
-    const rows = await db().prepare("SELECT id, status, error FROM sync_runs WHERE id IN ('old', 'recent', 'other') ORDER BY id").all<{ id: string; status: string; error: string | null }>();
-    expect(rows.results).toEqual([
-      { id: "old", status: "failed", error: expect.stringContaining("中斷") },
-      { id: "other", status: "running", error: null }, // 別的工作不動
-      { id: "recent", status: "running", error: null }, // 可能還在跑，不動
-    ]);
   });
 
   it("已關帳月份的晚到交易照樣寫入，餘額仍然一致", async () => {

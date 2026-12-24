@@ -12,7 +12,7 @@
 // or been retried, a late write from the old attempt misses. Its failure is the one exception: it lands while the
 // attempt still holds the row, even quiet, so a step that ran out of time after the quiet limit is recorded with its
 // reason (it cannot bring a run back, only end it). The time is passed in.
-// Scheduled jobs (sync_runs) keep their own rule in job-runs.ts.
+// Jobs (sync_runs) have a simpler rule of the same kind, on when they started: seenRun in job-runs.ts.
 import type { WorkflowStep } from "cloudflare:workers";
 import { ulid } from "./lib/util";
 

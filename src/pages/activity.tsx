@@ -1,7 +1,7 @@
 // The 紀錄 page: scheduled jobs (sync_runs), Mercury webhooks (webhook_events) and the audit log (audit_log) in one
 // timeline. How an operation's change reads is the audit module's (changeLines in src/lib/audit.ts).
 import type { FC } from "hono/jsx";
-import { jobLabel, statsSummary } from "../job-runs";
+import { jobLabel, seenRun, statsSummary, type JobRun } from "../job-runs";
 import { ACTION_LABEL, ACTOR_LABEL, ENTITY_LABEL, changeLines, label } from "../lib/audit";
 import { fmtDateTime } from "../lib/util";
 import { PageHead, Tabs } from "../views/ui";
@@ -96,6 +96,7 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
         {rows.map((r) => {
           const when = <td style="white-space:nowrap" class="small">{fmtDateTime(r.at) ?? r.at}</td>;
           if (r.src === "job") {
+            const { status, error } = seenRun({ status: r.b as JobRun["status"], started_at: r.at, error: r.c });
             const secs = r.e ? Math.max(0, Math.round((Date.parse(r.e) - Date.parse(r.at)) / 1000)) : null;
             return (
               <tr>
@@ -104,10 +105,10 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
                 <td>
                   {jobLabel(r.a)}
                   {/* A run that failed in part has both: what went wrong, and what it did */}
-                  {r.c && <div class="small" style="color:var(--err)">{short(r.c, 200)}</div>}
+                  {error && <div class="small" style="color:var(--err)">{short(error, 200)}</div>}
                   <div class="small muted">{statsSummary(r.d)}</div>
                 </td>
-                <td>{r.b === "ok" ? <Chip kind="ok">成功</Chip> : r.b === "failed" ? <Chip kind="err">失敗</Chip> : <Chip kind="warn">執行中</Chip>}{secs != null && <div class="small muted">{secs} 秒</div>}</td>
+                <td>{status === "ok" ? <Chip kind="ok">成功</Chip> : status === "failed" ? <Chip kind="err">失敗</Chip> : <Chip kind="warn">執行中</Chip>}{secs != null && <div class="small muted">{secs} 秒</div>}</td>
               </tr>
             );
           }

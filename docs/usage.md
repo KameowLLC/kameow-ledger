@@ -84,8 +84,8 @@ transactions for Form 5472.
 - Those files are the month's snapshot; the reports are always computed live.
 - Closing a month again after 解除關帳 overwrites its files. Closing another
   month of a year whose December is closed rewrites the year's files.
-- If storing fails, the month is still closed and 總覽 shows a 警示. Reopen and
-  close the month to store the files again.
+- If storing fails or is interrupted, the month is still closed and 總覽 shows a
+  警示. Reopen and close the month to store the files again.
 - Download them from R2 in the Cloudflare dashboard, or export the same CSV
   from 報表 and 交易.
 

@@ -186,8 +186,8 @@ describe("系統狀態", () => {
     const ok = await lastRun(db(), "mercury_sync");
     expect(ok?.stats).toBeNull();
     expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("2026-03-09（成功）");
-    await run("r2", "mercury_sync", "running", "2026-03-10T12:00:00Z", null);
-    expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("執行中（執行中）");
+    await run("r2", "mercury_sync", "running", new Date().toISOString(), null);
+    expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("執行中");
     expect((await lastRun(db(), "mercury_sync", true))?.started_at).toBe("2026-03-09T12:00:00Z");
     expect(syncSummary([{ job: "mercury_sync", started_at: "", finished_at: "2026-03-10T18:00:00Z", status: "failed", error: null, stats: null }])).toBe("2026-03-10（失敗：）");
     await run("b1", "daily_backup", "ok", "2026-03-08T12:00:00Z", "2026-03-08T18:05:00Z", "null");

@@ -3,7 +3,7 @@
 // board, closeBoard), closing and reopening, and the
 // period_unclosed 警示 for a month that should be closed by now. Once a month is closed its 已入帳 交易 do not change;
 // a correction is an adjustment.
-import { auditEntry } from "../lib/audit";
+import { CHANGED_SQL, auditEntry } from "../lib/audit";
 import { conditionEnded, conditionHoldsOnlyFor } from "../alerts";
 import { UNCATEGORIZED } from "../category-roles";
 import { LedgerError } from "../lib/errors";
@@ -229,17 +229,27 @@ export async function closeBoard(db: D1Database, today: string): Promise<CloseBo
 
 /**
  * Closes the month if checkClose allows it on this day, and ends its period_unclosed 警示. A month already closed is
- * ok. justLocked says this call closed it (the caller sends the archive email then).
+ * ok. justLocked says this call closed it. `owes`: what closing it leaves to do, as one statement for the batch that
+ * closes it, so that both are written or neither (it runs under CHANGED_SQL: src/lib/audit.ts).
  */
-export async function lockPeriod(db: D1Database, period: string, today: string): Promise<CloseCheck & { justLocked: boolean }> {
+export async function lockPeriod(db: D1Database, period: string, today: string, owes?: D1PreparedStatement): Promise<CloseCheck & { justLocked: boolean }> {
   if (!isPeriod(period)) throw new LedgerError(MALFORMED_PERIOD);
   if (await isLocked(db, period)) return { ok: true, problems: [], month: [], accounts: [], justLocked: false };
   const check = await checkClose(db, period, today);
   if (!check.ok) return { ...check, justLocked: false };
-  await db.batch([
-    db.prepare("INSERT INTO period_locks (period, locked_at) VALUES (?, ?)").bind(period, nowIso()),
-    auditEntry(db, { actor: "user", action: "lock", entity: "period", id: period }),
+  const [closed] = await db.batch([
+    // The check found no open item; a 交易 that came in since leaves the month open
+    db
+      .prepare(
+        `INSERT INTO period_locks (period, locked_at) SELECT ?1, ?2
+         WHERE NOT EXISTS (SELECT 1 FROM (${MONTH_ITEMS_SQL}) WHERE period = ?1 AND open > 0) ON CONFLICT (period) DO NOTHING`,
+      )
+      .bind(period, nowIso()),
+    auditEntry(db, { actor: "user", action: "lock", entity: "period", id: period }, { sql: CHANGED_SQL, binds: [] }),
+    ...(owes ? [owes] : []),
   ]);
+  // Closed by another request meanwhile, or no longer closable: judged again
+  if (!closed.meta.changes) return lockPeriod(db, period, today, owes);
   await conditionEnded(db, "period_unclosed", period);
   return { ...check, justLocked: true };
 }

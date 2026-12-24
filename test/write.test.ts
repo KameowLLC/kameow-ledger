@@ -5,7 +5,7 @@ import { conditionHolds } from "../src/alerts";
 import { MAX_MANUAL_CENTS, NOTE_MAX, confirmTxn, correctCategory, createManualTxn, getTxn, manualTxnProblems, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { buildReport } from "../src/reports/report";
-import { bankReports, categorise, count, db, freshDb, lock, one, post, src } from "./helpers";
+import { bankReports, categorise, count, db, freshDb, lock, one, post, racing, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -235,6 +235,25 @@ describe("關帳", () => {
     expect(r.problems).toEqual([expect.stringMatching(/^Checking 的帳上餘額和銀行不一致：帳上 -\$59\.00，銀行 -\$49\.00/)]);
     await bankReports("chk", -5900); // the next sync brings a bank balance that agrees
     expect(await lockPeriod(db(), "2026-02", "2026-03-05")).toMatchObject({ ok: true, justLocked: true });
+  });
+
+  it("two 關帳 at once close the month once, and both are told it is closed", async () => {
+    await bankReports("chk", 0);
+    await bankReports("sav", 0);
+    const both = await Promise.all([lockPeriod(db(), "2026-02", "2026-03-05"), lockPeriod(db(), "2026-02", "2026-03-05")]);
+    expect(both.map((r) => r.ok)).toEqual([true, true]);
+    expect(both.map((r) => r.justLocked).sort()).toEqual([false, true]);
+    expect(await count("audit_log WHERE action = 'lock'")).toBe(1);
+  });
+
+  it("a 交易 that arrives while the month is being closed leaves it open, with the reason", async () => {
+    await bankReports("chk", 0);
+    await bankReports("sav", 0);
+    const r = await lockPeriod(racing({ batch: true }, () => upsertSourceTxn(db(), src({ date: "2026-02-10" }))), "2026-02", "2026-03-05");
+    expect(r).toMatchObject({ ok: false, justLocked: false });
+    expect(r.problems.join()).toContain("1 筆待確認");
+    expect(await count("period_locks")).toBe(0);
+    expect(await count("audit_log WHERE action = 'lock'")).toBe(0);
   });
 
   it("月份要在給的那一天已經結束才能關帳", async () => {

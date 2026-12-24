@@ -13,6 +13,29 @@ import { nowIso } from "../src/lib/util";
 
 export const db = () => env.DB;
 
+/** The database as it is, except that `meanwhile` lands first when `when` first says so. */
+export function racing(when: { batch: true } | { read: (sql: string) => boolean }, meanwhile: () => Promise<unknown>): D1Database {
+  let fired = false;
+  const fire = async () => {
+    if (fired) return;
+    fired = true;
+    await meanwhile();
+  };
+  return new Proxy(db(), {
+    get(target, key) {
+      if (key === "batch" && "batch" in when) return async (stmts: D1PreparedStatement[]) => (await fire(), target.batch(stmts));
+      if (key === "prepare" && "read" in when)
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!when.read(sql)) return stmt;
+          return { bind: (...v: unknown[]) => ({ first: async () => (await fire(), stmt.bind(...v).first()) }) };
+        };
+      const v: unknown = Reflect.get(target, key);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+
 /** 每個測試都從全新的資料庫開始。 */
 export async function freshDb() {
   await reset();

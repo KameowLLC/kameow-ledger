@@ -11,34 +11,12 @@ import { confirmSure, reviewQueue, sureItems } from "../src/ledger/review";
 import { confirmTxn, createManualTxn, getTxn, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
 import { NO_CONDITIONS } from "../src/rule-conditions";
 import { getRule, mapGlCode, ruleForm, saveRule, setRuleActive, type RuleInput } from "../src/rules";
-import { categorise, count, db, freshDb, one, scripted, sendMessage, setSetting, src } from "./helpers";
+import { categorise, count, db, freshDb, one, racing, scripted, sendMessage, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
 
 const TODAY = "2026-03-20";
 
-/** Calls through the database as it is, except that `meanwhile` lands first when `when` first says so. */
-function racing(when: { batch: true } | { read: (sql: string) => boolean }, meanwhile: () => Promise<unknown>): D1Database {
-  let fired = false;
-  const fire = async () => {
-    if (fired) return;
-    fired = true;
-    await meanwhile();
-  };
-  return new Proxy(db(), {
-    get(target, key) {
-      if (key === "batch" && "batch" in when) return async (stmts: D1PreparedStatement[]) => (await fire(), target.batch(stmts));
-      if (key === "prepare" && "read" in when)
-        return (sql: string) => {
-          const stmt = target.prepare(sql);
-          if (!when.read(sql)) return stmt;
-          return { bind: (...v: unknown[]) => ({ first: async () => (await fire(), stmt.bind(...v).first()) }) };
-        };
-      const v: unknown = Reflect.get(target, key);
-      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
-    },
-  });
-}
 /** `meanwhile` lands after the write read the row and before its batch. */
 const beforeWrite = (meanwhile: () => Promise<unknown>) => racing({ batch: true }, meanwhile);
 

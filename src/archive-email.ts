@@ -6,7 +6,7 @@
 //   same files attached. December adds the year's profit and loss, transactions and owner dealings (Form 5472), the
 //   year's data for the accountant. A sent email is a record kept apart from the system.
 // Both take their files from buildArchiveMail, so the stored files and the attachments cannot drift apart.
-import { conditionEnded, conditionHolds } from "./alerts";
+import { conditionBegins, conditionEnded, conditionHolds } from "./alerts";
 import { ownerMailer, renderEmail, siteLink, type MailResult, type Section } from "./email";
 import type { Env } from "./env";
 import { listAccounts } from "./ledger/accounts";
@@ -115,23 +115,37 @@ export interface ArchiveStoreStats {
   failed: number;
 }
 
+/** The months whose folders closing this one writes: its own and, when December of its year is closed, December's, whose year files cover it. */
+async function foldersOf(db: D1Database, period: string): Promise<string[]> {
+  const december = `${period.slice(0, 4)}-12`;
+  return period !== december && (await isLocked(db, december)) ? [period, december] : [period];
+}
+
+/** What a month's archive_not_stored 警示 says */
+const notStored = (period: string, why: string) => `${period} 的關帳封存檔沒有存進 R2（${why}）。解除這個月再關一次就會重存。`;
+
+/**
+ * The files a month owes from the moment it is closed, for the batch that closes it (lockPeriod): the archive_not_stored
+ * 警示 of each folder, which storeArchive ends.
+ */
+export const archiveOwed = async (db: D1Database, period: string): Promise<D1PreparedStatement> =>
+  conditionBegins(db, "archive_not_stored", new Map((await foldersOf(db, period)).map((p) => [p, notStored(p, "關帳時沒有存完")])));
+
 /**
  * Stores a closed month's archive files (the archive email's attachments) in R2, overwriting what an earlier close of
  * the same month stored. A month always gets the same file names, so nothing from an earlier close is left behind.
  * When December of the same year is already closed, its folder is written again too: its year files cover this month.
  *
- * A month whose folder cannot be written gets an archive_not_stored alert with the month as its ref, and keeps it until
- * a later store of that same month succeeds. The failure is not thrown: the job-level alert would be resolved by the
- * next month's successful store, and would not say which month to close again.
+ * A month's archive_not_stored 警示 (its ref is the month) is open from its close (archiveOwed) until a store of that
+ * same month succeeds. A failure is written on it and not thrown: the job-level 警示 would be resolved by the next
+ * month's successful store, and would not say which month to close again.
  */
 export async function storeArchive(env: Env, period: string): Promise<ArchiveStoreStats> {
   const db = env.DB;
   if (!(await isLocked(db, period))) throw new LedgerError(`${period} 還沒關帳，不存封存檔`);
-  const december = `${period.slice(0, 4)}-12`;
-  const periods = period !== december && (await isLocked(db, december)) ? [period, december] : [period];
   const keys: string[] = [];
   let failed = 0;
-  for (const p of periods) {
+  for (const p of await foldersOf(db, period)) {
     try {
       for (const file of (await buildArchiveMail(db, p)).attachments) {
         const key = `archives/${p}/${file.filename}`;
@@ -142,7 +156,7 @@ export async function storeArchive(env: Env, period: string): Promise<ArchiveSto
     } catch (e) {
       failed++;
       const reason = (e instanceof Error ? e.message : String(e)).slice(0, 300);
-      await conditionHolds(db, "archive_not_stored", p, `${p} 的關帳封存檔沒有存進 R2（${reason}）。解除這個月再關一次就會重存。`);
+      await conditionHolds(db, "archive_not_stored", p, notStored(p, reason));
     }
   }
   return { period, files: keys.length, keys, failed };

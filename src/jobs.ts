@@ -10,7 +10,7 @@ import { pairTransfers, reconcileBalances } from "./ledger/reconcile";
 import { sendReminderEmail } from "./reminder-email";
 import { bizDate } from "./lib/util";
 import { purgeConversations } from "./command/conversation";
-import { runJob } from "./job-runs";
+import { reportInterrupted, runJob } from "./job-runs";
 import { syncMercury } from "./sync/mercury";
 import { roundJobs, syncRound, type RoundSource } from "./sync/round";
 import { stripeNotConfigured, syncStripe } from "./sync/stripe";
@@ -62,6 +62,7 @@ export { runJob };
 export async function runDaily(env: Env, deps: Deps = {}) {
   // One day for the whole run: the 提醒事項, the unclosed months, and both emails are judged as of it.
   const today = bizDate();
+  await reportInterrupted(env.DB);
   await runSync(env, { aiBatches: 10, ...deps });
   await runJob(env.DB, "deadlines", async () => ({ ...(await checkDeadlines(env.DB, today)), unclosed: await checkUnclosedPeriods(env.DB, today) }));
   // 提醒事項通知信：跟在期限檢查後面，寄今天剛進入新階段的事項

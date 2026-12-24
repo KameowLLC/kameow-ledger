@@ -339,6 +339,41 @@ describe("關帳封存信", () => {
     expect(await openArchiveAlerts()).toEqual([]);
   });
 
+  it("when the request ends after the month is closed and before its files are stored, then the 警示 is already there; 關帳 sent again finishes it", async () => {
+    const { sent, E } = mailer();
+    await seed();
+    // What the database holds when the first file is about to be written: what a request that dies there leaves behind
+    let left: unknown[] = [];
+    const dies = { put: async () => { left = await openArchiveAlerts(); throw new Error("the request ended"); } } as unknown as R2Bucket;
+    await post("/periods/2026-03/lock", {}, { env: { ...E, BUCKET: dies } });
+    expect(left).toEqual([
+      { kind: "archive_not_stored", ref: "2026-03", severity: "warning", message: "2026-03 的關帳封存檔沒有存進 R2（關帳時沒有存完）。解除這個月再關一次就會重存。" },
+    ]);
+
+    expect((await post("/periods/2026-03/lock", {}, { env: E })).status).toBe(303);
+    expect(Object.keys(await stored("archives/2026-03/"))).toHaveLength(2);
+    expect(await openArchiveAlerts()).toEqual([]);
+    expect(await count("audit_log WHERE action = 'lock'")).toBe(1);
+    // Finished: sent once more, it does nothing
+    const mails = sent.length;
+    await post("/periods/2026-03/lock", {}, { env: E });
+    expect(sent).toHaveLength(mails);
+    expect(await count("sync_runs WHERE job = 'archive_files'")).toBe(2);
+  });
+
+  it("when a month is closed after December, then December's folder is owed too until it is stored", async () => {
+    await add("2025-06-10", -4_900, "6200", "GitHub, Inc.");
+    await bankReports("chk", -4_900);
+    await bankReports("sav", 0);
+    await lock("2025-12");
+    let left: unknown[] = [];
+    const dies = { put: async () => { left = await openArchiveAlerts(); throw new Error("the request ended"); } } as unknown as R2Bucket;
+    await post("/periods/2025-06/lock", {}, { env: { ...env, BUCKET: dies } });
+    expect(left).toMatchObject([{ ref: "2025-06" }, { ref: "2025-12" }]);
+    await post("/periods/2025-06/lock");
+    expect(await openArchiveAlerts()).toEqual([]);
+  });
+
   it("when the month is not closed, then nothing is stored", async () => {
     await seed();
     await expect(storeArchive(env, "2026-04")).rejects.toThrow("2026-04 還沒關帳");

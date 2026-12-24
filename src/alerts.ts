@@ -7,7 +7,7 @@
 // or was checked for these subjects only; an event happened. This module decides whether that inserts, refreshes or
 // resolves a row.
 // A kind without an entry does not compile, and the types refuse a ref where a kind has no subject and vice versa.
-import { auditEntry, type Actor } from "./lib/audit";
+import { CHANGED_SQL, auditEntry, type Actor } from "./lib/audit";
 import { nowIso, ulid } from "./lib/util";
 
 export type Severity = "info" | "warning" | "error";
@@ -136,6 +136,22 @@ export async function conditionHolds<K extends ConditionKind>(db: D1Database, ki
   await upsert(db, kind, ref, message, severityOf(kind, (severity as readonly Severity[])[0]));
 }
 
+/**
+ * The condition begins to hold for these subjects (ref → message) with a write of the caller's: the statement for the
+ * caller's batch, which runs when the one before it wrote (CHANGED_SQL). A 警示 already open stays as it is.
+ */
+export function conditionBegins<K extends SubjectConditionKind>(db: D1Database, kind: K, subjects: ReadonlyMap<string, string>, ...severity: SeverityArg<K>): D1PreparedStatement {
+  const rows = [...subjects].map(([ref, message]) => ({ id: ulid(), ref, message }));
+  const given = (field: keyof (typeof rows)[number]) => `json_extract(given.value, '$.${field}')`;
+  return db
+    .prepare(
+      `INSERT INTO alerts (id, kind, severity, message, ref, created_at)
+       SELECT ${given("id")}, ?1, ?2, ${given("message")}, ${given("ref")}, ?3 FROM json_each(?4) AS given
+       WHERE ${CHANGED_SQL} AND NOT EXISTS (SELECT 1 FROM alerts AS a WHERE a.kind = ?1 AND a.ref = ${given("ref")} AND a.resolved_at IS NULL)`,
+    )
+    .bind(kind, severityOf(kind, (severity as readonly Severity[])[0]), nowIso(), JSON.stringify(rows));
+}
+
 /** The condition no longer holds for this subject (or never did). */
 export async function conditionEnded<K extends ConditionKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<void> {
   await db.prepare("UPDATE alerts SET resolved_at = ? WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(nowIso(), kind, ref).run();
@@ -202,8 +218,8 @@ export async function resolveAlertById(db: D1Database, id: string, actor: Actor 
   return true;
 }
 
-/** Whether an event about this subject is open (not yet marked 已處理). */
-export async function eventOpen<K extends EventKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<boolean> {
+/** Whether a 警示 of this kind is open for this subject: the condition holds, or the event is not yet marked 已處理. */
+export async function alertOpen<K extends AlertKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<boolean> {
   return !!(await db.prepare("SELECT 1 AS x FROM alerts WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(kind, ref).first("x"));
 }
 

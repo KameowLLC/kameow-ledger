@@ -62,8 +62,9 @@ const STAT_LABEL: Record<StatKey, string> = {
   sent: "寄出", count: "件數", deleted: "刪除", size_bytes: "大小（位元組）", files: "檔案", attached: "附上檔案",
 };
 
-/** 還在 running 卻超過這麼久的紀錄，視為中途被中斷（例如網頁請求被關掉，Worker 跟著結束）。 */
+/** A run cannot take longer than this: one still marked running after it was interrupted (the request ended, and the Worker with it). */
 const STALE_RUN_MS = 15 * 60_000;
+const INTERRUPTED = "沒有跑完：執行到一半被中斷（例如網頁在同步時被關掉）";
 
 export interface JobResult<J extends Job> {
   ok: boolean;
@@ -86,12 +87,8 @@ export class PartialFailure<S> extends Error {
  * Runs a job and records it in sync_runs. A failure is not thrown: it is recorded, with what a PartialFailure says was
  * done, and raises the job's job_failed 警示, which the next run that succeeds ends.
  */
-export async function runJob<J extends Job>(db: D1Database, job: J, fn: () => Promise<JobStats[J]>, now = Date.now()): Promise<JobResult<J>> {
+export async function runJob<J extends Job>(db: D1Database, job: J, fn: () => Promise<JobStats[J]>): Promise<JobResult<J>> {
   const id = ulid();
-  await db
-    .prepare("UPDATE sync_runs SET status = 'failed', finished_at = ?, error = '沒有跑完：執行到一半被中斷（例如網頁在同步時被關掉）' WHERE job = ? AND status = 'running' AND started_at < ?")
-    .bind(nowIso(), job, new Date(now - STALE_RUN_MS).toISOString())
-    .run();
   await db.prepare("INSERT INTO sync_runs (id, job, started_at, status) VALUES (?, ?, ?, 'running')").bind(id, job, nowIso()).run();
   try {
     const stats = await fn();
@@ -104,9 +101,19 @@ export async function runJob<J extends Job>(db: D1Database, job: J, fn: () => Pr
     await db.prepare("UPDATE sync_runs SET finished_at = ?, status = 'failed', error = ?, stats_json = ? WHERE id = ?").bind(nowIso(), error.slice(0, 1000), did.stats ? JSON.stringify(did.stats) : null, id).run();
     // The message is in the run and the 警示; the log gets no more than what kind of error it was and where (`forLog`)
     console.error(`job ${job} failed: ${forLog(e)}`);
-    await conditionHolds(db, "job_failed", job, `${JOBS[job].label}執行失敗：${error.slice(0, 300)}`, JOBS[job].onFail);
+    await jobFailed(db, job, error);
     return { ok: false, error, ...did };
   }
+}
+
+const jobFailed = (db: D1Database, job: Job, error: string) => conditionHolds(db, "job_failed", job, `${JOBS[job].label}執行失敗：${error.slice(0, 300)}`, JOBS[job].onFail);
+
+/** The job_failed 警示 of each job whose last run was interrupted: that run never got to raise it. The daily run starts with this. */
+export async function reportInterrupted(db: D1Database, now = Date.now()): Promise<void> {
+  const { results } = await db
+    .prepare("SELECT job, started_at, status, error FROM sync_runs r WHERE status = 'running' AND NOT EXISTS (SELECT 1 FROM sync_runs n WHERE n.job = r.job AND n.started_at > r.started_at)")
+    .all<Pick<JobRun, "started_at" | "status" | "error"> & { job: string }>();
+  for (const { job, ...run } of results) if (job in JOBS && seenRun(run, now).status === "failed") await jobFailed(db, job as Job, INTERRUPTED);
 }
 
 export interface JobRun<J extends Job = Job> {
@@ -126,6 +133,13 @@ function parseStats(json: string | null): unknown {
   }
 }
 
+/**
+ * A run as it is to be read at `now`: one that was interrupted has failed, whatever its row still says. Judged on every
+ * read, as src/background-run.ts does for the runs of a Workflow, so nothing has to come back and repair the row.
+ */
+export const seenRun = <R extends Pick<JobRun, "started_at" | "status" | "error">>(r: R, now = Date.now()): R =>
+  r.status === "running" && Date.parse(r.started_at) < now - STALE_RUN_MS ? { ...r, status: "failed", error: INTERRUPTED } : r;
+
 /** 某個工作最近的一次；okOnly 只看成功的。 */
 export async function lastRun<J extends Job>(db: D1Database, job: J, okOnly = false): Promise<JobRun<J> | null> {
   const r = await db
@@ -135,7 +149,7 @@ export async function lastRun<J extends Job>(db: D1Database, job: J, okOnly = fa
   if (!r) return null;
   const { stats_json, ...run } = r;
   const v = parseStats(stats_json);
-  return { ...run, stats: v && typeof v === "object" ? (v as JobStats[J]) : null };
+  return { ...seenRun(run), stats: v && typeof v === "object" ? (v as JobStats[J]) : null };
 }
 
 /** The stats field a mail job's "once per …" is keyed on: the status mail's day, the backup mail's week (its Monday). */

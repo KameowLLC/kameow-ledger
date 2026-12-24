@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
   kept out no longer reads as written.
 - An account whose 交易 are not all read yet says so on 總覽 and 對帳, and keeps
   every month from closing, even when what was read adds up to the balance.
+- The AI command knows that a 規則 it proposes can be set on a Stripe 商品, a
+  direction and an amount.
 
 ### Fixed
 
@@ -47,3 +49,8 @@ All notable changes to this project are documented here. The format follows
   instead of 全部完成.
 - Stripe and Treasury: what arrives while a long import is under way is read when
   it ends, and a first import that failed halfway goes on to the oldest 交易.
+- A month whose 關帳 was cut off before its files were stored has a 警示.
+- Two 關帳 sent at once no longer show an error, and a 交易 that arrives at that
+  moment keeps the month open.
+- A job that was cut off reads as failed on 總覽 and 紀錄 after 15 minutes, not as
+  running until it is run again, and the next daily run raises its 警示.
