@@ -33,6 +33,7 @@ const untouched: StripeConnect = () => {
 
 describe("Stripe accounts", () => {
   it("without STRIPE_ACCOUNTS nothing changes: no Stripe run, account or 警示", async () => {
+    await db().prepare("DELETE FROM money_accounts WHERE source = 'mercury'").run();
     const before = await count("money_accounts");
     const r = await runSync(env, { mercury: memoryMercury(), stripe: untouched, ai: noAi });
     expect(r.stripe).toBeNull();

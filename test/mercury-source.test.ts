@@ -4,9 +4,9 @@ import { mercuryFacts } from "../src/sync/mercury-facts";
 import { urlOf } from "./helpers";
 
 const ENV = { MERCURY_API_TOKEN: "secret-token:test" };
-const A1: SourceAccount = { id: "A1", type: "deposit", name: "Checking", createdAt: "2025-06-01T12:00:00Z", balanceCents: 0 };
-const C1: SourceAccount = { id: "C1", type: "credit", name: null, createdAt: "2025-07-01T12:00:00Z", balanceCents: 0 };
-const T1: SourceAccount = { id: "T1", type: "treasury", name: null, createdAt: "2025-08-01T12:00:00Z", balanceCents: 0 };
+const A1: SourceAccount = { id: "A1", type: "deposit", name: "Checking", createdAt: "2025-06-01T12:00:00Z", balanceCents: 0, closed: false };
+const C1: SourceAccount = { id: "C1", type: "credit", name: null, createdAt: "2025-07-01T12:00:00Z", balanceCents: 0, closed: false };
+const T1: SourceAccount = { id: "T1", type: "treasury", name: null, createdAt: "2025-08-01T12:00:00Z", balanceCents: 0, closed: false };
 
 function mtx(id: string, over: Partial<MercuryTxn> = {}): MercuryTxn {
   return { id, accountId: "A1", amount: -49, status: "sent", kind: "debitCardTransaction", createdAt: "2026-03-10T18:00:00Z", postedAt: "2026-03-11T18:00:00Z", counterpartyName: "GitHub", bankDescription: "GITHUB.COM", ...over };
@@ -35,7 +35,7 @@ function api(answer: (url: URL) => unknown) {
 const params = (u: URL) => Object.fromEntries(u.searchParams);
 
 describe("Mercury 的 API（httpMercury）", () => {
-  it("帳戶：三個列表合在一起；關閉的和別人的帳戶不算；信用卡和 Treasury 也出現在 /accounts 時只算一次", async () => {
+  it("帳戶：三個列表合在一起；關閉的標出來，別人的帳戶不算；信用卡和 Treasury 也出現在 /accounts 時只算一次", async () => {
     const acct = (id: string, over: object = {}) => ({ id, name: `Mercury ${id}`, status: "active", type: "mercury", kind: "checking", createdAt: "2025-06-01T12:00:00Z", currentBalance: 9.51, availableBalance: 9.51, ...over });
     const sub = (id: string, currentBalance: number) => ({ id, status: "active", createdAt: "2025-07-01T12:00:00Z", currentBalance, availableBalance: 0 });
     const m = api((u) => ({
@@ -43,20 +43,35 @@ describe("Mercury 的 API（httpMercury）", () => {
       "/api/v1/credit": { accounts: [sub("C1", -10.5), { ...sub("C2", 0), status: "deleted" }] },
       "/api/v1/treasury": { accounts: [sub("T1", 1005.81)] },
     })[u.pathname]);
-    const accounts = await httpMercury(ENV, m.f).accounts();
-    expect(accounts.map(({ id, type, name, balanceCents }) => ({ id, type, name, balanceCents }))).toEqual([
-      { id: "A1", type: "deposit", name: "Ops", balanceCents: 951 },
-      { id: "A2", type: "deposit", name: "Mercury A2", balanceCents: 951 },
+    const { accounts, notListed } = await httpMercury(ENV, m.f).accounts();
+    expect(accounts.map(({ id, type, name, balanceCents, closed }) => ({ id, type, name, balanceCents, closed }))).toEqual([
+      { id: "A1", type: "deposit", name: "Ops", balanceCents: 951, closed: false },
+      { id: "A2", type: "deposit", name: "Mercury A2", balanceCents: 951, closed: false },
+      { id: "D1", type: "deposit", name: "Mercury D1", balanceCents: 951, closed: true },
       // The second sign assumption: what is owed on the card is negative, as the ledger signs it
-      { id: "C1", type: "credit", name: null, balanceCents: -1050 },
-      { id: "T1", type: "treasury", name: null, balanceCents: 100581 },
+      { id: "C1", type: "credit", name: null, balanceCents: -1050, closed: false },
+      { id: "C2", type: "credit", name: null, balanceCents: 0, closed: true },
+      { id: "T1", type: "treasury", name: null, balanceCents: 100581, closed: false },
     ]);
+    expect(notListed).toEqual([]);
     expect(m.paths()).toEqual(["/api/v1/accounts", "/api/v1/credit", "/api/v1/treasury"]);
   });
 
-  it("沒有信用卡或 Treasury（Mercury 回 404）：就是沒有這種帳戶", async () => {
-    const m = api((u) => (u.pathname === "/api/v1/accounts" ? { accounts: [] } : undefined));
-    expect(await httpMercury(ENV, m.f).accounts()).toEqual([]);
+  it("沒有列出的種類另外說明：信用卡、Treasury 回 404，或是一個銀行帳戶都沒有；空的信用卡列表就是沒有信用卡", async () => {
+    const m = api((u) => ({ "/api/v1/accounts": { accounts: [] }, "/api/v1/credit": { accounts: [] } })[u.pathname]);
+    expect(await httpMercury(ENV, m.f).accounts()).toEqual({ accounts: [], notListed: ["deposit", "treasury"] });
+  });
+
+  it("連帳戶列表都是 404 就是失敗，不是沒有帳戶", async () => {
+    await expect(httpMercury(ENV, api(() => undefined).f).accounts()).rejects.toThrow(/^Mercury API 回應 404$/);
+  });
+
+  it("a page that is not found is a failure, not the end of the listing; for a closed account there is no more to read", async () => {
+    const m = api(() => undefined);
+    for (const a of [A1, C1, T1]) {
+      await expect(httpMercury(ENV, m.f).page(a, startAt("2026-03-01"))).rejects.toThrow(/^Mercury API 回應 404$/);
+      expect(await httpMercury(ENV, m.f).page({ ...a, closed: true }, startAt("2026-03-01"))).toMatchObject({ entries: [], next: null });
+    }
   });
 
   it("銀行帳戶：依建立日篩、從舊到新、用 offset 分頁；不滿一頁就是最後一頁", async () => {

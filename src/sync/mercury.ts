@@ -91,18 +91,32 @@ function treasuryAmountMessage(m: TreasuryTxn | null): string | null {
     : null;
 }
 
+/** For how long an account whose kind Mercury gives no list of is a failure, before it is taken for gone (停用) */
+const NOT_LISTED_DAYS = 7;
+
 /**
  * Syncs every account Mercury lists: src/sync/import.ts imports them, from the listings mercuryListing gives. The
  * accounts come from one read; when that fails (no token, or Mercury down) nothing else is read. `budget`: how many 交易
  * this run may write (the round gives what Stripe left of MAX_WRITES_PER_RUN, src/sync/round.ts).
+ *
+ * An account closed at Mercury is read once more if the ledger has it in use: what was moved out of it last came after
+ * the last sync. One in use whose kind Mercury gives no list of is a failure that names it, for NOT_LISTED_DAYS.
  */
 export async function syncMercury(db: D1Database, mercury: MercurySource, today = bizDate(), budget = MAX_WRITES_PER_RUN): Promise<SyncStats> {
-  const accounts = await mercury.accounts();
+  const { accounts, notListed } = await mercury.accounts();
   const run: MercuryRun = { balanceAt: nowIso(), voidedMissing: 0, amountChecks: new Map() };
-  const imported = await importAccounts(db, "mercury", accounts.map((a) => {
-    const name = accountName(a, accounts);
-    return { what: ` ${name || "銀行帳戶"} 的交易`, open: async () => mercuryListing(db, mercury, a, name, run) };
-  }), { today, budget });
+  const { results: inUse } = await db
+    .prepare("SELECT id, name, subtype, source_balance_at AS reported FROM money_accounts WHERE source = 'mercury' AND active = 1 ORDER BY name")
+    .all<{ id: string; name: string; subtype: SourceAccount["type"]; reported: string | null }>();
+  const toRead = accounts.filter((a) => !a.closed || inUse.some((b) => b.id === ledgerId(a.id)));
+  const missing = inUse.filter((b) => notListed.includes(b.subtype) && b.reported && bizDate(b.reported) > addDays(bizDate(run.balanceAt), -NOT_LISTED_DAYS));
+  const imported = await importAccounts<MercuryEntry, Position>(db, "mercury", [
+    ...toRead.map((a) => {
+      const name = accountName(a, toRead);
+      return { what: ` ${name || "銀行帳戶"} 的交易`, closed: a.closed, open: async () => mercuryListing(db, mercury, a, name, run) };
+    }),
+    ...missing.map((b) => ({ what: ` ${b.name} `, open: async () => { throw new Error("Mercury 沒有列出這種帳戶"); } })),
+  ], { today, budget });
   await conditionChecked(db, "treasury_amount_check", run.amountChecks);
   return importReport(imported, { ...imported.stats, voided_missing: run.voidedMissing });
 }
@@ -132,32 +146,34 @@ function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount
     },
     newestFirst: treasury,
     externalIds: (e) => [e.txn.external_id],
-    async record(e, known, { ctx, today, locked }) {
+    async record(e, known, { ctx, ...at }) {
       const existing = known.get(e.txn.external_id) ?? null;
       if (treasury && e.txn.amount_cents === 0 && !existing) return []; // a Treasury record of 0 does not change the books
-      return [(await recordMercuryTxn(db, ledgerTxn(e, account), existing, ctx, { today, locked })).outcome];
+      return [(await recordMercuryTxn(db, ledgerTxn(e, account), existing, ctx, at)).outcome];
     },
     // Treasury has no pending 交易
     ...(treasury ? {} : { unlisted: (seen) => unlistedTxns(db, mercury, account.id, seen, () => run.voidedMissing++) }),
   };
 }
 
+/** How many 交易 of an account one run asks for one by one, at most */
+const MAX_ASKED = 50;
+
 /**
- * The account's 交易 the listing did not show, asked for one by one: those still pending, and those whose change a closed
- * month kept out (the locked_change 警示 is open) once their month is open again. Only Mercury having no such 交易 (404),
- * or saying it was cancelled or failed, voids a pending one.
+ * The account's 交易 the listing did not show, asked for one by one, the oldest first: those still pending, and those whose
+ * change a closed month kept out (the locked_change 警示 is open) once their month is open again. Only Mercury having no
+ * such 交易 (404), or saying it was cancelled or failed, voids a pending one.
  */
 async function* unlistedTxns(db: D1Database, mercury: MercurySource, accountId: string, seen: ReadonlySet<string>, voided: () => void): AsyncGenerator<MercuryEntry> {
   const keptOut = (await openAlerts(db, { kinds: ["locked_change"], limit: 1000 })).map((a) => a.ref);
   const { results: waiting } = await db
     .prepare(
       `SELECT * FROM transactions WHERE account_id = ? AND source = 'mercury'
-         AND (status = 'pending' OR (id IN (SELECT value FROM json_each(?)) AND ${openPeriodSql()})) LIMIT 50`,
+         AND (status = 'pending' OR (id IN (SELECT value FROM json_each(?)) AND ${openPeriodSql()})) ORDER BY txn_date, id`,
     )
     .bind(accountId, JSON.stringify(keptOut))
     .all<Txn>();
-  for (const p of waiting) {
-    if (seen.has(p.external_id!)) continue;
+  for (const p of waiting.filter((t) => !seen.has(t.external_id!)).slice(0, MAX_ASKED)) {
     let e: MercuryEntry | null;
     try {
       e = await mercury.txn(p.external_id!);

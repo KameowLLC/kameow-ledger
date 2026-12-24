@@ -164,5 +164,5 @@ async function stripeListing(db: D1Database, source: StripeSource, config: Strip
 export async function stripeNotConfigured(db: D1Database): Promise<void> {
   await conditionEnded(db, "stripe_config", null);
   await conditionEnded(db, "job_failed", "stripe_sync");
-  await accountsListed(db, "stripe", new Set());
+  await accountsListed(db, "stripe", new Map(), nowIso());
 }

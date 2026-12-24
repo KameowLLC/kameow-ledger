@@ -42,7 +42,10 @@ All notable changes to this project are documented here. The format follows
 - A month can be closed once a sync has read the balances after it ended. It
   could be closed on an older balance, with the 交易 of its last days missing.
 - An account closed at Mercury, or taken out of `STRIPE_ACCOUNTS`, is marked 已停用,
-  and a 警示 says what balance it was left at. It kept every month from closing.
+  and a 警示 says what balance it was left at. It kept every month from closing. One
+  closed at Mercury is read once more first, so its last 交易 are in the books.
+- While an account's balance does not agree with the bank's, each sync reads all
+  its 交易 again, so one that was missed comes in by itself.
 - Saving a 規則 leaves a 交易 alone that already waits in 待確認 under that same 分類
   by that same 規則: it waits for you, because its amount changed, say.
 - `BUSINESS_TZ` is no longer a setting: nothing read it. Days are Wyoming's.
@@ -98,6 +101,10 @@ All notable changes to this project are documented here. The format follows
   `STRIPE_ACCOUNTS` is not counted as income a second time.
 - No false 餘額不一致 警示 when a sync read the bank's balance but could not read
   the 交易 behind it, or could not read the balance at all.
+- "Not found" from Mercury fails the sync. It read as "no such accounts", or as
+  the end of an account's 交易.
+- Of two syncs at once, the one that ends last no longer puts back an older
+  balance, or an older list of accounts.
 - One account that cannot be read no longer stops the ones after it. 立刻同步 goes
   on with the others, counts what they brought, and says when something is left
   instead of 全部完成, or that the AI did not answer.

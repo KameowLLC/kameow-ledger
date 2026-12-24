@@ -372,7 +372,7 @@ describe("信用卡和 Treasury", () => {
 
   it("a positive card purchase stops the sync with a 警示 that names the card, payee, amount and date, not Mercury's ids", async () => {
     const bad = mtx("txn-c0ffee42", { accountId: CARD, kind: "creditCardTransaction", amount: 49, counterpartyName: "Example Software" });
-    await runSync(env, { mercury: mercuryApi({ "/credit": { accounts: [subAccount(CARD)] }, "/transactions": { transactions: [bad] } }), ai: noAi() });
+    await runSync(env, { mercury: mercuryApi({ "/accounts": { accounts: [] }, "/credit": { accounts: [subAccount(CARD)] }, "/transactions": { transactions: [bad] } }), ai: noAi() });
     const message = await syncFailure();
     expect(message).toContain("讀 Mercury 信用卡 的交易時，");
     expect(message).toContain("一筆信用卡消費（Example Software，$49.00，2026-03-10）是正數");

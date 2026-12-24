@@ -86,9 +86,15 @@ account's 交易 read to the end, and its balance equal to the one the bank last
 reported, after the month was over. A month that cannot be closed has its button
 disabled.
 
+While a balance does not agree, each sync reads that account's 交易 again from the
+beginning, so one that was missed comes in by itself.
+
 An account that is no longer there (closed at Mercury, or taken out of
 `STRIPE_ACCOUNTS`) is marked 已停用, and a 警示 says what balance it was left at. It
-is not synced or compared any more, and does not keep a month from closing.
+is not synced or compared any more, and does not keep a month from closing. One
+closed at Mercury is read once more first. When Mercury lists no account of a
+kind at all (no card, say), the sync fails for 7 days, naming the account, before
+it counts as gone.
 
 Closing stores the month's 交易 and profit and loss as CSV in R2, under
 `archives/YYYY-MM/`. December also stores the whole year and the owner
