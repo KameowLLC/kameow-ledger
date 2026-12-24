@@ -46,6 +46,9 @@ jobs:
         with:
           node-version: "22"
           cache: npm
+      # As on a developer's computer: the unit tests must not read it
+      # (test/env.test.ts).
+      - run: cp .dev.vars.example .dev.vars
       - run: make check
 
   e2e:

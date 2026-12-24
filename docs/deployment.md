@@ -53,13 +53,15 @@ in your private repository.
 
    | Setting | Value |
    | --- | --- |
-   | `routes`, `SITE_URL` | Your hostname. Its domain must be in the same Cloudflare account |
-   | `database_id`, `D1_DATABASE_ID` | The ID `d1 create` printed |
+   | `routes` | Your hostname. Its domain must be in the same Cloudflare account |
+   | `database_id` | The ID `d1 create` printed |
    | `CF_ACCOUNT_ID` | Your Cloudflare account ID |
    | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | See [Sign-in](#sign-in) |
 
    You can set any other value of `app/wrangler.jsonc` as well, such as
-   `AI_MODEL` under `vars`.
+   `AI_MODEL` under `vars`. You never set a value twice: mails link to the
+   hostname in `routes`, the daily backup exports the database in
+   `database_id`, and the Workflows are named after the Worker's `name`.
 
 4. Copy `secrets.example` to `.secrets.production` and fill in the keys. git
    ignores the copy.
@@ -99,10 +101,10 @@ see each new version before production gets it.
    ```
 
 2. Set the same values under `env.staging`, which inherits nothing from
-   production. It needs [sign-in](#sign-in) of its own, and makes no backups
-   unless you give it `CF_API_TOKEN`, `CF_ACCOUNT_ID` and `D1_DATABASE_ID`.
+   production. It needs [sign-in](#sign-in) of its own.
 3. Copy `secrets.example` to `.secrets.staging` and fill it in: a Mercury token
-   made in the sandbox, and Stripe test keys (`rk_test_…`).
+   made in the sandbox, and Stripe test keys (`rk_test_…`). Staging makes no
+   backups unless you give it a `CF_API_TOKEN`.
 4. Run `./deploy.sh staging`, then delete `.secrets.staging`.
 
 Cloudflare can deploy it after every push. In the dashboard, open the staging
@@ -233,7 +235,8 @@ closed. Only US dollars are recorded; a balance in another currency raises a
 Optional. See [Usage](usage.md#mail) for what is sent.
 
 1. Turn on Cloudflare Email Service for your domain and verify it.
-2. In your `wrangler.jsonc`, uncomment `send_email` and set `STATUS_EMAIL_FROM`.
+2. In your `wrangler.jsonc`, set `STATUS_EMAIL_FROM`, the sender. Empty means no
+   mail.
 3. Set the recipient: `npx wrangler secret put STATUS_EMAIL_TO`
 4. Deploy, then press 「寄一封測試信」 in 設定.
 
@@ -249,7 +252,8 @@ Optional. See [Usage](usage.md#mail) for what is sent.
   npx wrangler d1 execute <new database> --remote --file=backup.sql
   ```
 
-  Then put its ID in your `wrangler.jsonc` and deploy.
+  Then put its ID in your `wrangler.jsonc` as `database_id`, and deploy. The
+  daily backup follows it.
 
 - **R2 is gone too**: use the attachment of the latest weekly backup mail.
 - **A deleted receipt**: 紀錄 shows its path under `receipts-deleted/`. Download

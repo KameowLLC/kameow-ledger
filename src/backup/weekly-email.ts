@@ -17,7 +17,7 @@ import { BACKUP_PREFIX, backupKey, stagingSkipsBackup } from "./daily";
  */
 export const BACKUP_ATTACHMENT_MAX_BYTES = 15 * 1024 * 1024;
 
-/** staging_no_backup: staging without its backup settings makes no backup to mail (`stagingSkipsBackup`). */
+/** staging_no_backup: staging without CF_API_TOKEN makes no backup to mail (`stagingSkipsBackup`). */
 export interface BackupSendStats extends MailResult<"sent" | "not_configured" | "staging_no_backup" | "off" | "already_sent_this_week" | "no_backup"> {
   /** The Monday (business time zone) of the week this run belongs to; "once a week" is checked against it */
   week: string;

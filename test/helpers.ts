@@ -10,6 +10,7 @@ import type { MercurySource } from "../src/sync/mercury-source";
 import type { StripeConnect } from "../src/sync/stripe-source";
 import type { Settings } from "../src/settings";
 import { nowIso } from "../src/lib/util";
+import { envWith, noSignIn } from "./env";
 
 export const db = () => env.DB;
 
@@ -88,31 +89,6 @@ export const bankReports = (accountId: string, cents: number, at = nowIso()) =>
 export const one = <T = Record<string, unknown>>(sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds).first<T>();
 export const count = async (sql: string, ...binds: unknown[]) => (await one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, ...binds))!.n;
 
-/** 寄出的一封信（Cloudflare send_email 收到的內容）。 */
-export type SentMail = { from: string; to: string; subject: string; text: string; html: string; attachments?: { filename: string; type: string; content: string; disposition: string }[] };
-
-/**
- * Reads a string attachment the way the real binding does: as base64. Plain text that is not base64 throws, so a
- * mail that would arrive broken fails its test. The recorded content is the decoded text.
- */
-function decodeAttachment(content: unknown): unknown {
-  if (typeof content !== "string") return content;
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(content)) throw new Error(`附件不是 base64：${content.slice(0, 40)}`);
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0)));
-}
-
-/** 設定好寄信的 env，寄出的信記在 sent 裡，不會真的寄。 */
-export function mailer(base: Env = env) {
-  const sent: SentMail[] = [];
-  const record = (m: SentMail): SentMail =>
-    m.attachments ? { ...m, attachments: m.attachments.map((a) => ({ ...a, content: decodeAttachment(a.content) as string })) } : m;
-  const EMAIL = { send: async (m: SentMail) => (sent.push(record(m)), { messageId: "m1" }) } as unknown as SendEmail;
-  return { sent, E: { ...base, EMAIL, STATUS_EMAIL_FROM: "ledger@example.com", STATUS_EMAIL_TO: "me@example.com", SITE_URL: "https://ledger.example.com/" } };
-}
-
-/** 寄信一定失敗的 env（例如寄件網域還沒驗證）。 */
-export const brokenMailer = <T extends object>(E: T) => ({ ...E, EMAIL: { send: async () => { throw new Error("E_SENDER_NOT_VERIFIED"); } } as unknown as SendEmail });
-
 /**
  * A whole set of fake AI: the ports given, and the others fail when called, so no test reaches Claude. The same set
  * goes to the site (`withAi`), the jobs (`runSync(env, { ai })`) and the AI 指令 (`runTurn(..., ai.commandAgent, ...)`).
@@ -135,8 +111,8 @@ export function withAi(ports: Partial<AiPorts>) {
 
 /** 對網站發請求的選項。預設是本機免登入（DEV_NO_AUTH）、同源的 Origin、測試的 env。 */
 export interface RequestOpts {
-  /** 換掉 env（例如設定好寄信的 env）；DEV_NO_AUTH 會自動加上 */
-  env?: object;
+  /** Another environment (test/env.ts). It needs no sign-in unless `auth` says so */
+  env?: Env;
   /** true：照正式環境驗證登入，不加 DEV_NO_AUTH */
   auth?: boolean;
   method?: string;
@@ -150,7 +126,7 @@ const send = (path: string, o: RequestOpts, init: { method: string; body?: URLSe
   const headers = Object.fromEntries(
     Object.entries({ ...(init.origin ? { Origin: "http://localhost" } : {}), ...o.headers }).filter((e): e is [string, string] => e[1] !== undefined),
   );
-  const e = o.auth ? (o.env ?? env) : { ...(o.env ?? env), DEV_NO_AUTH: "1" };
+  const e = envWith(o.env ?? {}, o.auth ? {} : noSignIn);
   return (o.ai ? withAi(o.ai) : app).request(`http://localhost${path}`, { method: init.method, body: init.body, headers }, e);
 };
 

@@ -9,6 +9,7 @@ import { addDays, bizDate, csvCell, fmtDollars, fmtMoney, monthEnd, normalizeDay
 import { conditionHolds } from "../src/alerts";
 import { checkClose } from "../src/ledger/periods";
 import { startSync } from "../src/sync-workflow";
+import { envWith, mercuryWebhook, noSignIn, signIn, staging } from "./env";
 import { bankReports, categorise, count, db, fakeWorkflow, freshDb, get, html, jobRun, lock, one, post, scripted, sendMessage, src, syncRequest } from "./helpers";
 
 beforeEach(freshDb);
@@ -17,7 +18,7 @@ beforeEach(freshDb);
 describe("登入", () => {
   it("沒有設定 Access、沒有憑證、憑證亂填都回 403", async () => {
     expect((await get("/", { auth: true })).status).toBe(403);
-    const configured = { ...env, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud" };
+    const configured = envWith(signIn);
     expect((await get("/transactions", { auth: true, env: configured })).status).toBe(403);
     const bad = await app.request("http://localhost/", { headers: { "Cf-Access-Jwt-Assertion": "not.a.jwt" } }, configured);
     expect(bad.status).toBe(403);
@@ -26,7 +27,7 @@ describe("登入", () => {
   it("驗證失敗時講清楚原因：AUD 不符、網域不符、過期；全部正確才放行", async () => {
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256" }] });
-    const E = { ...env, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud-right" };
+    const E = envWith(signIn, { ACCESS_AUD: "aud-right" });
     const sign = (aud: string, iss = "https://team.cloudflareaccess.com", exp = "1h") =>
       new SignJWT({ email: "me@example.com" }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setAudience(aud).setIssuer(iss).setIssuedAt().setExpirationTime(exp).sign(privateKey);
     const check = async (token: string) => verifyAccess(new Request("https://x/", { headers: { "Cf-Access-Jwt-Assertion": token } }), E, keys);
@@ -44,7 +45,7 @@ describe("登入", () => {
   });
 
   it("DEV_NO_AUTH 只在 localhost 有效", async () => {
-    expect((await app.request("https://ledger.example.com/", {}, { ...env, DEV_NO_AUTH: "1" })).status).toBe(403);
+    expect((await app.request("https://ledger.example.com/", {}, envWith(noSignIn))).status).toBe(403);
     expect((await get("/")).status).toBe(200);
   });
 
@@ -57,7 +58,7 @@ describe("登入", () => {
     const routes = app.routes.filter((r) => r.method !== "ALL").map((r) => ({ method: r.method, path: r.path, url: `http://localhost${r.path.replace(/:\w+/g, "x")}` }));
     // A list that lost its routes would make the loops below pass without testing anything.
     expect(routes.length).toBeGreaterThanOrEqual(60);
-    const configured = { ...env, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud" };
+    const configured = envWith(signIn);
     const open: string[] = [];
     for (const r of routes) {
       const res = await app.request(r.url, { method: r.method, headers: { Origin: "http://localhost" } }, configured);
@@ -65,7 +66,7 @@ describe("登入", () => {
     }
     expect(open).toEqual(["POST /webhooks/mercury", "POST /webhooks/stripe/:account"]);
     for (const r of routes.filter((x) => x.method !== "GET" && !x.path.startsWith("/webhooks/"))) {
-      const res = await app.request(r.url, { method: r.method, headers: { Origin: "https://evil.example" } }, { ...env, DEV_NO_AUTH: "1" });
+      const res = await app.request(r.url, { method: r.method, headers: { Origin: "https://evil.example" } }, envWith(noSignIn));
       expect(`${r.method} ${r.path} ${res.status} ${await res.text()}`).toBe(`${r.method} ${r.path} 403 403：來源不符`);
     }
   });
@@ -293,9 +294,9 @@ describe("頁面", () => {
     await post("/settings", { theme: "dark", company_name: "Example LLC", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "", reminder_days: "30", email_mode: "attention", large_amount: "2000", owner_names: "" });
     await post("/settings", { theme: "dark", company_name: "Example LLC", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "", reminder_days: "30", email_mode: "attention", large_amount: "2000", owner_names: "" }); // 沒變就不記
     await syncRequest("old", "2026-01-01T00:00:00Z", "done");
-    const SYNC = { create: async () => ({}) }; // 不真的開背景工作
-    await post("/sync", {}, { env: { ...env, SYNC } });
-    await post("/sync", {}, { env: { ...env, SYNC } }); // 已經在跑，不重複記
+    const E = envWith({ SYNC: fakeWorkflow<{ id: string }>().binding }); // starts no background sync
+    await post("/sync", {}, { env: E });
+    await post("/sync", {}, { env: E }); // 已經在跑，不重複記
     await db().prepare("INSERT INTO alerts (id, kind, severity, message, created_at) VALUES ('al1', 'x', 'warning', '測試警示', '2026-01-01')").run();
     await post("/alerts/al1/resolve", {});
     const actions = (await db().prepare("SELECT entity || ':' || action AS k FROM audit_log ORDER BY at").all<{ k: string }>()).results.map((r) => r.k);
@@ -320,7 +321,7 @@ describe("頁面", () => {
     // 側邊欄在設定下面
     expect(all).toMatch(/href="\/settings".*href="\/activity"/s);
     // 總覽的 webhook 狀態不把驗證請求算成事件
-    const dash = await (await get("/", { env: { ...env, MERCURY_WEBHOOK_SECRET: "s" } })).text();
+    const dash = await (await get("/", { env: envWith(mercuryWebhook) })).text();
     expect(dash).toContain("已啟用，最近 7 天沒有事件");
   });
 
@@ -412,7 +413,7 @@ describe("頁面", () => {
 
   it("超過 30 分鐘沒有回報的背景同步顯示失敗（看進度不寫資料庫），可以重新開始；在跑的再按一次沿用同一個", async () => {
     const wf = fakeWorkflow<{ id: string }>();
-    const E = { ...env, SYNC: wf.binding };
+    const E = envWith({ SYNC: wf.binding });
     // A run that started 31 minutes ago and has not reported since.
     const { req: quiet } = await startSync(E, "user", Date.now() - 31 * 60_000);
     const stale = await (await get(`/sync/${quiet.id}`, { env: E })).text();
@@ -433,9 +434,9 @@ describe("頁面", () => {
   });
 
   it("設了 ENV_NAME 就在每一頁標出環境名稱，正式環境不顯示", async () => {
-    const staging = await (await get("/", { env: { ...env, ENV_NAME: "staging" } })).text();
-    expect(staging).toContain('class="env-tag"');
-    expect(staging).toContain("<title>[staging] ");
+    const page = await (await get("/", { env: envWith(staging) })).text();
+    expect(page).toContain('class="env-tag"');
+    expect(page).toContain("<title>[staging] ");
     expect(await (await get("/")).text()).not.toContain("env-tag");
   });
 

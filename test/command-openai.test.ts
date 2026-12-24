@@ -6,13 +6,14 @@ import { aiPorts } from "../src/ai";
 import { conversationFiles } from "../src/command/files";
 import { retryTurn, type AgentTurn } from "../src/command/run";
 import { commandTools } from "../src/command/tools";
+import { aiKeys, envWith } from "./env";
 import { count, db, freshDb, inline, one, sendMessage, setSetting, urlOf } from "./helpers";
 
 beforeEach(freshDb);
 afterEach(() => vi.unstubAllGlobals());
 
 const TODAY = "2026-03-20";
-const KEYS = { ...env, ANTHROPIC_API_KEY: "test-anthropic", OPENAI_API_KEY: "test-openai", AI_MODEL: "", OPENAI_MODEL: "" };
+const KEYS = envWith(aiKeys);
 
 /** A Responses API request, as far as these tests read it. */
 type Body = { input: unknown[]; tools: { type: string; name: string; parameters: Record<string, unknown>; strict: boolean }[]; [k: string]: unknown };
@@ -210,11 +211,11 @@ describe("a conversation keeps the AI it started with", () => {
   it("when its AI has no key, the turn fails saying so, and nothing goes to the other AI", async () => {
     const sent = fakeProviders();
     await setSetting(db(), "ai_provider", "openai");
-    const openAiOnly = await sendMessage(db(), env.BUCKET, aiPorts({ ...KEYS, OPENAI_API_KEY: undefined }).commandAgent, { text: "一", files: [] }, TODAY);
+    const openAiOnly = await sendMessage(db(), env.BUCKET, aiPorts(envWith(aiKeys, { OPENAI_API_KEY: undefined })).commandAgent, { text: "一", files: [] }, TODAY);
     expect(openAiOnly.turn).toMatchObject({ status: "failed", error: "沒有設定 OPENAI_API_KEY：這個對話用 OpenAI，對話開始後不會換 AI；要換就在設定頁改主要 AI，再開新對話" });
 
     await setSetting(db(), "ai_provider", "claude");
-    const claudeOnly = await sendMessage(db(), env.BUCKET, aiPorts({ ...KEYS, ANTHROPIC_API_KEY: undefined }).commandAgent, { text: "二", files: [] }, TODAY);
+    const claudeOnly = await sendMessage(db(), env.BUCKET, aiPorts(envWith(aiKeys, { ANTHROPIC_API_KEY: undefined })).commandAgent, { text: "二", files: [] }, TODAY);
     expect(claudeOnly.turn).toMatchObject({ status: "failed", error: "沒有設定 ANTHROPIC_API_KEY：這個對話用 Claude，對話開始後不會換 AI；要換就在設定頁改主要 AI，再開新對話" });
     expect(sent).toHaveLength(0);
   });

@@ -9,7 +9,8 @@ export interface Env {
   ACCESS_TEAM_DOMAIN: string;
   ACCESS_AUD: string;
   CF_ACCOUNT_ID: string;
-  D1_DATABASE_ID: string;
+  /** The database the daily backup exports. deploy/deploy.mjs fills it in from database_id; not set in development */
+  D1_DATABASE_ID?: string;
   MERCURY_API_TOKEN?: string;
   /** 選用：Mercury API 位址，沒設就是正式環境。staging 設成 https://api-sandbox.mercury.com/api/v1 */
   MERCURY_API_BASE?: string;
@@ -36,7 +37,7 @@ export interface Env {
   EMAIL?: SendEmail;
   STATUS_EMAIL_FROM?: string;
   STATUS_EMAIL_TO?: string;
-  /** 選用：網站網址，放在狀態信裡的連結 */
+  /** The site's address, for the links in mails. deploy/deploy.mjs fills it in from routes; not set in development */
   SITE_URL?: string;
   /** 只給本機開發用（.dev.vars）：設成 "1" 會跳過 Access 驗證 */
   DEV_NO_AUTH?: string;

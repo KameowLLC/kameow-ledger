@@ -10,10 +10,10 @@ import { runDailyBackup, stagingSkipsBackup } from "./daily";
 const STALE_AFTER_MS = 2 * 86400_000;
 
 /** What the backup's state needs from the environment: the database, and whether it backs up */
-export type BackupStateEnv = Pick<Env, "DB" | "ENV_NAME" | "CF_API_TOKEN" | "CF_ACCOUNT_ID" | "D1_DATABASE_ID">;
+export type BackupStateEnv = Pick<Env, "DB" | "ENV_NAME" | "CF_API_TOKEN">;
 
 export interface BackupState {
-  /** Staging without its backup settings: what the pages and mails say in place of the last backup. null when this environment backs up. */
+  /** Staging without CF_API_TOKEN: what the pages and mails say in place of the last backup. null when this environment backs up. */
   off: string | null;
   /** The last successful backup: when, and its R2 key */
   last: { at: string; key: string | null } | null;
@@ -21,23 +21,21 @@ export interface BackupState {
 
 /** The backup's state in this environment: the last successful backup, and whether this staging does not back up. */
 export async function backupState(env: BackupStateEnv): Promise<BackupState> {
-  const skipped = stagingSkipsBackup(env);
   const run = await lastRun(env.DB, "daily_backup", true);
   return {
-    off: skipped ? `staging 不備份（沒有設定 ${skipped.join("、")}）` : null,
+    off: stagingSkipsBackup(env) ? "staging 不備份（沒有設定 CF_API_TOKEN）" : null,
     last: run?.finished_at ? { at: run.finished_at, key: run.stats?.key ?? null } : null,
   };
 }
 
 /**
- * The daily backup job. Staging without its backup settings skips it: no run is recorded and nothing is stale, so the
- * 警示 a failed or missing backup left behind are cleared. Elsewhere it runs as the daily_backup job (a failure raises
+ * The daily backup job. Staging without CF_API_TOKEN skips it: no run is recorded and nothing is stale, so the 警示 a
+ * failed or missing backup left behind are cleared. Elsewhere it runs as the daily_backup job (a failure raises
  * job_failed), then backup_stale holds while the last success is more than 2 days old, and ends otherwise.
  */
 export async function runBackupJob(env: Env, f: typeof fetch = fetch, now = Date.now()): Promise<void> {
-  const skipped = stagingSkipsBackup(env);
-  if (skipped) {
-    console.log(`daily_backup skipped: staging does not back up without ${skipped.join(", ")}`);
+  if (stagingSkipsBackup(env)) {
+    console.log("daily_backup skipped: staging does not back up without CF_API_TOKEN");
     await conditionEnded(env.DB, "job_failed", "daily_backup");
     await conditionEnded(env.DB, "backup_stale", null);
     return;

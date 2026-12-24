@@ -7,13 +7,14 @@ import { saveRule } from "../src/rules";
 import { memoryMercury, type MercuryTxn } from "../src/sync/mercury-source";
 import { ingestStripeEvent, syncStripe } from "../src/sync/stripe";
 import { httpStripe, memoryStripes, type StripeBalanceTxnRecord, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
+import { envWith, oneStripe, STRIPE } from "./env";
 import { count, db, fakeAi, freshDb, html, lock, one, post } from "./helpers";
 
 beforeEach(freshDb);
 
 // Made-up Stripe and Mercury data only (hard rule 10)
 const T = (iso: string) => Date.parse(iso) / 1000;
-const CONFIG = JSON.stringify([{ name: "Example Stripe", key: "rk_test_history" }]);
+const CONFIG = oneStripe.STRIPE_ACCOUNTS;
 const PAYOUT: StripeBalanceTxnRecord = {
   id: "txn_test_po1", object: "balance_transaction", amount: -1912, fee: 0, net: -1912, currency: "usd", created: T("2026-03-10T18:00:00Z"),
   available_on: T("2026-03-10T18:00:00Z"), reporting_category: "payout", type: "payout", source: "po_test_1", status: "available", description: "STRIPE PAYOUT",
@@ -25,7 +26,7 @@ const stripe = () => {
     balanceTransactions: [PAYOUT],
     payouts: [{ id: "po_test_1", amount: 1912, arrival_date: T("2026-03-12T12:00:00Z") }],
   };
-  return memoryStripes({ rk_test_history: records });
+  return memoryStripes({ [STRIPE.key]: records });
 };
 const deposit = (id: string, amount: number): MercuryTxn => ({
   id, amount, status: "sent", kind: "externalTransfer", createdAt: "2026-03-12T15:00:00Z", postedAt: "2026-03-12T16:00:00Z", counterpartyName: "STRIPE", bankDescription: "STRIPE TRANSFER",
@@ -39,7 +40,7 @@ const mercury = (txns: MercuryTxn[]) => {
 };
 const ai = fakeAi({ classifier: async () => ({ model: "m", results: [] }) });
 const DEPOSITS = [deposit("dep1", 19.12), deposit("odd", 50)];
-const withStripe = () => runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { stripe: stripe(), mercury: mercury(DEPOSITS), ai });
+const withStripe = () => runSync(envWith(oneStripe), { stripe: stripe(), mercury: mercury(DEPOSITS), ai });
 type Row = { id: string; category_code: string; classified_by: string | null; review_status: string; linked_txn_id: string | null };
 const row = (id: string) => one<Row>("SELECT id, category_code, classified_by, review_status, linked_txn_id FROM transactions WHERE source = 'mercury' AND external_id = ?", id);
 const payoutId = async () => (await one<{ id: string }>("SELECT id FROM transactions WHERE external_id = 'txn_test_po1'"))!.id;
@@ -66,7 +67,7 @@ describe("putting right the Stripe deposits already filed as income", () => {
     expect(await row("odd")).toMatchObject({ category_code: "4000", review_status: "confirmed" });
 
     await confirmTxn(db(), d.id);
-    await runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { stripe: stripe(), mercury: mercury(DEPOSITS), ai });
+    await runSync(envWith(oneStripe), { stripe: stripe(), mercury: mercury(DEPOSITS), ai });
     expect(await row("dep1")).toMatchObject({ category_code: "8000", review_status: "confirmed", linked_txn_id: await payoutId() });
   });
 
@@ -171,9 +172,9 @@ describe("when deposits are put right: once every Stripe account's history is im
 
   it("not while an account whose import is not finished fails; once every account is read", async () => {
     await filedAsIncome();
-    const TWO = JSON.stringify([{ name: "Example Stripe", key: "rk_test_history" }, { name: "Example Shop", key: "rk_test_shop" }]);
+    const TWO = JSON.stringify([STRIPE, { name: "Example Shop", key: "rk_test_shop" }]);
     const shop: StripeRecords = { account: { id: "acct_test_shop", created: T("2025-05-10T18:00:00Z") }, balance: { available: [], pending: [] } };
-    const good = memoryStripes({ rk_test_history: records([PAYOUT]), rk_test_shop: shop });
+    const good = memoryStripes({ [STRIPE.key]: records([PAYOUT]), rk_test_shop: shop });
     const broken: StripeConnect = (a) => (a.key === "rk_test_shop" ? httpStripe(a.key, (async () => new Response("{}", { status: 401 })) as typeof fetch) : good(a));
     await syncStripe(db(), TWO, good, { budget: 0 }); // both imports start, cut short
     await expect(syncStripe(db(), TWO, broken)).rejects.toThrow("Example Shop");
@@ -185,12 +186,12 @@ describe("when deposits are put right: once every Stripe account's history is im
   it("a payout that arrives by webhook puts right the deposit filed as income", async () => {
     await filedAsIncome();
     const r = records([]);
-    const connect = memoryStripes({ rk_test_history: r });
+    const connect = memoryStripes({ [STRIPE.key]: r });
     await syncStripe(db(), CONFIG, connect); // imported, with no payout yet
     expect(await row("dep1")).toMatchObject({ category_code: "4000", review_status: "confirmed" });
     r.balanceTransactions = [PAYOUT];
     r.events = [{ id: "evt_test_po", type: "payout.paid", data: { object: { id: "po_test_1", object: "payout", balance_transaction: "txn_test_po1" } } }];
-    await ingestStripeEvent(db(), connect({ name: "Example Stripe", key: "rk_test_history" }), "stripe_acct_test_hist", false, "evt_test_po");
+    await ingestStripeEvent(db(), connect(STRIPE), "stripe_acct_test_hist", false, "evt_test_po");
     expect(await row("dep1")).toMatchObject(reopened);
   });
 });

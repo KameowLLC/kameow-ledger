@@ -20,6 +20,14 @@ All notable changes to this project are documented here. The format follows
   every month from closing, even when what was read adds up to the balance.
 - The AI command knows that a 規則 it proposes can be set on a Stripe 商品, a
   direction and an amount.
+- `D1_DATABASE_ID` and `SITE_URL` are no longer settings: the daily backup
+  exports the database in `database_id`, and mails link to the hostname in
+  `routes`. A settings file that still has them works while they agree;
+  otherwise the deployment stops and says which to check.
+- Mail needs only `STATUS_EMAIL_FROM` in the settings; the `send_email` binding
+  follows from it.
+- Staging backs up when it has the secret `CF_API_TOKEN`. If another backup
+  setting is then missing, the backup fails with a 警示, as in production.
 
 ### Fixed
 
@@ -52,5 +60,11 @@ All notable changes to this project are documented here. The format follows
 - A month whose 關帳 was cut off before its files were stored has a 警示.
 - Two 關帳 sent at once no longer show an error, and a 交易 that arrives at that
   moment keeps the month open.
+- After a restore into a new database, the daily backup no longer goes on
+  exporting the old one.
+- Two installations in one Cloudflare account no longer share Workflows when only
+  `name` was changed.
+- A private repository made from the template ignores `.env` and `.dev.vars`
+  files.
 - A job that was cut off reads as failed on 總覽 and 紀錄 after 15 minutes, not as
   running until it is run again, and the next daily run raises its 警示.

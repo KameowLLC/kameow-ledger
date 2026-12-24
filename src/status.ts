@@ -25,7 +25,7 @@ export interface LedgerStatus {
   backup: BackupState;
 }
 
-/** What the status reads of the environment: the backup's settings, and which sources a sync round has */
+/** What the status reads of the environment: whether it backs up, and which sources a sync round has */
 export type StatusEnv = BackupStateEnv & Pick<Env, "STRIPE_ACCOUNTS">;
 
 /** today 用來算提醒事項還有幾天。The environment, not only its database: the backup's state depends on it. */

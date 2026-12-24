@@ -1,7 +1,7 @@
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_UNPROCESSED_PER_DAY, signWebhook } from "../src/webhook-delivery";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripeConnect, type StripeEventRecord, type StripeRecords } from "../src/sync/stripe-source";
+import { envWith, signIn } from "./env";
 import { count, db, freshDb, html, one, withStripe } from "./helpers";
 
 // Made-up Stripe data only (hard rule 10)
@@ -11,7 +11,7 @@ const ACCOUNTS = JSON.stringify([
   { name: "Example Sponsor", key: "rk_test_sponsor", webhookSecret: SECRET },
   { name: "Example Shop", key: "rk_test_shop", webhookSecret: SHOP_SECRET },
 ]);
-const E = { ...env, STRIPE_ACCOUNTS: ACCOUNTS };
+const E = envWith({ STRIPE_ACCOUNTS: ACCOUNTS });
 const URL_ = (acct = "acct_test1") => `https://ledger.example.com/webhooks/stripe/${acct}`;
 const T = (iso: string) => Date.parse(iso) / 1000;
 
@@ -121,7 +121,7 @@ describe("POST /webhooks/stripe/:account", () => {
     const s = records();
     const noSecret = JSON.stringify([{ name: "Example Sponsor", key: "rk_test_sponsor" }]);
     for (const STRIPE_ACCOUNTS of [noSecret, undefined, "not json"]) {
-      expect(await deliver(s.connect, body(), { env: { ...env, STRIPE_ACCOUNTS } })).toMatchObject({ status: 200 });
+      expect(await deliver(s.connect, body(), { env: envWith({ STRIPE_ACCOUNTS }) })).toMatchObject({ status: 200 });
     }
     expect(s.sponsor.reads ?? []).toEqual([]);
     expect(await count("transactions")).toBe(0);
@@ -171,7 +171,7 @@ describe("POST /webhooks/stripe/:account", () => {
 
   it("skips Access but not the other checks: another method or path still needs sign-in", async () => {
     const s = records();
-    const configured = { ...E, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud" };
+    const configured = envWith(E, signIn);
     expect((await deliver(s.connect, body(), { env: configured })).status).toBe(200);
     const app = withStripe(s.connect);
     expect((await app.request(URL_(), { method: "GET" }, configured)).status).toBe(403);

@@ -10,6 +10,7 @@ import { memoryMercury, type MercuryRecords, type MercurySource, type MercuryTxn
 import { MAX_WRITES_PER_RUN, syncRound } from "../src/sync/round";
 import { syncStripe } from "../src/sync/stripe";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
+import { envWith } from "./env";
 import { count, db, fakeAi, freshDb, html, one, syncRequest } from "./helpers";
 
 // Importing the sources' 交易 (src/sync/import.ts), through each source's sync: an import cut short, an account that
@@ -117,7 +118,7 @@ describe("one account that cannot be read does not stop the others, and what was
   it("one Stripe account importing beside one whose key is refused: 立刻同步 goes on to the end, and does not say all is done", async () => {
     const connect = memoryStripes({ rk_test_a: stripeAccount("acct_test1", fees(250)) });
     await syncRequest("q", new Date().toISOString());
-    const E = { ...env, STRIPE_ACCOUNTS: TWO };
+    const E = envWith({ STRIPE_ACCOUNTS: TWO });
     const deps = { stripe: connect, mercury: memoryMercury(), ai: noAi };
     let rounds = 1;
     while (await runSyncRound(E, { id: "q", attempt: "q" }, deps)) expect(rounds++).toBeLessThan(10);
