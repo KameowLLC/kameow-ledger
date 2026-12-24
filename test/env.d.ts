@@ -8,3 +8,10 @@ declare global {
     }
   }
 }
+
+declare module "vitest" {
+  interface ProvidedContext {
+    /** The settings of wrangler.jsonc the tests run with (vitest.config.ts) */
+    wranglerConfig: { vars: Record<string, string> };
+  }
+}
