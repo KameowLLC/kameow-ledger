@@ -14,7 +14,12 @@ const base = parse(readFileSync(`${HERE}wrangler.jsonc`, "utf8"));
 const template = readFileSync(`${HERE}deploy/template/wrangler.jsonc`, "utf8");
 const ID = "11111111-2222-3333-4444-555555555555";
 const OTHER_ID = "99999999-8888-7777-6666-555555555555";
-const filledIn = template.replaceAll(/REPLACE_WITH_\w+/g, ID).replaceAll("example.com", "books.test").replaceAll("yourteam", "myteam");
+const STAGING_ID = "66666666-7777-8888-9999-000000000000";
+const filledIn = template
+  .replace("REPLACE_WITH_D1_DATABASE_ID", ID)
+  .replace("REPLACE_WITH_STAGING_D1_DATABASE_ID", STAGING_ID)
+  .replaceAll("example.com", "books.test")
+  .replaceAll("yourteam", "myteam");
 
 const TARGETS = ["production", "staging"];
 /** What wrangler gets for `target` when the private file states `own` for it */
@@ -84,9 +89,33 @@ test("and is refused when they do not, without showing the IDs", () => {
   }
 });
 
-test("a site without a custom domain states its own address", () => {
-  const vars = { SITE_URL: "https://books.test/ledger" };
-  for (const target of TARGETS) assert.equal(settings(target, { routes: ["books.test/ledger/*"], vars }).vars.SITE_URL, vars.SITE_URL);
+test("a site without a custom domain states its own address, and has to when it sends mail", () => {
+  const SITE_URL = "https://books.test/ledger";
+  const STATUS_EMAIL_FROM = "ledger@books.test";
+  for (const target of TARGETS)
+    for (const routes of [["books.test/ledger/*"], []]) {
+      const vars = (own) => settings(target, { routes, vars: own }).vars;
+      assert.equal(vars({ SITE_URL, STATUS_EMAIL_FROM }).SITE_URL, SITE_URL);
+      assert.equal(vars({ STATUS_EMAIL_FROM: "" }).SITE_URL, undefined);
+      assert.throws(() => vars({ STATUS_EMAIL_FROM }), {
+        message: `${target}: mails link to the site, and routes has no custom domain to take its address from. Give it in vars, as SITE_URL.`,
+      });
+    }
+});
+
+test("staging has nothing of production's: it would sync the sandbox into the books, or take its place", () => {
+  const { env, ...production } = merge(base, parse(filledIn));
+  const share = (own) => merge(base, over(parse(filledIn), { env: { staging: own } }));
+  const over = (of, own) => (own?.constructor === Object ? { ...of, ...Object.fromEntries(Object.entries(own).map(([k, v]) => [k, over(of?.[k], v)])) } : own);
+  for (const [what, own] of Object.entries({
+    name: { name: production.name },
+    routes: { routes: production.routes },
+    "d1_databases.database_id": { d1_databases: [{ binding: "DB", database_id: ID }] },
+    "r2_buckets.bucket_name": { r2_buckets: production.r2_buckets },
+    "workflows.name": { workflows: [{ binding: "SYNC", name: production.workflows[0].name }] },
+  }))
+    assert.throws(() => share(own), { message: `staging: ${what} is production's. Give staging its own.` });
+  assert.ok(env.staging);
 });
 
 test("a renamed Worker gets Workflows of its own: two installations in one account must not share one", () => {
@@ -95,7 +124,8 @@ test("a renamed Worker gets Workflows of its own: two installations in one accou
     assert.deepEqual(names({}), (target === "staging" ? base.env.staging : base).workflows.map((w) => w.name));
     assert.deepEqual(names({ name: "books" }), ["books-sync", "books-command"]);
     // A name the file gives stays, also the one the Worker had before
-    assert.deepEqual(names({ name: "books", workflows: [{ binding: "SYNC", name: "ledger-sync" }] }), ["ledger-sync", "books-command"]);
+    const [before] = names({});
+    assert.deepEqual(names({ name: "books", workflows: [{ binding: "SYNC", name: before }] }), [before, "books-command"]);
   }
 });
 
@@ -239,6 +269,8 @@ test("nothing runs while a setting is missing or wrong", () => {
   };
   refused(template, /The staging settings still have an example value: ledger-staging\.example\.com/);
   refused(filledIn.replace('"BUCKET"', '"BUKET"'), /r2_buckets: app\/wrangler\.jsonc has no binding BUKET/);
+  // A copy of production's
+  refused(filledIn.replace(STAGING_ID, ID), /Not deployed\. wrangler\.jsonc: staging: d1_databases\.database_id is production's\./);
   // After a restore into a new database, in a file from before
   refused(filledIn.replace('"vars": {', `"vars": { "D1_DATABASE_ID": "${OTHER_ID}",`), /Not deployed\. wrangler\.jsonc: production: D1_DATABASE_ID and database_id differ\./);
   refused(filledIn.replace("{", ""), /Not deployed\. wrangler\.jsonc: /);
@@ -270,6 +302,21 @@ test("production gets only what main has on GitHub", () => {
   done("git push -q && git reset -q --hard HEAD~1");
   refused(); // not pulled
   done("git pull -q && ./deploy.sh production", { input: "y\n" });
+});
+
+test("nor a file that is only in app/: wrangler applies every migration it finds there", () => {
+  const local = join(ledger, "app/migrations/0099_mine.sql");
+  mkdirSync(join(ledger, "app/migrations"), { recursive: true });
+  writeFileSync(local, "DROP TABLE transactions;\n");
+  for (const hidden of ["", "git config --global status.showUntrackedFiles no; "]) {
+    const { status, output } = sh(`${hidden}./deploy.sh production`, { input: "y\n", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") });
+    assert.deepEqual([status, calls()], [1, []]);
+    assert.match(output, /Not deployed\. app\/ has files that are not in kameow-ledger: migrations\/0099_mine\.sql/);
+  }
+  // Notes beside app/ go nowhere, and staging gets the folder as it is
+  rmSync(local);
+  writeFileSync(join(ledger, "notes.txt"), "mine\n");
+  done("./deploy.sh production", { input: "y\n" });
 });
 
 test("follow.yml moves app/ to a newer version that passed, and staging gets it", () => {

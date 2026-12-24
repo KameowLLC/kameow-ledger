@@ -41,7 +41,7 @@ const host = (url) => (URL.canParse(url) ? new URL(url).host : undefined);
 /**
  * The settings of `target` with what follows from them filled in:
  * - The backup exports the database the Worker uses, and mails link to the site's address. A file from before may state
- *   the two as well, but not differently.
+ *   the two as well, but not differently. A site without a custom domain states its address itself.
  * - A Workflow is named after the Worker, as in `base`. The name is unique in the account, so two Workers cannot share it.
  * - With a sender there is mail, so the Worker gets the binding.
  */
@@ -52,6 +52,8 @@ function complete(target, settings, base, own) {
   const differ = (stated, from) => new Error(`${target}: ${stated} and ${from} differ. Check ${from}, then delete ${stated}: it is taken from there.`);
   if (vars.D1_DATABASE_ID && vars.D1_DATABASE_ID !== id) throw differ("D1_DATABASE_ID", "database_id");
   if (vars.SITE_URL && domain && host(vars.SITE_URL) !== host(`https://${domain}`)) throw differ("SITE_URL", "routes");
+  if (vars.STATUS_EMAIL_FROM && !domain && !vars.SITE_URL)
+    throw new Error(`${target}: mails link to the site, and routes has no custom domain to take its address from. Give it in vars, as SITE_URL.`);
   const named = ({ binding }) => own.workflows?.some((w) => w.binding === binding && w.name);
   return {
     ...settings,
@@ -61,13 +63,23 @@ function complete(target, settings, base, own) {
   };
 }
 
-/** The settings of an installation: its own over those here, completed for production and staging. */
+/** What a Worker has to itself. With one of these the same, staging would sync the sandbox into the books, or take production's place. */
+const OWNED = {
+  name: (s) => [s.name],
+  routes: (s) => s.routes.map((route) => route.pattern ?? route),
+  "d1_databases.database_id": (s) => s.d1_databases.map((d) => d.database_id),
+  "r2_buckets.bucket_name": (s) => s.r2_buckets.map((b) => b.bucket_name),
+  "workflows.name": (s) => s.workflows.map((w) => w.name),
+};
+
+/** The settings of an installation: its own over those here, completed for production and staging, which share nothing. */
 export function merge(base, own) {
-  const { env, ...production } = over(base, own);
-  return {
-    ...complete("production", production, base, own),
-    env: { ...env, staging: complete("staging", env.staging, base.env.staging, own.env?.staging ?? {}) },
-  };
+  const { env, ...rest } = over(base, own);
+  const production = complete("production", rest, base, own);
+  const staging = complete("staging", env.staging, base.env.staging, own.env?.staging ?? {});
+  for (const [what, of] of Object.entries(OWNED))
+    if (of(staging).some((value) => of(production).includes(value))) throw new Error(`staging: ${what} is production's. Give staging its own.`);
+  return { ...production, env: { ...env, staging } };
 }
 
 /** The first example value left in the settings of `target`, if any. */
@@ -118,6 +130,9 @@ async function deploy(target) {
     run("git", ["fetch", "--quiet", "origin", "main"], { cwd: PRIVATE });
     if (spawnSync("git", ["diff", "--quiet", "FETCH_HEAD"], { cwd: PRIVATE }).status !== 0)
       stop("Not deployed. Production gets what main has on GitHub, and this folder differs: pull, or commit and push, first.");
+    // git diff says nothing of a file git does not know, and wrangler applies every migration it finds
+    const unknown = spawnSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: APP, encoding: "utf8" });
+    if (unknown.status !== 0 || unknown.stdout) stop(`Not deployed. app/ has files that are not in kameow-ledger: ${unknown.stdout.trim().replaceAll("\n", ", ")}`);
     if ((await ask("Deploy it to production? [y/N] ")).trim().toLowerCase() !== "y") stop("Not deployed.");
   }
 

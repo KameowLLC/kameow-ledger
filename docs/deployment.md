@@ -101,7 +101,8 @@ see each new version before production gets it.
    ```
 
 2. Set the same values under `env.staging`, which inherits nothing from
-   production. It needs [sign-in](#sign-in) of its own.
+   production. It needs [sign-in](#sign-in) of its own. `deploy.sh` refuses
+   settings in which the two share a database, a bucket, an address or a name.
 3. Copy `secrets.example` to `.secrets.staging` and fill it in: a Mercury token
    made in the sandbox, and Stripe test keys (`rk_test_…`). Staging makes no
    backups unless you give it a `CF_API_TOKEN`.
@@ -130,7 +131,8 @@ git pull
 ```
 
 Production gets what `main` has on GitHub and nothing else: `deploy.sh` refuses
-if your folder differs, shows the version and asks first.
+if your folder differs or `app/` has a file of its own, shows the version and
+asks first.
 
 - **Update now**: run the `follow` workflow from the Actions tab.
 - **Stay on a version**: disable the `follow` workflow on the Actions tab.
@@ -236,7 +238,8 @@ Optional. See [Usage](usage.md#mail) for what is sent.
 
 1. Turn on Cloudflare Email Service for your domain and verify it.
 2. In your `wrangler.jsonc`, set `STATUS_EMAIL_FROM`, the sender. Empty means no
-   mail.
+   mail. If `routes` has no custom domain, also set `SITE_URL` under `vars`, the
+   address the mails link to.
 3. Set the recipient: `npx wrangler secret put STATUS_EMAIL_TO`
 4. Deploy, then press 「寄一封測試信」 in 設定.
 

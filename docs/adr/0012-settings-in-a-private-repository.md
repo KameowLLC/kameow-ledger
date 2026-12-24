@@ -20,7 +20,8 @@ owner wants one copy of the code: nothing to keep in step by hand, and no second
   the Worker's `name`, and the mail binding from `STATUS_EMAIL_FROM`. Written twice, two values can differ and nobody
   notices: after a restore into a new database, the backup went on exporting the old one and reported success. A file
   that still states `D1_DATABASE_ID` or `SITE_URL` is accepted while it agrees; when it does not, it stops the
-  deployment.
+  deployment. So does a site that sends mail but has neither a custom domain nor `SITE_URL`, and a staging that has
+  production's database, bucket, address, name or Workflow.
 - **The settings file is a wrangler configuration of its own**, without an entry point. Other wrangler commands
   (`secret put`, `d1 time-travel`, `rollback`) work in the private repository, and a plain `wrangler deploy` there fails
   instead of publishing something.
