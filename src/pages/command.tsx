@@ -30,7 +30,6 @@ import { UNCATEGORIZED } from "../category-roles";
 import { describeRule } from "../rule-conditions";
 import { RuleFields } from "./rules";
 import { CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, REPEAT_LABEL, type Deadline, type DeadlineCategory } from "../deadlines";
-import { LedgerError } from "../lib/errors";
 import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT } from "../lib/upload";
 import { bizDate, fmtDateTime, fmtDollars } from "../lib/util";
@@ -468,6 +467,9 @@ export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
   );
 };
 
+/** What takes the place of a reply still awaited when its conversation is gone: it reads itself again no more. */
+const NoReply: FC = () => <div class="msg msg-ai muted small">這個對話已經刪除或過期，不會再有回答。</div>;
+
 export const TurnView: FC<TurnProps> = (props) => (
   <>
     <div class="msg msg-user">
@@ -578,10 +580,10 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
   );
 };
 
-/** A turn as its conversation shows it: whether it is the last one, its 提案 as confirming them would do now. */
-async function loadTurn(db: D1Database, id: string): Promise<TurnProps> {
+/** A turn as its conversation shows it: whether it is the last one, its 提案 as confirming them would do now. Null once its conversation is gone. */
+async function loadTurn(db: D1Database, id: string): Promise<TurnProps | null> {
   const t = await turnInConversation(db, id);
-  if (!t) throw new LedgerError("找不到這則訊息（對話可能已經過期）", 404);
+  if (!t) return null;
   const [cats, now] = await Promise.all([getCategories(db), proposalsNow(db, t.turn.proposals, { today: bizDate(), files: t.files })]);
   return { turn: t.turn, cats, now, last: t.last };
 }
@@ -608,7 +610,8 @@ const postMessage = async (c: C, conversationId?: string) => {
   const files = ([] as unknown[]).concat(b.file ?? []).filter((f): f is File => f instanceof File && f.size > 0);
   const r = await startTurn(db, c.env.BUCKET, c.env.COMMAND, { conversationId, text: str(b.text as string), files }, bizDate());
   if (!conversationId) return c.redirect(`/command/${r.conversationId}`, 303);
-  return c.html(<TurnView {...await loadTurn(db, r.turn.id)} />);
+  const t = await loadTurn(db, r.turn.id);
+  return c.html(t ? <TurnView {...t} /> : <NoReply />);
 };
 
 export const commandRoutes = pageRoutes();
@@ -621,10 +624,14 @@ commandRoutes.get("/command/files/:conv/:name", async (c) => {
 commandRoutes.get("/command/:id", (c) => commandPage(c, c.req.param("id")));
 
 // A reply refreshing itself, and 重試: the AI's reply alone
-commandRoutes.get("/command/turns/:id", async (c) => c.html(<AiReply {...await loadTurn(c.env.DB, c.req.param("id"))} />));
+const reply = async (c: C) => {
+  const t = await loadTurn(c.env.DB, c.req.param("id")!);
+  return c.html(t ? <AiReply {...t} /> : <NoReply />);
+};
+commandRoutes.get("/command/turns/:id", reply);
 commandRoutes.post("/command/turns/:id/retry", async (c) => {
   await retryTurn(c.env.DB, c.env.COMMAND, c.req.param("id"), bizDate());
-  return c.html(<AiReply {...await loadTurn(c.env.DB, c.req.param("id"))} />);
+  return reply(c);
 });
 commandRoutes.post("/command", (c) => postMessage(c));
 commandRoutes.post("/command/:id", (c) => postMessage(c, c.req.param("id")));

@@ -381,6 +381,20 @@ describe("AI 指令頁", () => {
     expect(done).not.toContain("hx-trigger");
   });
 
+  it("a reply whose conversation is deleted meanwhile says so and stops asking: htmx leaves a 404 as it was, for ever", async () => {
+    const res = await send("/command", fakeWorkflow<{ turnId: string; today: string }>(), { text: "三月花了多少" });
+    const turn = (await one<{ id: string }>("SELECT id FROM command_turns"))!.id;
+    expect((await post(`${res.headers.get("HX-Redirect")}/delete`)).status).toBe(303);
+    const gone = await get(`/command/turns/${turn}`);
+    const text = await gone.text();
+    expect(gone.status).toBe(200);
+    expect(text).toContain("這個對話已經刪除或過期");
+    expect(text).not.toContain("hx-trigger");
+    // 重試 is a form: it is refused, with the reason in it
+    const retry = await post(`/command/turns/${turn}/retry`);
+    expect([retry.status, await retry.text()]).toEqual([404, "找不到這則訊息"]);
+  });
+
   it("真的背景工作：沒設定 API key 時那一輪標成失敗，畫面有重試", async () => {
     const wf = await introspectWorkflow(env.COMMAND);
     try {

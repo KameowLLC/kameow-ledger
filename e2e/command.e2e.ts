@@ -211,6 +211,17 @@ test("confirming a 確認交易 card moves the 交易 out of 待確認", async (
   await expect(page.locator(".chip", { hasText: "已確認" })).toBeVisible();
 });
 
+test("a reply still awaited when its conversation is deleted in another tab stops waiting and says so", async ({ page, baseURL }) => {
+  aiAnswer("e2e-gone", "Example answer");
+  d1("UPDATE command_turns SET status = 'running', answer = '' WHERE conversation_id = 'e2e-gone'");
+  await page.goto("/command/e2e-gone");
+  await expect(page.getByText("AI 正在思考…")).toBeVisible();
+  const res = await page.request.post("/command/e2e-gone/delete", { headers: { Origin: new URL(baseURL!).origin }, maxRedirects: 0 });
+  expect(res.status()).toBe(303);
+  await expect(page.getByText("這個對話已經刪除或過期，不會再有回答。")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("AI 正在思考…")).toHaveCount(0);
+});
+
 test("confirming a 收據 card shows the 收據 on the 交易明細 page", async ({ page }) => {
   // A synced 交易 with no 收據, and the invoice for it attached in the conversation
   syncedUncategorized("e2e-hosting", "2025-12-05", "Example Hosting", -2400);
