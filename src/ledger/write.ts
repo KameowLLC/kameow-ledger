@@ -871,9 +871,9 @@ export async function returnToReview(db: D1Database, from: ClassifiedFrom, c: { 
 
 /**
  * Hands a 交易 on 待分類 back to the AI's queue: its classified_by goes back to NULL, as for a 交易 nobody has
- * classified, with an audit entry that says why. For one an earlier version marked "fixed" without a 固定對應 (a
- * Treasury type). Written only if at that moment the 交易 is still open to automatic 分類, on 待分類, and as
- * the caller read it (`from`); returns whether it wrote.
+ * classified, with an audit entry that says why. For one an earlier version kept there as filed: by a 固定對應 it does not
+ * have (a Treasury type), or by a 規則 that filed nothing. Written only if at that moment the 交易 is still open to
+ * automatic 分類, on 待分類, and as the caller read it (`from`); returns whether it wrote.
  */
 export async function releaseToAiQueue(db: D1Database, from: ClassifiedFrom, reason: string): Promise<boolean> {
   const g = systemChange(db, {

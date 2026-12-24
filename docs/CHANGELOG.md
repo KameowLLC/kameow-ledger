@@ -110,6 +110,11 @@ All notable changes to this project are documented here. The format follows
   sync is running stays so.
 - An import that was cut short starts again when Mercury no longer goes on from
   where it stopped.
+- With very many 交易 in 待確認, after a first import say, saving a 規則 or a sync
+  no longer fails for asking the database too often. A 規則 files 100 of them at
+  once, and the next sync the rest.
+- A 交易 that a 固定對應 or a 規則 files is no longer sent to the AI when the sync
+  that recorded it was cut off in between.
 - The 警示 of a 提醒事項 says 剩 7 天以內; it said 剩不到 7 天 with exactly 7 left. One
   about a 交易 without a payee says （無對象） where it left a gap.
 - One account that cannot be read no longer stops the ones after it. 立刻同步 goes

@@ -68,6 +68,11 @@ describe("one sync round, one result for every source", () => {
       await round(async () => ({ model: "m", results: [] }));
       expect((await progress()).finished).toBe("有 1 筆 AI 試了 3 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次。");
     }
+    // Nor is there anything for the next sync when the third time it did not answer at all
+    await db().prepare("UPDATE transactions SET ai_attempts = 2").run();
+    await again();
+    await round(async () => { throw new Error("HTTP 529"); });
+    expect(await progress()).toMatchObject({ ai: { error: "AI 分類失敗：HTTP 529" }, finished: "有 1 筆 AI 試了 3 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次。" });
   });
 
   it("one source failing does not hide what the other did: the progress shows its figures and the error", async () => {

@@ -37,6 +37,19 @@ export function racing(when: { batch: true } | { read: (sql: string) => boolean 
   });
 }
 
+/** The database as it is, counting the statements prepared: D1 allows a request 1,000 queries. */
+export function countedDb(): { db: D1Database; statements: () => number } {
+  let n = 0;
+  const counted = new Proxy(db(), {
+    get(target, key) {
+      if (key === "prepare") n++;
+      const v: unknown = Reflect.get(target, key);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  return { db: counted, statements: () => n };
+}
+
 /** 每個測試都從全新的資料庫開始。 */
 export async function freshDb() {
   await reset();

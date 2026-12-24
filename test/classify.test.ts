@@ -11,7 +11,7 @@ import { buildSystemPrompt } from "../src/ai/classifier";
 import { applyClassification, confirmTxn, correctCategory, getTxn, sourceTxnsByExternalId, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
 import { DEFAULT_SETTINGS } from "../src/settings";
 import { openAlerts } from "../src/alerts";
-import { count, db, freshDb, lock, one, setSetting, src } from "./helpers";
+import { categorise, count, countedDb, db, freshDb, lock, one, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -368,6 +368,20 @@ describe("AI 分類", () => {
     expect(changeLines(released)).toEqual(["原因：規則不再把交易留在待分類，改送 AI 建議分類", "分類依據：規則 → （空）"]);
   });
 
+  it("is not asked about a 交易 that a 固定對應 or a 規則 files: the request that recorded it ended before it got there", async () => {
+    await insertRule(rule({}));
+    const [byRule, fixed, forAi] = [
+      await upsertSourceTxn(db(), src()),
+      await upsertSourceTxn(db(), src({ payee_raw: "Example Savings", raw_json: JSON.stringify({ kind: "internalTransfer" }) })),
+      await upsertSourceTxn(db(), src({ payee_raw: "Example Studio" })),
+    ];
+    const asked: string[] = [];
+    const r = await classifyQueueWithAI(db(), async (items, cats) => (asked.push(...items.map((i) => i.id)), answer("6210")(items, cats)));
+    expect([asked, r]).toEqual([[forAi.id], { classified: 3, failed: 0, remaining: 0, given_up: 0 }]);
+    expect(await getTxn(db(), byRule.id)).toMatchObject({ category_code: "6200", classified_by: "rule:r1", review_status: "confirmed", ai_attempts: 0 });
+    expect(await getTxn(db(), fixed.id)).toMatchObject({ category_code: "8000", classified_by: "fixed" });
+  });
+
   it("信心度超出範圍會被夾到 0 到 1；確認筆數設成 0 也一樣待確認", async () => {
     await setSetting(db(), "ai_trust_min_confirmed", 0);
     const a = await upsertSourceTxn(db(), src());
@@ -384,6 +398,43 @@ describe("AI 分類", () => {
     const r = await classifyQueueWithAI(db(), async (i, c) => (sizes.push(i.length), answer("6200")(i, c)));
     expect(sizes).toEqual([20, 5]);
     expect(r.classified).toBe(25);
+  });
+});
+
+describe("a great many 交易 that wait: a request may ask D1 only so much", () => {
+  const nobody: AiClassifier = async () => { throw new Error("the AI is not asked"); };
+  const waiting = async (n: number) => { for (let i = 0; i < n; i++) await upsertSourceTxn(db(), src()); };
+  const filed = () => count("transactions WHERE category_code = '6200'");
+
+  it("a 規則 is held against them in one read and files at most 100; the next sync files the rest before it asks the AI", async () => {
+    await waiting(230);
+    const none = countedDb();
+    await saveRule(none.db, { ...NO_CONDITIONS, priority: 100, payee_type: "equals", payee_value: "NOBODY", category_code: "6200", auto_confirm: 1 });
+    expect(none.statements()).toBeLessThan(20);
+    await addRule();
+    expect(await filed()).toBe(100);
+    expect(await classifyQueueWithAI(db(), nobody, 1)).toEqual({ classified: 100, failed: 0, remaining: 30, given_up: 0 });
+    expect(await classifyQueueWithAI(db(), nobody, 1)).toEqual({ classified: 30, failed: 0, remaining: 0, given_up: 0 });
+  });
+
+  it("those no later sync looks at come first: what the AI has filed, or was asked about three times", async () => {
+    await waiting(102);
+    const { results } = await db().prepare("SELECT id FROM transactions ORDER BY id DESC LIMIT 2").all<{ id: string }>();
+    await categorise(results[0].id, "6210", { review: "needs_review" });
+    await db().prepare("UPDATE transactions SET ai_attempts = 3 WHERE id = ?").bind(results[1].id).run();
+    await addRule();
+    expect(await filed()).toBe(100);
+    for (const { id } of results) expect((await getTxn(db(), id))!.category_code).toBe("6200");
+  });
+
+  it("those an earlier version held are handed back 50 a run", async () => {
+    await waiting(70);
+    await db().prepare("UPDATE transactions SET classified_by = 'fixed'").run();
+    const held = () => count("transactions WHERE classified_by = 'fixed'");
+    await classifyQueueWithAI(db(), nobody, 0);
+    expect(await held()).toBe(20);
+    await classifyQueueWithAI(db(), nobody, 0);
+    expect(await held()).toBe(0);
   });
 });
 
@@ -466,8 +517,7 @@ describe("automatic 分類 never overwrites what the owner decided", () => {
 
   it("when a 規則 files the 交易 before the AI answers, then the AI's answer does not replace it", async () => {
     const a = await upsertSourceTxn(db(), src());
-    await insertRule(rule({ auto_confirm: 0 }));
-    expect(await classifyQueueWithAI(db(), meanwhile(() => reapplyRules(db()), "6210"))).toMatchObject({ classified: 0 });
+    expect(await classifyQueueWithAI(db(), meanwhile(async () => { await insertRule(rule({ auto_confirm: 0 })); await reapplyRules(db()); }, "6210"))).toMatchObject({ classified: 0 });
     expect(await getTxn(db(), a.id)).toMatchObject({ category_code: "6200", classified_by: "rule:r1" });
   });
 

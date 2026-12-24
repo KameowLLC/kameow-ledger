@@ -23,7 +23,8 @@ In this order; the first that applies wins:
 1. **Fixed mapping** (固定對應): types the source is sure of, such as transfers,
    interest and Stripe fees.
 2. **Your rules** (規則): conditions on the payee, description, GL code, type,
-   card, Stripe product, direction or amount.
+   card, Stripe product, direction or amount. One you add or change also files
+   what still waits in 待確認: up to 100 交易 at once, the rest with the next sync.
 3. **AI**: a suggestion with a confidence and a reason. It always waits in
    待確認, however confident the AI is.
 

@@ -135,8 +135,8 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
   const accountsDone = r.accounts - r.pending_accounts;
   const aiTotal = r.classified + r.ai_remaining;
   // The lines above the sentence say what: a source or the AI that failed, an account not read to the end, 交易 the AI
-  // has yet to file
-  const leftOver = !!r.sync_error || !!r.ai_error || r.pending_accounts > 0 || r.ai_remaining > 0;
+  // has yet to file. Not an AI that failed on its last try: what that leaves is the owner's (`error`)
+  const leftOver = !!r.sync_error || r.pending_accounts > 0 || r.ai_remaining > 0 || (!!r.ai_error && !r.error);
   return {
     id: r.id,
     running: r.status === "running",
