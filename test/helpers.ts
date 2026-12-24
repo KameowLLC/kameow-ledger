@@ -137,6 +137,31 @@ export const post = (path: string, body: Record<string, string> = {}, o: Request
 /** 讀頁面的 HTML */
 export const html = async (path: string, o: RequestOpts = {}) => (await get(path, o)).text();
 
+const decoded = (s: string | null) => (s ?? "").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+/** What a browser sends from `page`'s form to `action`, with nothing changed in it: its hidden fields too. */
+export async function fieldsOf(page: string, action: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const form = `form[action="${action}"]`;
+  let select = "";
+  await new HTMLRewriter()
+    .on(`${form} input`, {
+      element(e) {
+        const name = e.getAttribute("name");
+        if (name && (e.getAttribute("type") !== "checkbox" || e.hasAttribute("checked"))) out[name] = decoded(e.getAttribute("value"));
+      },
+    })
+    .on(`${form} select`, { element(e) { select = e.getAttribute("name")!; } })
+    .on(`${form} option`, { element(e) { if (e.hasAttribute("selected") || !(select in out)) out[select] = decoded(e.getAttribute("value")); } })
+    .on(`${form} textarea`, {
+      element(e) { select = e.getAttribute("name")!; out[select] = ""; },
+      text(t) { out[select] += decoded(t.text); },
+    })
+    .transform(new Response(page))
+    .text();
+  return out;
+}
+
 /** 直接寫一個設定值，不留操作紀錄、不觸發重新檢查（準備測試資料用；網站上的儲存走 saveSettings）。 */
 export async function setSetting<K extends keyof Settings>(db: D1Database, key: K, value: Settings[K]) {
   await db

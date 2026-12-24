@@ -64,6 +64,25 @@ test("確認全部有把握的 confirms the cards marked 有把握 at once, on t
   await expect(page.getByRole("button", { name: /^確認全部有把握的/ })).toHaveCount(0);
 });
 
+test("a card left open says what changed since, and confirms nothing until the page shows it", async ({ page }) => {
+  aiSuggested("e2e-moved", "2025-07-10", "Example Moved Vendor", -700, "6060", 0.4);
+  await page.goto("/review?txn=e2e-moved");
+  const card = page.locator("#r-e2e-moved");
+  const confirm = card.getByRole("button", { name: "確認", exact: true });
+  // The bank changes the amount while the page is open
+  d1(
+    "UPDATE transactions SET amount_cents = -7000 WHERE id = 'e2e-moved';" +
+      "UPDATE money_accounts SET source_balance_cents = source_balance_cents - 6300 WHERE id = 'e2e-checking'",
+  );
+  await confirm.click();
+  await expect(card.getByRole("alert")).toHaveText("這筆交易剛剛有變動（金額：-$7.00 → -$70.00），沒有寫入，請重新整理再看一次");
+
+  await page.reload();
+  await expect(card).toContainText("$70.00");
+  await confirm.click();
+  await expect(card).toHaveCount(0);
+});
+
 test("the 待確認 chip in the 交易 list leads to that 交易's card, the first on the page", async ({ page }) => {
   aiSuggested("e2e-chip-old", "2025-08-01", "Example Chip Vendor", -350, "6060", 0.95);
   aiSuggested("e2e-chip-new", "2025-08-30", "Example Chip Other", -350, "6060", 0.2);

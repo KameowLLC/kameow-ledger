@@ -382,8 +382,9 @@ describe("頁面", () => {
       expect(detail, line).toContain(line);
       expect(ops, line).toContain(line);
     }
-    expect(detail).not.toContain("&quot;category_code&quot;");
-    expect(detail).not.toContain('{"category_code"');
+    const history = detail.slice(detail.indexOf("<h2>修改紀錄</h2>"));
+    expect(history).not.toContain("&quot;category_code&quot;");
+    expect(history).not.toContain('{"category_code"');
   });
 
   it("htmx 送出的表單被轉址時，改成 HX-Redirect", async () => {

@@ -104,34 +104,30 @@ export async function reviewTxn(db: D1Database, id: string, input: ReviewInput =
   return txn;
 }
 
-/** What 確認全部有把握的 sends: the 有把握 cards the page shows, each with the 分類 it shows, as `id:分類,…`. */
-export const sureItems = (rows: ReviewRow[]) =>
-  rows
-    .filter((t) => t.ai_sure)
-    .map((t) => `${t.id}:${t.category_code}`)
-    .join(",");
+/** A 有把握 card as 確認全部有把握的 sends it: the 交易, with the 分類 and the amount (in cents) the card shows. */
+const sureItem = (t: Pick<ReviewRow, "id" | "category_code" | "amount_cents">) => `${t.id}:${t.category_code}:${t.amount_cents}`;
+/** What 確認全部有把握的 sends: the 有把握 cards the page shows. */
+export const sureItems = (rows: ReviewRow[]) => rows.filter((t) => t.ai_sure).map(sureItem).join(",");
 
 /**
  * 確認全部有把握的 (docs/adr/0010-confirm-the-sure-cards-at-once.md): confirms the cards the page showed (`sent`, as
  * `sureItems` wrote it), each on the 分類 it showed, through reviewTxn, so each is the same commit and audit entry as
- * its own 確認. It makes no 規則. A card that changed since (another 分類, no longer 有把握, no longer waiting, a closed
- * month, gone) or an item that is not one is skipped, not confirmed: the owner looks at it on its own. The write holds
- * the card as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too. A card the
- * owner confirmed by itself meanwhile, on the 分類 it showed, is neither: there is nothing left to do or to look at.
+ * its own 確認. It makes no 規則. A card that changed since (another 分類 or amount, no longer 有把握, a closed month,
+ * gone) or an item that is not one is skipped, not confirmed: the owner looks at it on its own. The write holds the card
+ * as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too. A card confirmed
+ * meanwhile, by itself or by a 規則 another card made, is neither: there is nothing left to do or to look at.
  */
 export async function confirmSure(db: D1Database, sent: string, s: ReviewSettings): Promise<{ confirmed: number; skipped: number }> {
   const items = sent.split(",").filter(Boolean);
   let confirmed = 0;
   let already = 0;
   for (const item of items) {
-    const [id, category_code, ...rest] = item.split(":");
-    if (!id || !category_code || rest.length) continue;
-    const row = await getReviewRow(db, id, s);
-    if (row?.review_status === "confirmed" && row.category_code === category_code) already++;
-    if (!row || row.status !== "posted" || row.review_status !== "needs_review" || !row.ai_sure || row.category_code !== category_code) continue;
+    const row = await getReviewRow(db, item.split(":")[0], s);
+    if (row?.review_status === "confirmed") already++;
+    if (!row || row.status !== "posted" || row.review_status !== "needs_review" || !row.ai_sure || sureItem(row) !== item) continue;
     try {
-      const { status, txn_date, amount_cents, review_status, classified_by, ai_confidence, note } = row;
-      await reviewTxn(db, id, { category_code }, { status, txn_date, amount_cents, category_code, review_status, classified_by, ai_confidence, note });
+      const { status, txn_date, amount_cents, category_code, review_status, classified_by, ai_confidence, note } = row;
+      await reviewTxn(db, row.id, { category_code }, { status, txn_date, amount_cents, category_code, review_status, classified_by, ai_confidence, note });
       confirmed++;
     } catch (e) {
       if (!(e instanceof LedgerError)) throw e;

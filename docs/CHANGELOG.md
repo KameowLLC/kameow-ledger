@@ -58,6 +58,10 @@ All notable changes to this project are documented here. The format follows
 - A 規則 whose 會計科目 was turned off cannot be turned on: it filed nothing.
 - 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
   sent to the AI.
+- A page or a 提案 card left open no longer confirms what it never showed. When the
+  amount, the 分類, the 備註 or the thing a card would change is different by then,
+  nothing is written and the form says what changed. 確認全部有把握的 skips such a
+  card.
 - A text with line breaks is no longer refused as too long: each break counted as
   two characters.
 - A conversation deleted in another tab no longer shows 「AI 正在思考…」 for ever.

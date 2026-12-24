@@ -211,6 +211,24 @@ test("confirming a 確認交易 card moves the 交易 out of 待確認", async (
   await expect(page.locator(".chip", { hasText: "已確認" })).toBeVisible();
 });
 
+test("a 提案 card left open says what changed since, and can be confirmed once the page shows it", async ({ page }) => {
+  syncedUncategorized("e2e-stale", "2025-11-16", "Example Stale Co", -1600);
+  d1("UPDATE transactions SET category_code = '6060', classified_by = 'ai:e2e', ai_reason = 'Office paper' WHERE id = 'e2e-stale'");
+  aiProposals("e2e-stale-card", [{ kind: "txn_confirm", txn_id: "e2e-stale", was: "2025-11-16 Example Stale Co -$16.00" }]);
+  const card = page.locator("#p-e2e-stale-card-p1");
+  const confirm = card.getByRole("button", { name: "確認", exact: true });
+
+  await page.goto("/command/e2e-stale-card");
+  d1("UPDATE transactions SET category_code = '6990' WHERE id = 'e2e-stale'");
+  await confirm.click();
+  await expect(card.getByRole("alert")).toHaveText("這筆交易剛剛有變動（分類：6060 → 6990），沒有寫入，請重新整理再看一次");
+
+  await page.reload();
+  await expect(card.getByText("目前：6990 其他費用 · 待確認")).toBeVisible();
+  await confirm.click();
+  await expect(card.getByText("已確認")).toBeVisible();
+});
+
 test("a reply still awaited when its conversation is deleted in another tab stops waiting and says so", async ({ page, baseURL }) => {
   aiAnswer("e2e-gone", "Example answer");
   d1("UPDATE command_turns SET status = 'running', answer = '' WHERE conversation_id = 'e2e-gone'");

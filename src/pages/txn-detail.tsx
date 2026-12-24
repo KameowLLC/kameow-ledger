@@ -6,7 +6,7 @@ import type { FC } from "hono/jsx";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
 import { provenanceLabel } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
-import { TXN_FIELDS as F, correctCategory, noteBlocker, updateTxnNote, voidManualTxn } from "../ledger/write";
+import { TXN_FIELDS as F, correctCategory, decidedFrom, noteBlocker, txnShown, updateTxnNote, voidManualTxn } from "../ledger/write";
 import { ACTION_LABEL, ACTOR_LABEL, changeLines, label } from "../lib/audit";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
@@ -133,7 +133,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       </div>
 
       {can.edit && (
-        <Send class="panel" to={`/transactions/${id}/edit`} style="max-width:520px">
+        <Send class="panel" to={`/transactions/${id}/edit`} shown={{ ...txnShown(t), note: t.note }} style="max-width:520px">
           <Field label="分類" id="txn-edit-category_code"><CategorySelect id="txn-edit-category_code" cats={cats} value={t.category_code} /></Field>
           <Field label={F.note.label} id="txn-edit-note"><input id="txn-edit-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
           <div class="field"><label><input type="checkbox" name="make_rule" value="1" /> 之後同一個對象（{t.payee_norm || "—"}）都用這個分類</label></div>
@@ -145,7 +145,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       )}
       {!can.edit && !noteBlocker(t) && (
         // The 分類 is corrected by 調整 here, but the 備註 is commentary: it changes alone, and nothing else does
-        <Send class="panel" to={`/transactions/${id}/note`} style="max-width:520px">
+        <Send class="panel" to={`/transactions/${id}/note`} shown={{ note: t.note }} style="max-width:520px">
           <p class="small muted">{lockedPosted ? "這個月已關帳" : "這筆交易已經用調整改過分類"}，這裡只改備註：分類和確認狀態都不會變。</p>
           <Field label={F.note.label} id="txn-note"><input id="txn-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
           <button type="submit">儲存備註</button>
@@ -153,7 +153,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       )}
       {can.adjust && d.stripeProposal && (
         // Confirming the proposal is the page's own 調整, with the 分類 and the reason filled in
-        <Send class="panel" to={`/transactions/${id}/adjust`} style="max-width:520px">
+        <Send class="panel" to={`/transactions/${id}/adjust`} shown={txnShown(t)} style="max-width:520px">
           <strong>建議調整為 {d.stripeProposal.code} 內部轉帳</strong>
           <p class="small muted">這筆是 Stripe 撥款到 Mercury：收入已經記在 Stripe 帳戶，記成 {t.effective_category_code} 會算兩次。{lockedPosted ? "這個月已關帳" : "這筆交易已經調整過"}，原交易不會被修改；確認後系統在今天記一對金額相反的調整，帳戶餘額不變。要維持原本的分類，就把這筆交易的警示標成已處理。</p>
           <input type="hidden" name="category_code" value={d.stripeProposal.code} />
@@ -162,7 +162,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
         </Send>
       )}
       {can.adjust && (
-        <Send class="panel" to={`/transactions/${id}/adjust`} style="max-width:520px">
+        <Send class="panel" to={`/transactions/${id}/adjust`} shown={txnShown(t)} style="max-width:520px">
           <strong>調整分類</strong>
           <p class="small muted">{lockedPosted ? "這個月已關帳，" : "這筆交易已經調整過，"}原交易不會被修改。系統會在今天記一對金額相反的調整：一筆沖回目前的分類，一筆記到新分類，帳戶餘額不變。</p>
           <Field label="新分類" id="txn-adjust-category_code"><CategorySelect id="txn-adjust-category_code" cats={cats} value={t.effective_category_code} /></Field>
@@ -198,7 +198,7 @@ txnDetailRoutes.get("/transactions/:id", async (c) => {
 txnDetailRoutes.post("/transactions/:id/edit", async (c) => {
   const b = await c.req.parseBody();
   const id = c.req.param("id");
-  await reviewTxn(c.env.DB, id, { category_code: str(b.category_code), note: str(b.note), make_rule: !!b.make_rule });
+  await reviewTxn(c.env.DB, id, { category_code: str(b.category_code), note: str(b.note), make_rule: !!b.make_rule }, decidedFrom(b));
   return c.redirect(`/transactions/${id}`, 303);
 });
 
@@ -206,7 +206,7 @@ txnDetailRoutes.post("/transactions/:id/edit", async (c) => {
 txnDetailRoutes.post("/transactions/:id/note", async (c) => {
   const b = await c.req.parseBody();
   const id = c.req.param("id");
-  await updateTxnNote(c.env.DB, id, str(b.note));
+  await updateTxnNote(c.env.DB, id, str(b.note), { decidedOn: decidedFrom(b) });
   return c.redirect(`/transactions/${id}`, 303);
 });
 
@@ -219,7 +219,7 @@ txnDetailRoutes.post("/transactions/:id/void", async (c) => {
 // (an edit if the month was reopened meanwhile and no 調整 moved it)
 txnDetailRoutes.post("/transactions/:id/adjust", async (c) => {
   const b = await c.req.parseBody();
-  await correctCategory(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), reason: str(b.reason) });
+  await correctCategory(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), reason: str(b.reason) }, { decidedOn: decidedFrom(b) });
   return c.redirect(`/transactions/${c.req.param("id")}`, 303);
 });
 

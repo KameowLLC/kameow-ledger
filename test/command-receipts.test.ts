@@ -7,7 +7,7 @@ import { systemPrompt } from "../src/command/run";
 import { commandTools } from "../src/command/tools";
 import { upsertSourceTxn } from "../src/ledger/write";
 import { addReceipts, listReceipts, MAX_RECEIPTS_PER_TXN } from "../src/receipts";
-import { count, db, freshDb, html, one, post, scripted, sendMessage, src } from "./helpers";
+import { count, db, fieldsOf, freshDb, html, one, post, scripted, sendMessage, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -118,6 +118,20 @@ describe("收據 提案: the card and its confirmation", () => {
     expect(await html(`/transactions/${a.id}`)).toContain(`<a href="/receipts/${r.id}" target="_blank" rel="noopener">invoice.pdf</a>`);
     // Matched now: the AI's search for 交易 without a 收據 no longer finds it
     expect((await call(commandTools(db(), { today: TODAY }).tools, "search_txns", { receipt: "missing" })).count).toBe(0);
+  });
+
+  it("a card left open does not keep an invoice with a 交易 whose amount changed since", async () => {
+    const t = src({ payee_raw: "Example Host", amount_cents: -2400 });
+    const { id } = await upsertSourceTxn(db(), t);
+    const { conversationId, proposals: [p] } = await proposed([new File([PDF], "invoice.pdf")], ["propose_receipt", { txn_id: id, file: 1 }]);
+    const confirm = `/command/proposals/${p.id}/confirm`;
+    const open = await fieldsOf(await html(`/command/${conversationId}`), confirm);
+    await upsertSourceTxn(db(), { ...t, amount_cents: -9900 });
+    const before = await ledger();
+    const res = await post(confirm, open);
+    expect([res.status, await res.text()]).toEqual([409, "這筆交易剛剛有變動（金額：-$24.00 → -$99.00），沒有寫入，請重新整理再看一次"]);
+    expect(await ledger()).toEqual(before);
+    expect((await post(confirm, await fieldsOf(await html(`/command/${conversationId}`), confirm))).status).toBe(200);
   });
 
   it("a card made stale says so: the file was stored on the 交易 meanwhile, and confirming does not store it twice", async () => {

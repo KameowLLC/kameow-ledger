@@ -4,7 +4,7 @@ import type { FC } from "hono/jsx";
 import { FORM_DEFAULT } from "../category-roles";
 import { acceptsManualTxns, listAccounts } from "../ledger/accounts";
 import { countTxns, exportTxns, getTxnRow, listTxns, type TxnFilter } from "../ledger/query";
-import { TXN_FIELDS as F, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
+import { TXN_FIELDS as F, createManualTxn, decidedFrom, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
@@ -185,7 +185,7 @@ transactionsRoutes.post("/transactions", async (c) => {
 // A row's 分類 list: answers the row as it is after the change
 transactionsRoutes.post("/transactions/:id/category", async (c) => {
   const b = await c.req.parseBody();
-  await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined });
+  await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined }, { decidedOn: decidedFrom(b) });
   const [row, cats] = await Promise.all([getTxnRow(c.env.DB, c.req.param("id")), getCategories(c.env.DB)]);
   return c.html(<TxnRow t={row!} cats={cats} />);
 });

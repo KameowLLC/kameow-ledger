@@ -38,6 +38,12 @@ A card that passes both, and is not a large amount, is marked 「有把握」. T
 button 「確認全部有把握的」 confirms those cards at once, exactly as shown, and
 makes no rules. Cards that changed since the page was opened are skipped.
 
+**You confirm what you see.** If a 交易 changes while its page or card is open
+(the bank corrects the amount, a rule or another tab files it elsewhere), your
+confirmation writes nothing and the form says what changed. Reload, look, and
+confirm again. The AI command's cards do the same for a category, a rule or a
+提醒事項.
+
 ## Bookkeeping rules
 
 - **Dates are in Wyoming time.** A bank or card 交易 is dated by when it posted,
@@ -223,8 +229,8 @@ Up to 20 交易 a call:
 
 Each message sends:
 
-- [ai-guide.md](ai-guide.md), the environment name on staging, and every active
-  category;
+- [ai-guide.md](ai-guide.md), a note when the data is the Mercury sandbox's, and
+  every active category;
 - today's date, the state of the proposals, your text, the attached files (a
   HEIC by name only), and the conversation so far, tool results included.
 

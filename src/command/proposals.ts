@@ -3,10 +3,10 @@
 // from proposal to confirmation, the way src/alerts.ts owns each 警示 kind:
 // - how it is proposed and checked: its propose tools (`tools`, the propose_* tools the AI is given beside the ones
 //   that read in tools.ts), whose 提案 `proposing` numbers and keeps; nothing is written;
-// - its state now (`state`): why confirming it would fail, whether it is so already, what it would do and what its card
-//   shows, read from the ledger each time, never frozen when the 提案 was made. From that one answer this module
-//   derives, the same way for every kind, the propose tool's refusal, the card's warnings and the refusal of a card
-//   gone stale;
+// - its state now (`state`): why confirming it would fail, whether it is so already, what it would do, what its card
+//   shows and what of that the owner decides on, read from the ledger each time, never frozen when the 提案 was made.
+//   From that one answer this module derives, the same way for every kind, the propose tool's refusal, the card's
+//   warnings and the refusal of a card gone stale: it is so already, or what it decides on is no longer what it showed;
 // - its line for the AI: the state of each 提案, sent with every message;
 // - its confirmation: a write through the module that owns the data (src/ledger/write.ts for a 交易, src/receipts.ts
 //   for a 收據, src/deadlines.ts for a 提醒事項, src/categories.ts for a 會計科目, src/rules.ts for a 規則 or a GL code
@@ -28,11 +28,11 @@ import {
 import { listAccounts } from "../ledger/accounts";
 import { getTxnRow, listTxns, type TxnRowData } from "../ledger/query";
 import {
-  TXN_FIELDS, confirmTxn, correctCategory, correctionFor, correctionTo, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, updateTxnNote,
+  TXN_FIELDS, confirmTxn, correctCategory, correctionFor, correctionTo, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, txnShown, updateTxnNote,
   type ManualTxnInput, type TxnState,
 } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
-import { CHANGED_SQL, label as named } from "../lib/audit";
+import { CHANGED_SQL, changedSince, label as named, shownBy, type GuardedEntity } from "../lib/audit";
 import { LedgerError, allOf } from "../lib/errors";
 import { ClosedMonthError } from "../ledger/periods";
 import { DAY, readForm, str, type Form } from "../lib/form";
@@ -42,7 +42,7 @@ import { listReceipts, newReceipts, receiptStatements, recordReceipts, sameRecei
 import { renewalReminder } from "../reminders-ai";
 import { AI_CONDITIONS, NO_CONDITIONS, aiConditionsForm, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
 import {
-  GL_RULE_PRIORITY, RULE_FIELDS, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, sameRules, saveRule, setRuleActive,
+  GL_RULE_PRIORITY, RULE_FIELDS, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, ruleShown, sameRules, saveRule, setRuleActive,
   type Rule, type RuleInput,
 } from "../rules";
 import { filesOf, type ConversationFiles, type StoredFile } from "./files";
@@ -262,8 +262,11 @@ export const PROPOSAL_KINDS = {
   receipt: { name: "附收據", confirmed: "已附上", result: "交易" },
 } as const satisfies Record<ProposalKind, { name: string; confirmed: string; result: ProposalResult }>;
 
-/** A 提案 as its card shows it while open: what it proposes and what confirming it would do now. */
-export type ProposalNow =
+/**
+ * A 提案 as its card shows it while open: what it proposes and what confirming it would do now. `shown`: what of the thing
+ * it changes the owner decides on, which the card sends along (`shown` of a `Send`).
+ */
+export type ProposalNow = { shown?: Record<string, unknown> } & (
   | {
       kind: "owner_paid";
       data: OwnerPaidProposal;
@@ -365,7 +368,8 @@ export type ProposalNow =
       /** The file it stores; null when the conversation has none by that number */
       file: StoredFile | null;
       would: string | null;
-    };
+    }
+);
 
 /**
  * The names of the card's fields a kind's confirmation reads besides a page's own form (a 會計科目's, a 規則's, a
@@ -374,7 +378,7 @@ export type ProposalNow =
 export const CARD_FIELDS = {
   /** 股東代墊: keep its file as the new 交易's 收據 ("1") */
   attach: "attach",
-  /** 改分類, GL code 對照 (none: 不對照), 確認交易 (the 分類 the card showed) */
+  /** 改分類, GL code 對照 (none: 不對照) */
   category_code: "category_code",
   /** 改分類: why (needed for a 調整) */
   reason: "reason",
@@ -386,13 +390,15 @@ export const CARD_FIELDS = {
   hint: "hint",
 } as const;
 
-/** What confirming a 提案 has to hand: the 提案, the card's fields as the owner left them, and the claim to commit. */
-interface Confirming {
+/** What confirming a 提案 has to hand: the 提案, the card's fields as the owner left them, its state and the claim to commit. */
+interface Confirming<C extends object> {
   db: D1Database;
   bucket: R2Bucket;
   p: ProposalRow;
   /** The card's fields */
   b: Form;
+  /** The card's own fields as they are now: what it showed of the thing it changes is still so */
+  card: C;
   today: string;
   /** The statements that mark the 提案 confirmed with what it made or changed, for the batch of the write */
   claim: Claim;
@@ -430,8 +436,8 @@ export interface ProposeTool<S extends z.ZodType = z.ZodType> {
 
 const proposeTool = <S extends z.ZodType>(t: ProposeTool<S>): ProposeTool => t as unknown as ProposeTool;
 
-/** A card's own fields, besides its 提案, its warnings and what confirming it would do. */
-type CardOf<K extends ProposalKind> = Omit<Extract<ProposalNow, { kind: K }>, "kind" | "data" | "warnings" | "would">;
+/** A card's own fields, besides its 提案, its warnings, what confirming it would do and what it decides on. */
+type CardOf<K extends ProposalKind> = Omit<Extract<ProposalNow, { kind: K }>, "kind" | "data" | "warnings" | "would" | "shown">;
 
 /**
  * A 提案 as things are now: the one question a kind answers. The 提案 module derives from it, once for every kind, the
@@ -450,6 +456,11 @@ interface KindState<C extends object> {
   notes?: string[];
   /** What confirming it would do, in words, for a kind whose card says it; set whatever the problems */
   would?: string | null;
+  /**
+   * For a kind that changes something: what of it, as its card shows it, the owner decides on (fields of its audit
+   * vocabulary). A card confirmed once that has changed is refused, with nothing written (`changedSince`).
+   */
+  on?: { entity: GuardedEntity; fields: Record<string, unknown> } | null;
   /** The card's own fields: the thing as it is now */
   card: C;
 }
@@ -466,7 +477,7 @@ interface Kind<P extends Proposal, C extends object = object> {
   state: (db: D1Database, d: Unlabelled<P>, ctx: NowContext) => Promise<KindState<C>>;
   asConfirmed?: (d: P, b: Form) => Proposal;
   subject?: string;
-  confirm: (c: Confirming, d: P) => Promise<string>;
+  confirm(c: Confirming<C>, d: P): Promise<string>;
   dismissed?: (db: D1Database, d: P) => D1PreparedStatement[];
 }
 type Unlabelled<P> = Omit<P, "label">;
@@ -488,14 +499,18 @@ function cardWarnings(s: KindState<object>): string[] {
   return [...fails, ...already, ...(s.notes ?? [])];
 }
 
-/** A card gone stale, refused before its write: it is so already. A problem is the write's to refuse, with its own words. */
-function staleRefusal(k: Kind<Proposal>, s: KindState<object>): LedgerError | null {
-  return !s.problems.length && s.already ? new LedgerError(`${k.subject ?? ""}${s.already}，沒有變更`, 409) : null;
+/**
+ * A card gone stale, refused before its write: it is so already, or what it decides on is not what the card `b` was sent
+ * from showed. A problem is the write's to refuse, with its own words.
+ */
+function staleRefusal(k: Kind<Proposal>, s: KindState<object>, b: Form): LedgerError | null {
+  if (!s.problems.length && s.already) return new LedgerError(`${k.subject ?? ""}${s.already}，沒有變更`, 409);
+  return s.on ? changedSince(s.on.entity, shownBy(b), s.on.fields) : null;
 }
 
 /** The card of an open 提案: its state, with the warnings and what it would do the policy derives. */
 function cardOf(d: Proposal, s: KindState<object>): ProposalNow {
-  return { kind: d.kind, data: d, warnings: cardWarnings(s), ...s.card, ...("would" in s ? { would: blocked(s) ? null : (s.would ?? null) } : {}) } as ProposalNow;
+  return { kind: d.kind, data: d, shown: s.on?.fields, warnings: cardWarnings(s), ...s.card, ...("would" in s ? { would: blocked(s) ? null : (s.would ?? null) } : {}) } as ProposalNow;
 }
 
 const NOT_WRITTEN = "已列在畫面上等負責人確認，還沒有寫入。";
@@ -582,6 +597,11 @@ const ADJUST_BECAUSE = {
 
 const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
+/** What the owner decides on when they confirm or correct a 交易, or keep an invoice with it: under the 分類 the card shows, its effective one. */
+const onTxn = (t: TxnRowData) => ({ entity: "transaction" as const, fields: { ...txnShown(t), category_code: t.effective_category_code } });
+
+const THERE_ALREADY = "已經是這個分類了";
+
 const CATEGORY = {
   tools: [
     proposeTool({
@@ -602,20 +622,30 @@ const CATEGORY = {
       async propose(db, p) {
         const t = await getTxnRow(db, p.txn_id);
         if (!t) return { error: "找不到這筆交易" };
+        if (p.category_code === t.effective_category_code) {
+          const waits = t.review_status !== "confirmed" && !txnBlockers(t).confirm;
+          return { error: `${THERE_ALREADY}${waits ? "；要確認它就用 propose_txn_change 的 confirm" : ""}` };
+        }
         const d = { kind: "category", txn_id: p.txn_id, from_code: t.effective_category_code, category_code: p.category_code, reason: p.reason } as const;
         return { data: d, answer: ({ card }) => (card.adjust ? { via: "adjust" as const, note: adjustBecause(t).note } : { via: "edit" as const, note: "已列在畫面上等使用者確認。" }) };
       },
     }),
   ],
 
-  /** As `correctCategory` would make it now (`correctionTo`). */
+  /**
+   * As `correctCategory` would make it now (`correctionTo`). One that has the 分類 already, but still waits for its 確認,
+   * is confirmed by it.
+   */
   async state(db, d) {
     const [txn, cat] = await Promise.all([getTxnRow(db, d.txn_id), getCategory(db, d.category_code)]);
     if (!txn) return { problems: [new LedgerError("找不到這筆交易", 404)], card: { txn, adjust: null } };
     const how = correctionTo(txn, { code: d.category_code, active: !!cat?.active });
+    const waits = correctionFor(txn) === "edit" && txn.review_status !== "confirmed";
     return {
       problems: how instanceof LedgerError ? [how] : [],
-      already: how === "unchanged" ? "已經是這個分類了" : null,
+      already: how === "unchanged" && !waits ? THERE_ALREADY : null,
+      notes: how === "unchanged" && waits ? [`${THERE_ALREADY}，確認後只標成已確認`] : [],
+      on: onTxn(txn),
       // Said whatever the 會計科目 proposed: the owner may pick another on the card, and a 調整 needs its reason
       card: { txn, adjust: correctionFor(txn) === "adjust" ? adjustBecause(txn).card : null },
     };
@@ -628,9 +658,9 @@ const CATEGORY = {
    * Corrected as the 交易 is when the confirmation arrives (`correctCategory`): an edit, or a 調整, which needs the
    * reason even if the month closed after the 提案 was made.
    */
-  async confirm({ db, b, today, claim }, d) {
+  async confirm({ db, b, card: { txn }, today, claim }, d) {
     const { category_code } = readForm(b, { [CARD_FIELDS.category_code]: TXN_FIELDS.category_code });
-    await correctCategory(db, d.txn_id, { category_code, reason: str(b[CARD_FIELDS.reason]) }, { today, commitWith: claim(d.txn_id) });
+    await correctCategory(db, d.txn_id, { category_code, reason: str(b[CARD_FIELDS.reason]) }, { today, decidedOn: txn ? txnShown(txn) : {}, commitWith: claim(d.txn_id) });
     return d.txn_id;
   },
 } satisfies Kind<CategoryProposal, CardOf<"category">>;
@@ -787,6 +817,7 @@ const REMINDER_CHANGE = {
       problems: !deadline ? [new LedgerError("找不到這個提醒事項", 404)] : blocker && "refused" in blocker ? [new LedgerError(blocker.refused)] : [],
       already: blocker && "already" in blocker ? blocker.already : null,
       would: deadline && wouldDo(deadline, c),
+      on: deadline && { entity: "deadline", fields: { title: deadline.title, due_date: deadline.due_date, category: deadline.category, repeat_months: deadline.repeat_months } },
       card: { deadline },
     };
   },
@@ -914,6 +945,7 @@ const COA_EDIT = {
       problems: problem ? [problem] : [],
       already: Object.keys(changes).length ? null : "已經是這樣了",
       would: describeChanges(changes),
+      on: { entity: "category", fields: { ...editOf(category) } },
       card: { category, edit },
     };
   },
@@ -1067,6 +1099,7 @@ const RULE_EDIT = {
       already: same ? "已經是這樣了" : null,
       notes: !problem && conditionChanged(changes) ? await sameRuleWarnings(db, edit, ctx, rule.id) : [],
       would: ruleChangeWords(rule, changes, ctx),
+      on: { entity: "rule", fields: ruleShown(rule) },
       card: { choices: ctx.choices, current: ctx.words(rule), edit },
     };
   },
@@ -1114,6 +1147,7 @@ const RULE_SWITCH = {
       problems: rule ? [] : [new LedgerError("找不到這條規則", 404)],
       already: rule && !!rule.active === on ? alreadySwitched(on) : null,
       would: current && switchWords(on, current),
+      on: rule && { entity: "rule", fields: ruleShown(rule) },
       card: { rule, current },
     };
   },
@@ -1141,7 +1175,7 @@ async function glMappingState(db: D1Database, gl: string, code: string | null) {
     : !code ? `${named}不再對照（停用那條規則；已經分好的交易不會變）`
     : cur ? `${named}從對照到 ${ctx.cat(cur.category_code)}改成對照到 ${ctx.cat(code)}`
     : `${named}對照到 ${ctx.cat(code)}`;
-  return { problem, spelled, txns: seen?.n ?? 0, mapped: cur ? ctx.cat(cur.category_code) : null, would };
+  return { problem, spelled, txns: seen?.n ?? 0, mapped: cur?.category_code ?? null, mappedName: cur ? ctx.cat(cur.category_code) : null, would };
 }
 
 const NO_GL_TXNS = "帳上還沒有交易帶這個 GL code";
@@ -1176,7 +1210,8 @@ const RULE_GL = {
       already: s.problem || s.would ? null : "已經是這樣了",
       notes: s.problem || !s.would || s.txns ? [] : [NO_GL_TXNS],
       would: s.would,
-      card: { txns: s.txns, mapped: s.mapped },
+      on: { entity: "rule", fields: { category_code: s.mapped } },
+      card: { txns: s.txns, mapped: s.mappedName },
     };
   },
 
@@ -1266,20 +1301,21 @@ const TXN_CHANGE = {
     const [t, cat] = await Promise.all([getTxnRow(db, d.txn_id), categoryNames(db)]);
     if (!t) return { problems: [new LedgerError("找不到這筆交易", 404)], would: null, card: { txn: null } };
     const s = txnChangeState(t, d);
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: txnChangeWords(t, d, cat), card: { txn: t } };
+    const { entity, fields } = onTxn(t);
+    // A 備註 is about nothing else of the 交易, and a new 分類 by the AI only about the one it has
+    const on = { txn_confirm: fields, txn_edit: { note: t.note }, txn_reclassify: { category_code: fields.category_code } }[d.kind];
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: txnChangeWords(t, d, cat), on: { entity, fields: on }, card: { txn: t } };
   },
 
   /** 修改交易備註: with the card's 備註. */
   asConfirmed: (d, b) => (d.kind === "txn_edit" ? { ...d, note: str(b[CARD_FIELDS.note]).trim() } : d),
 
   /**
-   * Through src/ledger/write.ts as the pages do it, with the card's fields: `confirmTxn` (the 分類 the card showed,
-   * refused if it changed since), `updateTxnNote` (the 備註 alone), `reclassifyWithAI` (the AI asked now, with the card's
-   * hint, as the AI's own when the owner left it as it was; an answer dropped because the 交易 changed meanwhile leaves
-   * the 提案 open).
+   * Through src/ledger/write.ts as the pages do it, with the card's fields: `confirmTxn`, `updateTxnNote` (the 備註
+   * alone), `reclassifyWithAI` (the AI asked now, with the card's hint, as the AI's own when the owner left it as it was;
+   * an answer dropped because the 交易 changed meanwhile leaves the 提案 open).
    */
-  async confirm({ db, b, claim, classify }, d) {
-    const t = await getTxnRow(db, d.txn_id);
+  async confirm({ db, b, card: { txn: t }, claim, classify }, d) {
     if (!t) throw new LedgerError("找不到這筆交易", 404);
     if (d.kind === "txn_reclassify") {
       if (!classify) throw new LedgerError("沒有可以用的 AI，不能重新分類");
@@ -1291,12 +1327,8 @@ const TXN_CHANGE = {
     // As the 交易's page checks it, in the page's words
     const { problem } = txnChangeState(t, { kind: d.kind, note });
     if (problem) throw problem;
-    if (d.kind === "txn_confirm") {
-      const shown = str(b[CARD_FIELDS.category_code]);
-      await confirmTxn(db, t.id, { decidedOn: shown ? { category_code: shown } : {}, commitWith: claim(t.id) });
-    } else {
-      await updateTxnNote(db, t.id, note, { commitWith: claim(t.id) });
-    }
+    if (d.kind === "txn_confirm") await confirmTxn(db, t.id, { decidedOn: txnShown(t), commitWith: claim(t.id) });
+    else await updateTxnNote(db, t.id, note, { decidedOn: { note: t.note }, commitWith: claim(t.id) });
     return t.id;
   },
 } satisfies Kind<TxnChangeProposal, CardOf<TxnChangeKind>>;
@@ -1351,7 +1383,7 @@ const RECEIPT = {
       return { problems: [why], would: null, card: { txn, file, receipts: txn ? await listReceipts(db, txn.id) : [] } };
     }
     const s = await receiptState(db, txn.id, file);
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, card: { txn, file, receipts: s.receipts } };
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, on: onTxn(txn), card: { txn, file, receipts: s.receipts } };
   },
 
   /**
@@ -1360,8 +1392,7 @@ const RECEIPT = {
    * (`newReceipts`); its copy goes to R2 before the commit and is removed again if the commit fails. The
    * conversation keeps its file, for the other 提案 of the same invoice.
    */
-  async confirm({ db, bucket, p, claim }, d) {
-    const t = await getTxnRow(db, d.txn_id);
+  async confirm({ db, bucket, p, card: { txn: t }, claim }, d) {
     if (!t) throw new LedgerError("找不到這筆交易", 404);
     const f = (await filesOf(db, p.conversation_id)).at(d.file);
     const obj = f ? await bucket.get(f.key) : null;
@@ -1532,14 +1563,15 @@ export async function confirmProposal(db: D1Database, bucket: R2Bucket, id: stri
     db.prepare(`UPDATE command_conversations SET updated_at = ? WHERE id = ? AND ${CHANGED_SQL}`).bind(now, p.conversation_id),
   ];
   try {
-    // A card gone stale is refused before its write, as its card says: what it would change is so already
+    // A card gone stale is refused before its write: what it would change is so already, or not what the card showed
     const k = kindOf(p.data);
     const confirmed = k.asConfirmed?.(p.data, b) ?? p.data;
-    const stale = staleRefusal(k, await k.state(db, confirmed, { today, files: await filesOf(db, p.conversation_id) }));
+    const state = await k.state(db, confirmed, { today, files: await filesOf(db, p.conversation_id) });
+    const stale = staleRefusal(k, state, b);
     if (stale) throw stale;
     // A write given the claim and not changing its row is refused (commitChange, src/lib/audit.ts): one that returns
     // landed the claim
-    const resultId = await k.confirm({ db, bucket, p, b, today, claim, classify }, p.data);
+    const resultId = await k.confirm({ db, bucket, p, b, card: state.card, today, claim, classify }, p.data);
     return { ...p, status: "confirmed", result_id: resultId };
   } catch (e) {
     if (e instanceof Error && e.message.includes("proposal already decided")) throw decided((await getProposal(db, id))?.status);

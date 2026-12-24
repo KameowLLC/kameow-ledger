@@ -5,7 +5,7 @@ import { confirmProposal, getProposal } from "../src/command/proposals";
 import { systemPrompt } from "../src/command/run";
 import { commandTools } from "../src/command/tools";
 import { confirmTxn, correctCategory, getTxn, updateTxnByUser, upsertSourceTxn, type Txn } from "../src/ledger/write";
-import { categorise, count, db, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
+import { categorise, count, db, fieldsOf, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -274,13 +274,13 @@ describe("提案 for 交易: the card and its confirmation", () => {
     for (const p of [closed, confirmed, noted, again]) expect((await getProposal(db(), p.id))!.status).toBe("open");
   });
 
-  it("a 確認 sends the 分類 its card showed: one the AI or a 規則 changed since is not confirmed unseen", async () => {
+  it("a 確認 sends what its card showed: a 分類 the AI or a 規則 changed since is not confirmed unseen", async () => {
     const a = await waiting();
     const { conversationId, proposals: [p] } = await proposed(["propose_txn_change", { txn_id: a.id, action: "confirm" }]);
-    expect(await html(`/command/${conversationId}`)).toContain('<input type="hidden" name="category_code" value="6200"/>');
+    const card = await fieldsOf(await html(`/command/${conversationId}`), `/command/proposals/${p.id}/confirm`);
     await categorise(a.id, "6210", { review: "needs_review", confidence: 0.7 });
-    const res = await post(`/command/proposals/${p.id}/confirm`, { category_code: "6200" });
-    expect([res.status, await res.text()]).toEqual([409, "這筆交易的分類剛剛變成 6210 AI 服務，請重新整理再確認"]);
+    const res = await post(`/command/proposals/${p.id}/confirm`, card);
+    expect([res.status, await res.text()]).toEqual([409, "這筆交易剛剛有變動（分類：6200 → 6210），沒有寫入，請重新整理再看一次"]);
     expect(await txn(a.id)).toMatchObject({ category_code: "6210", review_status: "needs_review" });
     expect((await getProposal(db(), p.id))!.status).toBe("open");
   });

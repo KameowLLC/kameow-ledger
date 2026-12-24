@@ -146,7 +146,9 @@ Also:
 - A form that writes is a `Send` (`src/views/send.tsx`). Its route answers a
   redirect or the part of the page that changed, or throws a `LedgerError`; what
   the owner sees while it is sent, when it is refused and when no answer comes is
-  that module's, and never handled on a page.
+  that module's, and never handled on a page. A form that decides on something
+  the page shows, such as an amount, sends that along (`shown`), and its write
+  refuses once it has changed (`changedSince`, `src/lib/audit.ts`).
 - No front-end build step. New dependencies need a strong reason.
 - Add a line to `docs/CHANGELOG.md` under *Unreleased* for every user-visible
   change. When a change affects setup or behavior, update `docs/` and both

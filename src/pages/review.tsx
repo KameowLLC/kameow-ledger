@@ -7,7 +7,7 @@ import type { FC } from "hono/jsx";
 import { reclassifyWithAI } from "../classify/engine";
 import { reviewTotal } from "../ledger/query";
 import { REVIEW_LIMIT, REVIEW_SORTS, confirmSure, getReviewRow, reviewQueue, reviewTxn, sureItems, type ReviewRow, type ReviewSort } from "../ledger/review";
-import { txnActions } from "../ledger/write";
+import { decidedFrom, txnActions, txnShown } from "../ledger/write";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { getSettings } from "../settings";
@@ -53,7 +53,7 @@ const Confidence = ({ value }: { value: number }) => {
  */
 const ReviewCard = ({ t, cats }: { t: ReviewRow; cats: Category[] }) => (
   <div class="card" id={`r-${t.id}`}>
-    <Send to={`/transactions/${t.id}/confirm`} replace={`#r-${t.id}`}>
+    <Send to={`/transactions/${t.id}/confirm`} replace={`#r-${t.id}`} shown={txnShown(t)}>
       <div class="hd">
         <span>
           <a href={`/transactions/${t.id}`}>{t.payee_raw || "（無對象）"}</a> {t.ai_unsure && <span class="chip warn">AI 沒把握</span>}{t.ai_sure && <span class="chip ok">有把握</span>}
@@ -82,7 +82,7 @@ export const ReviewView: FC<ReviewPage> = ({ cats, sort, rows, total, done }) =>
     <>
       <PageHead title="待確認" sub={total.count ? `${total.count} 筆等你確認分類・合計 ${fmtMoney(total.cents)}` : undefined}>
         {sure.length > 0 && (
-          // The cards shown, each with the 分類 shown: what the owner saw is what is confirmed
+          // The cards shown, each with the 分類 and the amount shown: what the owner saw is what is confirmed
           <Send to="/review/confirm-sure">
             <input type="hidden" name="items" value={sureItems(rows)} />
             <SendButton confirm={`照卡片上的分類確認這 ${sure.length} 筆標「有把握」的交易？不會建規則。`}>確認全部有把握的（{sure.length} 筆）</SendButton>
@@ -106,7 +106,7 @@ export const reviewRoutes = pageRoutes();
 
 reviewRoutes.get("/review", async (c) => page(c, "待確認", <ReviewView {...await loadReview(c.env.DB, sentQuery(c.req.query()))} />));
 
-// 確認全部有把握的: `items` is the cards the page showed as `id:分類,…`; a card that changed since is skipped
+// 確認全部有把握的: `items` is the cards the page showed (`sureItems`); a card that changed since is skipped
 reviewRoutes.post("/review/confirm-sure", async (c) => {
   const { confirmed, skipped } = await confirmSure(c.env.DB, str((await c.req.parseBody()).items), await getSettings(c.env.DB));
   return c.redirect(`/review?confirmed=${confirmed}${skipped ? `&skipped=${skipped}` : ""}`, 303);
@@ -115,7 +115,7 @@ reviewRoutes.post("/review/confirm-sure", async (c) => {
 // A card's 確認, with a new 分類 and a 規則 if asked. An empty answer removes the card.
 reviewRoutes.post("/transactions/:id/confirm", async (c) => {
   const b = await c.req.parseBody();
-  await reviewTxn(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), make_rule: !!b.make_rule });
+  await reviewTxn(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), make_rule: !!b.make_rule }, decidedFrom(b));
   return c.body("");
 });
 

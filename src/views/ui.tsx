@@ -3,7 +3,7 @@ import { APP_NAME, type Theme } from "../settings";
 import type { Category } from "../categories";
 import { UNCATEGORIZED } from "../category-roles";
 import type { TxnRowData } from "../ledger/query";
-import { txnActions, type Txn } from "../ledger/write";
+import { txnActions, txnShown, type Txn } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
 import { fmtMoney } from "../lib/util";
 import { Reason, SEND_TEXTS, Send } from "./send";
@@ -203,7 +203,7 @@ export const TxnRow: FC<{ t: TxnRowData; cats: Category[] }> = ({ t, cats }) => 
     </td>
     <td>
       {txnActions(t).edit ? (
-        <Send to={`/transactions/${t.id}/category`} replace={`#t-${t.id}`} on="change">
+        <Send to={`/transactions/${t.id}/category`} replace={`#t-${t.id}`} on="change" shown={txnShown(t)}>
           <CategorySelect id={`t-${t.id}-category`} cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "aria-label": "分類" }} />
         </Send>
       ) : (

@@ -81,7 +81,7 @@ describe("the owner's writes hold the state they were decided on", () => {
       await categorise(a.id, "6200", { review: "needs_review", confidence: 0.95 });
       const s = { ...DEFAULT_SETTINGS, ai_trust_min_confirmed: 1 };
       const sent = sureItems((await reviewQueue(db(), { sort: "new" }, s)).rows);
-      expect(sent).toBe(`${a.id}:6200`);
+      expect(sent).toBe(`${a.id}:6200:-2400`);
       return { a: await txn(a.id), sent };
     }
 

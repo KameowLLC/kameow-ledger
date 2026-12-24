@@ -201,10 +201,7 @@ const RULE_SWITCH_CARD: Card<RuleSwitchKind> = {
   button: "確認",
 };
 
-/**
- * 確認, 修改 or 請 AI 重新分類 a 交易: the 交易 as it is now, and what confirming would do to it (or why nothing). A 確認
- * sends the 分類 the card shows, so one changed since is not confirmed unseen.
- */
+/** 確認, 修改 or 請 AI 重新分類 a 交易: the 交易 as it is now, and what confirming would do to it (or why nothing). */
 const TXN_CHANGE_CARD: Card<TxnChangeKind> = {
   decided: (d) => `${named(d.kind)} ${d.was}`,
   body: ({ data: x, txn, would }, { id, cat }) => (
@@ -214,7 +211,6 @@ const TXN_CHANGE_CARD: Card<TxnChangeKind> = {
         {x.kind !== "txn_edit" && txn?.ai_reason && <div class="muted">AI：{txn.ai_reason}</div>}
       </TxnNow>
       <Would would={would} />
-      {x.kind === "txn_confirm" && txn && <input type="hidden" name={CARD_FIELDS.category_code} value={txn.category_code} />}
       {x.kind === "txn_edit" && (
         <Field label={TXN_FIELDS.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} {...TXN_FIELDS.note.input} /></Field>
       )}
@@ -420,7 +416,7 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
   }
   const card = cardOf(now.kind);
   return (
-    <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`}>
+    <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`} shown={now.shown}>
       <div class="hd"><span>{p.label} · {card.title?.(now) ?? PROPOSAL_KINDS[now.kind].name}</span><Status p={p} /></div>
       {card.body(now, { id, cats, cat })}
       <Warnings warnings={now.warnings} />

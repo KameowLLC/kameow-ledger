@@ -14,6 +14,7 @@ import { CONDITION_COLUMN_LABEL } from "../rule-conditions";
 import type { RuleInput } from "../rules";
 import type { Settings } from "../settings";
 import { LedgerError, changedMeanwhile } from "./errors";
+import { str, type Form } from "./form";
 import { fmtDateTime, fmtMoney, nowIso, ulid } from "./util";
 
 export type Actor = "user" | "system" | "ai";
@@ -176,7 +177,7 @@ const GUARDED_TABLE = {
   category: { table: "categories", key: "code", meanwhile: "這個會計科目", same: "會計科目" },
   rule: { table: "rules", key: "id", meanwhile: "這條規則", same: "規則" },
 } as const;
-type GuardedEntity = keyof typeof GUARDED_TABLE;
+export type GuardedEntity = keyof typeof GUARDED_TABLE;
 /** What a commit is about: a row of a guarded table, or the settings (src/settings.ts, one row per setting). */
 type CommittedEntity = GuardedEntity | "settings";
 const NAMED: Record<CommittedEntity, { meanwhile: string; same: string }> = { ...GUARDED_TABLE, settings: { meanwhile: "設定", same: "設定" } };
@@ -373,6 +374,24 @@ export async function commitChange(db: D1Database, g: GuardedStatements, opts: C
   if (g.changed(await db.batch([...g.statements, ...own]))) return "changed";
   if (own.length || opts.refuseMeanwhile) throw opts.meanwhile ?? changedMeanwhile(named.meanwhile);
   return "changed_meanwhile";
+}
+
+/** The form field a `Send` carries what its page showed in (`shown`, src/views/send.tsx). */
+export const SHOWN = "shown";
+
+/** What the owner decided on, as the form carried it back: nothing from a page opened before its forms did. */
+export const shownBy = (b: Form): Record<string, unknown> => fields(str(b[SHOWN])) ?? {};
+
+/**
+ * Why a decision on a thing as it `was` is not taken now that it is as `now`: a page left open must not decide on what
+ * it never showed (an amount the sync changed, a 分類 another tab gave it). A 409 that says what changed, judged by the
+ * fields both name; null when they are the same.
+ */
+export function changedSince(entity: GuardedEntity, was: Record<string, unknown>, now: Record<string, unknown>): LedgerError | null {
+  const names = Object.keys(was).filter((k) => Object.hasOwn(now, k));
+  const of = (side: Record<string, unknown>) => JSON.stringify(Object.fromEntries(names.map((k) => [k, side[k]])));
+  if (of(was) === of(now)) return null;
+  return changedMeanwhile(NAMED[entity].meanwhile, changeLines({ entity, before_json: of(was), after_json: of(now) }, { short: true }));
 }
 
 /** Writes one audit entry on its own (when no other write goes with it). */

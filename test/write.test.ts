@@ -585,7 +585,7 @@ describe("the write module owns a 交易's 備註 limit and the 分類 a 確認 
     const t = await upsertSourceTxn(db(), src());
     await categorise(t.id, "6210", { review: "needs_review", confidence: 0.7 });
     const entries = await count("audit_log WHERE entity_id = ?", t.id);
-    await expect(confirmTxn(db(), t.id, { decidedOn: { category_code: "6200" } })).rejects.toMatchObject({ status: 409, message: "這筆交易的分類剛剛變成 6210 AI 服務，請重新整理再確認" });
+    await expect(confirmTxn(db(), t.id, { decidedOn: { category_code: "6200" } })).rejects.toMatchObject({ status: 409, message: "這筆交易剛剛有變動（分類：6200 → 6210），沒有寫入，請重新整理再看一次" });
     expect([(await getTxn(db(), t.id))!.review_status, await count("audit_log WHERE entity_id = ?", t.id)]).toEqual(["needs_review", entries]);
     expect((await confirmTxn(db(), t.id, { decidedOn: { category_code: "6210" } })).review_status).toBe("confirmed");
   });

@@ -131,9 +131,9 @@ export async function accountsListed(db: D1Database, source: SourceTxn["source"]
 }
 
 /**
- * Imports the source's accounts, all it lists, in order. `budget`: how many 交易 the run may write, checked before each entry (an entry is
- * recorded whole, so one that makes two 交易 may go one over). An account it did not read to the end, because the writes
- * ran out or its reading failed, is counted in `pending_accounts` and gone on with in the next run.
+ * Imports the source's accounts, all it lists, in order. `budget`: how many 交易 the run may write, checked before each
+ * entry (an entry is recorded whole, so one that makes two 交易 may go one over). An account it did not read to the end,
+ * because the writes ran out or its reading failed, is counted in `pending_accounts` and gone on with in the next run.
  */
 export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["source"], accounts: AccountToImport<E, P>[], opts: { today: string; budget: number }): Promise<ImportResult> {
   const at: RecordAt = { ctx: await loadContext(db), today: opts.today, locked: await lockedPeriods(db) };

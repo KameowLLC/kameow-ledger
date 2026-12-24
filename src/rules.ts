@@ -30,6 +30,8 @@ export interface Rule extends RuleConditions {
 export type RuleInput = RuleConditions & Pick<Rule, "priority" | "category_code" | "auto_confirm">;
 const COLS = ["priority", ...(Object.keys(NO_CONDITIONS) as (keyof RuleConditions)[]), "category_code", "auto_confirm"] satisfies (keyof RuleInput)[];
 const pick = (r: RuleInput): RuleInput => Object.fromEntries(COLS.map((k) => [k, r[k]])) as RuleInput;
+/** What a page shows of a 規則 the owner decides on (`shown` of a `Send`). */
+export const ruleShown = (r: Rule) => ({ ...pick(r), active: r.active });
 
 /** GL code 對照 come after ordinary 規則: a 規則 about a particular payee is the better guess. */
 export const GL_RULE_PRIORITY = 200;

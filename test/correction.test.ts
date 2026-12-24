@@ -8,7 +8,7 @@ import { correctCategory, correctionTo, getTxn, updateTxnByUser, upsertSourceTxn
 import { LedgerError } from "../src/lib/errors";
 import { mapGlCode, saveRule } from "../src/rules";
 import { NO_CONDITIONS } from "../src/rule-conditions";
-import { categorise, count, db, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
+import { categorise, count, db, fieldsOf, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -111,6 +111,18 @@ describe("a 改分類 提案 asks the same question as the write", () => {
     expect(await html(`/command/${conversationId}`)).toContain("已經是這個分類了，確認不會有變更");
     const res = await post(`/command/proposals/${p.id}/confirm`, { category_code: "6210", reason: "記錯了" });
     expect([res.status, await res.text()]).toEqual([409, "已經是這個分類了，沒有變更"]);
+  });
+
+  it("the 交易 is there already but still waits in 待確認: the card confirms it, and the tool points to the 提案 that does", async () => {
+    const { id } = await upsertSourceTxn(db(), src({ payee_raw: "Example Host", amount_cents: -2400, date: "2026-02-10" }));
+    const input = { txn_id: id, category_code: "6210", reason: "AI 服務" };
+    const { conversationId, p } = await proposed("propose_category_change", input);
+    await categorise(id, "6210", { review: "needs_review", confidence: 0.9 }); // Meanwhile the AI filed it there
+    expect(await call("propose_category_change", input)).toEqual({ error: "已經是這個分類了；要確認它就用 propose_txn_change 的 confirm" });
+    const page = await html(`/command/${conversationId}`);
+    expect(page).toContain("已經是這個分類了，確認後只標成已確認");
+    expect((await post(`/command/proposals/${p.id}/confirm`, await fieldsOf(page, `/command/proposals/${p.id}/confirm`))).status).toBe(200);
+    expect(await getTxn(db(), id)).toMatchObject({ category_code: "6210", review_status: "confirmed" });
   });
 });
 

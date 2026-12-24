@@ -60,7 +60,7 @@ and the company, which Form 5472 reports.
 store a 提案.
 
 **提案** (proposal, `command_proposals`): a change the AI 指令 suggests. Nothing
-happens until the owner confirms it.
+happens until the owner confirms it, and only as its card showed it.
 
 **提醒事項** (reminder, `deadlines`): a due date: a filing, the state's annual
 report, a renewal.

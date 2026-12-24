@@ -10,6 +10,7 @@
 // htmx sends the form, public/app.js shows a refusal; without scripts the browser sends the form as any other.
 import type { MiddlewareHandler } from "hono";
 import type { Child, FC } from "hono/jsx";
+import { SHOWN } from "../lib/audit";
 
 interface SendProps {
   /** The address it is sent to */
@@ -24,6 +25,8 @@ interface SendProps {
   on?: "change";
   /** It sends files */
   files?: boolean;
+  /** What the page shows of the thing the form decides on, sent along so that a page left open decides on nothing else (`changedSince`, src/lib/audit.ts) */
+  shown?: Record<string, unknown>;
   id?: string;
   class?: string;
   style?: string;
@@ -31,7 +34,7 @@ interface SendProps {
   [data: `data-${string}`]: string | undefined;
 }
 
-export const Send: FC<SendProps> = ({ to, replace, into, append, on, files, children, ...rest }) => {
+export const Send: FC<SendProps> = ({ to, replace, into, append, on, files, shown, children, ...rest }) => {
   const encoding = files ? "multipart/form-data" : undefined;
   return (
     <form
@@ -40,6 +43,7 @@ export const Send: FC<SendProps> = ({ to, replace, into, append, on, files, chil
       hx-target={replace ?? into ?? append} hx-swap={replace ? "outerHTML" : into ? "innerHTML" : append ? "beforeend" : "none"} hx-indicator={replace}
       hx-disabled-elt={on ? undefined : `form[action='${to}'] button[type=submit]`}
     >
+      {shown && <input type="hidden" name={SHOWN} value={JSON.stringify(shown)} />}
       {children}
     </form>
   );
