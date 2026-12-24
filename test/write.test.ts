@@ -237,6 +237,17 @@ describe("關帳", () => {
     expect(await lockPeriod(db(), "2026-02", "2026-03-05")).toMatchObject({ ok: true, justLocked: true });
   });
 
+  it("a balance the bank reported before the month was over says nothing of its last days: the month waits for the next sync", async () => {
+    await bankReports("chk", 0, "2026-04-01T05:59:00Z"); // 31 March, 23:59 in Wyoming
+    await bankReports("sav", 0, "2026-04-01T06:00:00Z");
+    const problem = "Checking 的銀行餘額是 2026-03-31 的，這個月結束後還沒同步過";
+    expect(await checkClose(db(), "2026-03", "2026-04-02")).toEqual({ ok: false, month: [problem], accounts: [], problems: [problem] });
+    expect((await checkClose(db(), "2026-02", "2026-04-02")).ok).toBe(true);
+    expect((await lockPeriod(db(), "2026-03", "2026-04-02")).justLocked).toBe(false);
+    await bankReports("chk", 0, "2026-04-02T12:00:00Z");
+    expect((await lockPeriod(db(), "2026-03", "2026-04-02")).justLocked).toBe(true);
+  });
+
   it("two 關帳 at once close the month once, and both are told it is closed", async () => {
     await bankReports("chk", 0);
     await bankReports("sav", 0);

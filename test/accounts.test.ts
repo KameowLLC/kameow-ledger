@@ -47,6 +47,10 @@ describe("帳戶", () => {
     expect(m.text).toContain("Checking：-$40.00");
     expect(m.text).toContain("股東代墊：$0.00");
     expect(m.text).not.toContain("Savings");
+    // Unless there was still something in it at the month's end
+    await upsertSourceTxn(db(), src({ account_id: "sav", date: "2026-03-01", amount_cents: 700 }));
+    expect((await buildArchiveMail(db(), "2026-02")).text).not.toContain("Savings");
+    expect((await buildArchiveMail(db(), "2026-03")).text).toContain("Savings：$7.00");
   });
 
   it("帳戶類型的名稱", () => {

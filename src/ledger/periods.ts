@@ -135,7 +135,7 @@ export interface CloseCheck {
   ok: boolean;
   /** Every reason the month cannot be closed: its own, then the accounts'. What a refused 關帳 lists. */
   problems: string[];
-  /** The month's own: 待確認, 待分類, 這個月還沒結束, 月份格式不對 */
+  /** The month's own: 待確認, 待分類, 這個月還沒結束, a balance from before it was over, 月份格式不對 */
   month: string[];
   /**
    * The accounts': a balance that disagrees with the bank, or cannot be compared yet. They belong to the accounts, so every
@@ -144,12 +144,20 @@ export interface CloseCheck {
   accounts: string[];
 }
 
-/** A month's own problems from its open items on this day (a real YYYY-MM): 待確認, 待分類, 這個月還沒結束 */
-function monthProblems(period: string, items: { review: number; uncategorized: number } | null | undefined, today: string): string[] {
+/**
+ * A month's own problems (a real YYYY-MM) on this day, from its open items and the accounts' balances: 待確認, 待分類,
+ * 這個月還沒結束, and an account that agrees with a balance the bank reported before the month was over, which says
+ * nothing of the days after it.
+ */
+function monthProblems(period: string, items: { review: number; uncategorized: number } | null | undefined, balances: BalanceRow[], today: string): string[] {
   const month: string[] = [];
   if (items?.review) month.push(`還有 ${items.review} 筆待確認的交易`);
   if (items?.uncategorized) month.push(`還有 ${items.uncategorized} 筆待分類的交易`);
-  if (!periodEnded(period, today)) month.push("這個月還沒結束");
+  if (!periodEnded(period, today)) return [...month, "這個月還沒結束"];
+  for (const b of balances) {
+    const reported = b.source_balance_at && bizDate(b.source_balance_at);
+    if (b.result === "matched" && reported && !periodEnded(period, reported)) month.push(`${b.name} 的銀行餘額是 ${reported} 的，這個月結束後還沒同步過`);
+  }
   return month;
 }
 
@@ -179,7 +187,7 @@ const malformedCheck = (): CloseCheck => ({ ok: false, problems: [MALFORMED_PERI
 /**
  * Can this month be closed on this day, and if not, why. It can when none of its 已入帳 交易 is 待確認 or 待分類, every
  * account 餘額核對 covers agrees with the bank now (the current 帳上餘額 against the bank's latest reported balance, not
- * the last stored 餘額核對: docs/adr/0004), and the month has ended. A month that is not a real YYYY-MM (a 交易 date
+ * the last stored 餘額核對: docs/adr/0004), and the month has ended, before that balance was reported. A month that is not a real YYYY-MM (a 交易 date
  * stored malformed) can never be closed. The 關帳 page, lockPeriod and the check route all read this answer.
  */
 export async function checkClose(db: D1Database, period: string, today: string): Promise<CloseCheck> {
@@ -188,7 +196,7 @@ export async function checkClose(db: D1Database, period: string, today: string):
     db.prepare(`SELECT review, uncategorized FROM (${MONTH_ITEMS_SQL}) WHERE period = ?`).bind(period).first<{ review: number; uncategorized: number }>(),
     bookBalances(db),
   ]);
-  return closeCheck(monthProblems(period, items, today), accountProblems(balances));
+  return closeCheck(monthProblems(period, items, balances, today), accountProblems(balances));
 }
 
 /** A month on the close board: 進行中 (not ended), 可以關帳, 未關帳 (ended, but the check refuses it), 已關帳 */
@@ -219,7 +227,7 @@ export async function closeBoard(db: D1Database, today: string): Promise<CloseBo
   const accounts = accountProblems(balances);
   const months = rows.map(({ review, uncategorized, ...row }): BoardMonth => {
     if (row.locked_at) return { ...row, state: "closed", check: null };
-    const check = isPeriod(row.period) ? closeCheck(monthProblems(row.period, { review, uncategorized }, today), accounts) : malformedCheck();
+    const check = isPeriod(row.period) ? closeCheck(monthProblems(row.period, { review, uncategorized }, balances, today), accounts) : malformedCheck();
     return { ...row, state: !periodEnded(row.period, today) ? "in_progress" : check.ok ? "closable" : "unclosed", check };
   });
   const closable = months.filter((m) => m.state === "closable").map((m) => m.period).sort();

@@ -34,6 +34,17 @@ describe("轉帳配對", () => {
     expect((await getTxn(db(), a))!.linked_txn_id).toBe(b.id);
   });
 
+  it("a pair whose amounts no longer cancel out is unlinked, and each side looks for another", async () => {
+    const t = src({ account_id: "sav", amount_cents: 100000, date: "2026-03-12" });
+    const a = await add({ account_id: "chk", amount_cents: -100000, date: "2026-03-10" }, "8000");
+    const { id: b } = await upsertSourceTxn(db(), t);
+    await updateTxnByUser(db(), b, { category_code: "8000" });
+    await pairTransfers(db(), "2026-03-13");
+    await upsertSourceTxn(db(), { ...t, amount_cents: 90000 });
+    expect(await pairTransfers(db(), "2026-03-20")).toEqual({ paired: 0, unmatched: 2 });
+    expect([(await getTxn(db(), a))!.linked_txn_id, (await getTxn(db(), b))!.linked_txn_id]).toEqual([null, null]);
+  });
+
   it("有多個候選時不配對", async () => {
     await add({ account_id: "chk", amount_cents: -100000, date: "2026-03-10" }, "8000");
     await add({ account_id: "sav", amount_cents: 100000, date: "2026-03-11" }, "8000");

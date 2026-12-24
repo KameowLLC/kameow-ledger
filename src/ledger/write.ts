@@ -2,7 +2,7 @@
 import { CHANGED_SQL, asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith, type GuardedChange, type GuardedStatements } from "../lib/audit";
 import { UNCATEGORIZED, ownerReviewStatus } from "../category-roles";
 import type { Category } from "../categories";
-import { eventHappened } from "../alerts";
+import { eventHappened, eventSettled } from "../alerts";
 import { LedgerError, changedMeanwhile } from "../lib/errors";
 import { acceptsManualTxns, getAccount } from "./accounts";
 import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPeriodSql } from "./periods";
@@ -99,10 +99,10 @@ const SOURCE_TRIES = 5;
 /**
  * Records one 交易 as its source reports it, or changes the row it already has.
  * - (source, external_id) names it, so it is recorded once, whoever records it first: the sync or the webhook.
- * - A 已入帳 交易 in a closed month does not change: a 警示 says what the source wanted.
+ * - A 已入帳 交易 in a closed month does not change: a 警示 says what the source wanted, until a sync after 解除關帳 writes it.
  * - One newly 已入帳 whose day is in a closed month is recorded today, its own day kept in `source_date`.
- * - What the owner decided stays: its 分類, its 備註, its 確認, unless the amount changed, which asks for the 確認 again.
- *   One a 調整 moved to another 分類 stays under that one (`changeSourceTxn`).
+ * - What the owner decided stays: its 分類, its 備註, its 確認. A new amount asks for the 確認 again, and one that passed
+ *   without it (自動) now waits for it. One a 調整 moved to another 分類 stays under that one (`changeSourceTxn`).
  * It is decided on the row as it was read (`opts.existing`, read for a whole page of the listing) and written only if
  * the row and its month are still so: what changed meanwhile (the owner confirmed it, the webhook recorded it, its month
  * was closed) is read, and it is decided again.
@@ -177,9 +177,10 @@ async function changeSourceTxn(db: D1Database, t: SourceTxn, existing: Txn, at: 
   /** Where a 調整 moved it, when this change touches what the 調整's rows add up to */
   const effective = wasPosted && changedMoney ? (await requireTxn(db, id)).effective_category_code : existing.category_code;
   const movedTo = effective === existing.category_code ? null : effective;
+  const amountChanged = existing.amount_cents !== t.amount_cents;
   // Confirmed by the owner, or by the 調整 they recorded
-  const amountChangedAfterConfirm = existing.amount_cents !== t.amount_cents && (existing.review_status === "confirmed" || !!movedTo);
-  const review = amountChangedAfterConfirm || (becamePosted && !existing.classified_by) ? "needs_review" : existing.review_status;
+  const amountChangedAfterConfirm = amountChanged && (existing.review_status === "confirmed" || !!movedTo);
+  const review = amountChangedAfterConfirm || (wasPosted && amountChanged) || (becamePosted && !existing.classified_by) ? "needs_review" : existing.review_status;
 
   const unchanged = !changedMoney && date === existing.txn_date && existing.payee_raw === t.payee_raw && existing.description === t.description && existing.source_date === t.date;
   if (unchanged) return { id, outcome: "unchanged", becamePosted: false };
@@ -218,6 +219,7 @@ async function changeSourceTxn(db: D1Database, t: SourceTxn, existing: Txn, at: 
   });
   if ((await commitChange(db, g)) !== "changed") return null;
   if (late) await lateArrival(db, id, t, at.today);
+  if (wasPosted && changedMoney) await eventSettled(db, "locked_change", id);
   if (amountChangedAfterConfirm) {
     await eventHappened(db, "amount_changed", id,
       `已確認的交易金額被來源改動：${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，已改回待確認。${movedTo ? `之前的調整已沖回，這筆直接記在 ${movedTo}。` : ""}`);

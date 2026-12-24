@@ -1,11 +1,12 @@
 // The Mercury sync: what the ledger does with what Mercury lists (bank accounts, the credit card, Treasury), every day
 // and on 立刻同步. Reading Mercury (paths, paging, signs) is src/sync/mercury-source.ts, and importing its accounts within
 // the run's writes is src/sync/import.ts; this file is the adapter between them: what an account is called, how far back
-// its listing is read, the pending 交易 the listing no longer shows, and recording each 交易 (recordMercuryTxn, through
-// src/ledger/write.ts), which the webhook does too.
+// its listing is read, the 交易 the listing no longer shows but the ledger waits for, and recording each 交易
+// (recordMercuryTxn, through src/ledger/write.ts), which the webhook does too.
 import { classifyDeterministic, loadContext, type ClassifyContext } from "../classify/engine";
 import { sourceTxnsByExternalId, upsertSourceTxn, voidMissingSourceTxn, type SourceTxn, type Txn, type UpsertOpts, type UpsertResult } from "../ledger/write";
-import { conditionChecked, eventHappened } from "../alerts";
+import { conditionChecked, eventHappened, openAlerts } from "../alerts";
+import { openPeriodSql } from "../ledger/periods";
 import { addDays, bizDate, fmtMoney, normalizeDay, nowIso } from "../lib/util";
 import { startAt, type MercuryEntry, type MercurySource, type Position, type SourceAccount, type TreasuryTxn } from "./mercury-source";
 import { eventOutcome, importAccounts, importReport, type AccountListing } from "./import";
@@ -98,7 +99,7 @@ function treasuryAmountMessage(m: TreasuryTxn | null): string | null {
 export async function syncMercury(db: D1Database, mercury: MercurySource, today = bizDate(), budget = MAX_WRITES_PER_RUN): Promise<SyncStats> {
   const accounts = await mercury.accounts();
   const run: MercuryRun = { balanceAt: nowIso(), voidedMissing: 0, amountChecks: new Map() };
-  const imported = await importAccounts(db, accounts.map((a) => {
+  const imported = await importAccounts(db, "mercury", accounts.map((a) => {
     const name = accountName(a, accounts);
     return { what: ` ${name || "銀行帳戶"} 的交易`, open: async () => mercuryListing(db, mercury, a, name, run) };
   }), { today, budget });
@@ -137,20 +138,25 @@ function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount
       return [(await recordMercuryTxn(db, ledgerTxn(e, account), existing, ctx, { today, locked })).outcome];
     },
     // Treasury has no pending 交易
-    ...(treasury ? {} : { unlisted: (seen) => unlistedPending(db, mercury, account.id, seen, () => run.voidedMissing++) }),
+    ...(treasury ? {} : { unlisted: (seen) => unlistedTxns(db, mercury, account.id, seen, () => run.voidedMissing++) }),
   };
 }
 
 /**
- * The account's pending 交易 the listing did not show, asked for one by one. Only Mercury having no such 交易 (404), or
- * saying it was cancelled or failed, voids one.
+ * The account's 交易 the listing did not show, asked for one by one: those still pending, and those whose change a closed
+ * month kept out (the locked_change 警示 is open) once their month is open again. Only Mercury having no such 交易 (404),
+ * or saying it was cancelled or failed, voids a pending one.
  */
-async function* unlistedPending(db: D1Database, mercury: MercurySource, accountId: string, seen: ReadonlySet<string>, voided: () => void): AsyncGenerator<MercuryEntry> {
-  const { results: pending } = await db
-    .prepare("SELECT * FROM transactions WHERE account_id = ? AND source = 'mercury' AND status = 'pending' LIMIT 50")
-    .bind(accountId)
+async function* unlistedTxns(db: D1Database, mercury: MercurySource, accountId: string, seen: ReadonlySet<string>, voided: () => void): AsyncGenerator<MercuryEntry> {
+  const keptOut = (await openAlerts(db, { kinds: ["locked_change"], limit: 1000 })).map((a) => a.ref);
+  const { results: waiting } = await db
+    .prepare(
+      `SELECT * FROM transactions WHERE account_id = ? AND source = 'mercury'
+         AND (status = 'pending' OR (id IN (SELECT value FROM json_each(?)) AND ${openPeriodSql()})) LIMIT 50`,
+    )
+    .bind(accountId, JSON.stringify(keptOut))
     .all<Txn>();
-  for (const p of pending) {
+  for (const p of waiting) {
     if (seen.has(p.external_id!)) continue;
     let e: MercuryEntry | null;
     try {
@@ -158,10 +164,10 @@ async function* unlistedPending(db: D1Database, mercury: MercurySource, accountI
     } catch (cause) {
       // Named by what the owner knows of it, not by Mercury's id: the 警示 reaches the AI 指令
       const which = [p.payee_raw, fmtMoney(p.amount_cents), p.txn_date].filter(Boolean).join("，");
-      throw new Error(`處理中的一筆（${which}）讀不到：${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+      throw new Error(`${p.status === "pending" ? "處理中" : "Mercury 改過"}的一筆（${which}）讀不到：${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     }
     if (e) yield e;
-    else if (await voidMissingSourceTxn(db, p.id)) voided();
+    else if (p.status === "pending" && (await voidMissingSourceTxn(db, p.id))) voided();
   }
 }
 

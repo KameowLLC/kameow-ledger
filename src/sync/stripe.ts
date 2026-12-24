@@ -9,7 +9,7 @@ import { lockedPeriods } from "../ledger/periods";
 import { sourceTxnsByExternalId, upsertSourceTxn, type SourceTxn, type Txn, type UpsertOpts, type UpsertResult } from "../ledger/write";
 import { bizDate, fmtMoney, nowIso } from "../lib/util";
 import { stripeTxnsRecorded } from "./stripe-deposits";
-import { eventOutcome, importAccounts, importReport, wrote, type AccountListing, type RecordOutcome } from "./import";
+import { accountsListed, eventOutcome, importAccounts, importReport, wrote, type AccountListing, type RecordOutcome } from "./import";
 import { MAX_WRITES_PER_RUN, type SourceStats } from "./round";
 import type { WebhookOutcome } from "../webhook-delivery";
 import { carriesSalesTax, stripeFacts } from "./stripe-facts";
@@ -123,7 +123,7 @@ export async function syncStripe(db: D1Database, raw: string | undefined, connec
 
   /** Each account read: the stripe_currency 警示's message, or null when it holds US dollars only */
   const currency = new Map<string, string | null>();
-  const imported = await importAccounts(db, accounts.map((config) => ({
+  const imported = await importAccounts(db, "stripe", accounts.map((config) => ({
     what: ` Stripe 帳戶「${config.name}」`,
     open: () => stripeListing(db, connect(config), config, opts.pageSize ?? STRIPE_PAGE, currency),
   })), { today: opts.today ?? bizDate(), budget: opts.budget ?? MAX_WRITES_PER_RUN });
@@ -157,5 +157,12 @@ async function stripeListing(db: D1Database, source: StripeSource, config: Strip
   };
 }
 
-/** STRIPE_ACCOUNTS is not set: nothing is read, and a stripe_config 警示 left from a bad value ends. */
-export const stripeNotConfigured = (db: D1Database) => conditionEnded(db, "stripe_config", null);
+/**
+ * STRIPE_ACCOUNTS is not set: nothing is read. The 警示 of a bad value and of a sync that failed end, as no sync will end
+ * them, and the Stripe accounts of an installation that had some are 停用.
+ */
+export async function stripeNotConfigured(db: D1Database): Promise<void> {
+  await conditionEnded(db, "stripe_config", null);
+  await conditionEnded(db, "job_failed", "stripe_sync");
+  await accountsListed(db, "stripe", new Set());
+}

@@ -22,6 +22,7 @@ const PAGE = {
   periods: { href: "/periods", label: "去關帳" },
   settings: { href: "/settings", label: "去設定" },
   reconciliation: { href: "/reconciliation", label: "查看對帳" },
+  accounts: { href: "/accounts", label: "查看帳戶" },
 } as const satisfies Record<string, AlertPage>;
 
 /** What a kind's ref names. "system": the kind is about the whole system and its ref is null. */
@@ -73,7 +74,10 @@ export const ALERT_KINDS = {
   // Events: the owner clears them.
   /** A transaction arrived after its month was closed and was recorded today. ref: the transaction. */
   late_arrival: { about: "transaction", lifecycle: "event", severity: "warning", page: "subject" },
-  /** The source tried to change a transaction in a closed month; nothing was written. ref: the transaction. */
+  /**
+   * The source tried to change a transaction in a closed month; nothing was written. ref: the transaction. It ends by
+   * itself once the month is reopened and a sync has written the change.
+   */
   locked_change: { about: "transaction", lifecycle: "event", severity: "error", page: "subject" },
   /** The source changed the amount of a confirmed transaction. ref: the transaction. */
   amount_changed: { about: "transaction", lifecycle: "event", severity: "warning", page: "subject" },
@@ -85,6 +89,11 @@ export const ALERT_KINDS = {
    * 警示 已處理 to keep the 分類; it ends by itself once an 調整 moves the 交易 to 8000. ref: the transaction.
    */
   stripe_deposit_adjust: { about: "transaction", lifecycle: "event", severity: "warning", page: "subject" },
+  /**
+   * The source no longer lists an account, which is 停用 since: closed there, or taken out of STRIPE_ACCOUNTS. ref: the
+   * account. It ends by itself when the account is listed again.
+   */
+  account_gone: { about: "account", lifecycle: "event", severity: "warning", page: PAGE.accounts },
   /** A Mercury transaction had a date that could not be read and was not written. ref: its id at the source. */
   bad_source_date: { about: "source_txn", lifecycle: "event", severity: "warning", page: null },
 } as const satisfies Record<string, KindSpec>;
@@ -216,6 +225,12 @@ export async function resolveAlertById(db: D1Database, id: string, actor: Actor 
     auditEntry(db, { actor, action: "resolve", entity: "alert", id, before: { message: a.message } }),
   ]);
   return true;
+}
+
+/** What an event asked the owner for has been done: its open 警示 for this subject ends, on record as the system's. */
+export async function eventSettled<K extends EventKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<void> {
+  const open = await db.prepare("SELECT id FROM alerts WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(kind, ref).first<string>("id");
+  if (open) await resolveAlertById(db, open, "system");
 }
 
 /** Whether a 警示 of this kind is open for this subject: the condition holds, or the event is not yet marked 已處理. */

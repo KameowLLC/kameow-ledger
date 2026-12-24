@@ -11,12 +11,13 @@
  * counted: its own 分類 until a 調整 moves it, then the latest 調整's. A 調整 reverses the effective 分類 and books the
  * new one, so corrections chain, and over the 交易 and its 調整 the effective 分類 is the one 會計科目 whose amounts do
  * not sum to 0. It is found from those sums, as the P&L adds them, not from the 調整's times, which two 調整 in the same
- * millisecond would share. A $0 交易 has no 調整 (`txnBlockers`), so the sums never have to tell its 會計科目 apart.
+ * millisecond would share. A sum of 0 says nothing: a 交易 of $0 is in its own 分類 (it has no 調整, `txnBlockers`, or
+ * they were taken back when the source changed it to $0).
  */
 export const effectiveCategorySql = (t: string) =>
   `COALESCE((SELECT a.category_code FROM transactions a
      WHERE a.adjusts_txn_id = ${t}.id AND a.status = 'posted' AND a.category_code != ${t}.category_code
-     GROUP BY a.category_code HAVING SUM(a.amount_cents) = ${t}.amount_cents), ${t}.category_code)`;
+     GROUP BY a.category_code HAVING SUM(a.amount_cents) = ${t}.amount_cents AND SUM(a.amount_cents) != 0), ${t}.category_code)`;
 
 /** SQL condition: the row `t` is a 交易 of its own, not one of the two rows of a 調整. */
 export const ownTxnSql = (t: string) => `${t}.adjusts_txn_id IS NULL`;

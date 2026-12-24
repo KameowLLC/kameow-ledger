@@ -35,7 +35,12 @@ All notable changes to this project are documented here. The format follows
   the dialogs did; the others led to an empty page with the reason. A 關帳 that is
   refused gives its reasons under its button.
 - An export of more than 20,000 交易 is refused, with what to do instead. It
-  stopped at 20,000 without saying so.
+  stopped at 20,000 without saying so. The files of a 關帳 hold all their 交易,
+  however many.
+- A month can be closed once a sync has read the balances after it ended. It
+  could be closed on an older balance, with the 交易 of its last days missing.
+- An account closed at Mercury, or taken out of `STRIPE_ACCOUNTS`, is marked 已停用,
+  and a 警示 says what balance it was left at. It kept every month from closing.
 - `BUSINESS_TZ` is no longer a setting: nothing read it. Days are Wyoming's.
 
 ### Fixed
@@ -49,28 +54,35 @@ All notable changes to this project are documented here. The format follows
 - A 改分類 提案 says when it cannot be confirmed (its 會計科目 was turned off, the
   交易 is there already), and one to 待分類 is not made.
 - A 規則 or a GL code 對照 to 待分類 is refused: it took 交易 out of the AI's queue
-  without filing them.
+  without filing them. One from before is turned off by this update.
+- A 規則 whose 會計科目 was turned off cannot be turned on: it filed nothing.
 - 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
   sent to the AI.
 - A sync no longer undoes a 確認 or a 分類 you made while it was running, and
   records on its 修改紀錄 when a new amount sends a 交易 back to 待確認.
 - A sync no longer fails when a webhook records the same new 交易 first, or when a
   month is closed while it is running.
+- A 交易 that passed on its own (自動) goes to 待確認 too when the bank changes its
+  amount.
+- A change the bank made to a 交易 of a closed month is written by the first sync
+  after 解除關帳, however old the 交易 is, and its 警示 ends by itself.
+- Two sides of a transfer are no longer kept as a pair once the bank changes the
+  amount of one.
 - A 交易 corrected with a 調整 keeps its new 分類 when the bank changes its amount
   after its month is reopened. It was split between the two, and could not be
   adjusted again.
 - No false 餘額不一致 警示 when a sync read the bank's balance but could not read
-  the 交易 behind it.
+  the 交易 behind it, or could not read the balance at all.
 - One account that cannot be read no longer stops the ones after it. 立刻同步 goes
   on with the others, counts what they brought, and says when something is left
-  instead of 全部完成.
+  instead of 全部完成, or that the AI did not answer.
 - Stripe and Treasury: what arrives while a long import is under way is read when
   it ends, and a sync that failed halfway, was cut short or ran beside another one
   leaves no 交易 unread. The first sync after this update reads each account's
   whole listing once.
 - A month whose 關帳 was cut off before its files were stored has a 警示.
-- Two 關帳 sent at once no longer show an error, and a 交易 that arrives at that
-  moment keeps the month open.
+- Two 關帳 sent at once no longer show an error, and store the files and send the
+  mail once. A 交易 that arrives at that moment keeps the month open.
 - After a restore into a new database, the daily backup no longer goes on
   exporting the old one.
 - Two installations in one Cloudflare account no longer share Workflows when only

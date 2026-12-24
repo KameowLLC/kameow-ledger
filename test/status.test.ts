@@ -88,6 +88,7 @@ describe("警示", () => {
       period_unclosed: "/periods",
       archive_not_stored: "/periods",
       setup_formation_date: "/settings",
+      account_gone: "/accounts",
       balance_mismatch: "/reconciliation",
       treasury_amount_check: "/reconciliation",
       stripe_currency: "/reconciliation",
@@ -112,7 +113,7 @@ describe("警示", () => {
 
   it("事件只有這幾種，其他都是系統會自己解除的情況", () => {
     const events = Object.entries(ALERT_KINDS).filter(([, k]) => k.lifecycle === "event").map(([kind]) => kind);
-    expect(events.sort()).toEqual(["amount_changed", "bad_source_date", "late_arrival", "locked_change", "stripe_deposit_adjust", "stripe_sales_tax"]);
+    expect(events.sort()).toEqual(["account_gone", "amount_changed", "bad_source_date", "late_arrival", "locked_change", "stripe_deposit_adjust", "stripe_sales_tax"]);
   });
 
   it("種類決定有沒有對象、是情況還是事件、嚴重度由誰給：寫錯編譯不過", () => {

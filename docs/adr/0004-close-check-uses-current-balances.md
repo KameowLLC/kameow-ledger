@@ -27,6 +27,14 @@ read `daily_balances`.
   failed (「交易還沒讀完」, added 2026-12-24). The part that was read can add up to the balance while older 交易 are still
   missing: a Stripe account that pays everything out has a balance of 0 after every payout. The daily 餘額核對 leaves such
   an account out for the same reason, and raises no 警示 for it.
+- So does one that agrees with a balance the bank reported before the month was over (added 2026-12-24). The two agree on
+  the day of the balance, which says nothing of the days after it: when the syncs of the last days failed, their 交易 are
+  in neither. The reason stands under the month, not among the accounts' (an earlier month can be closed), and one sync
+  after the month's end clears it.
+- An account its source no longer lists is left out (added 2026-12-24): it was closed at Mercury, or taken out of
+  `STRIPE_ACCOUNTS`. No later sync can bring its balance, so it would keep every month from closing for good. The sync
+  marks it 停用 and raises a 警示 once (`account_gone`), with the balance it was left at. It does so only when the source
+  gave its whole list: an empty one, or one with an account that could not be opened, says nothing.
 - An account whose 帳上餘額 differs from the bank's balance blocks the close, and the reason names both amounts and when
   the bank reported its balance.
 - A 交易 recorded after the last sync therefore blocks the close until the next sync brings a bank balance that
@@ -38,7 +46,7 @@ read `daily_balances`.
 
 The comparison uses the current balances rather than the balances at the month's end: the balance Mercury reports
 for an account is its current balance, and every 交易 of a later month is in both the ledger and that balance, so
-agreement now means every 交易 up to now, those of the month being closed included, is in the ledger.
+agreement means every 交易 up to the day of that balance, those of the month being closed included, is in the ledger.
 
 ## Consequences
 

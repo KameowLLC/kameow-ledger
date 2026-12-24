@@ -7,7 +7,7 @@ import { closeBoard } from "../src/ledger/periods";
 import { bookBalances } from "../src/ledger/reconcile";
 import { sourceTxnsByExternalId } from "../src/ledger/write";
 import { runSyncRound, syncProgress, type SyncRequest } from "../src/sync-workflow";
-import { syncMercury } from "../src/sync/mercury";
+import { ingestMercuryTxnById, syncMercury } from "../src/sync/mercury";
 import { memoryMercury, type MercuryRecords, type MercurySource, type MercuryTxn, type TreasuryTxn } from "../src/sync/mercury-source";
 import { MAX_WRITES_PER_RUN, syncRound } from "../src/sync/round";
 import { recordStripeBalanceTxn, syncStripe } from "../src/sync/stripe";
@@ -99,6 +99,79 @@ describe("餘額核對 compares an account once its 交易 are read up to the ba
     expect(board.closable).toEqual([]);
     expect(board.accounts).toEqual(["Example A 的交易還沒讀完，餘額還不能核對"]);
     expect(await html("/reconciliation")).toContain("交易還沒讀完");
+  });
+});
+
+describe("the source's balances were not read this round", () => {
+  it("a 交易 the webhook recorded since raises no false 餘額不一致; nothing is stored for the day either", async () => {
+    const m = memoryMercury({ accounts: [acct("A1", -1)], txns: [mtx("one")] });
+    await runSync(env, { mercury: m, ai: noAi });
+    await db().prepare("DELETE FROM daily_balances").run();
+    await ingestMercuryTxnById(db(), memoryMercury({ accounts: [acct("A1", -2)], txns: [mtx("one"), mtx("two")] }), "two");
+    const down: MercurySource = { ...m, accounts: async () => { throw new Error("Mercury API 回應 500"); } };
+    await runSync(env, { mercury: down, ai: noAi });
+    expect(await mismatches()).toBe(0);
+    expect(await count("daily_balances")).toBe(0);
+    // What a round that did read them says stays until another does
+    await runSync(env, { mercury: m, ai: noAi });
+    expect(await mismatches()).toBe(1);
+    await runSync(env, { mercury: down, ai: noAi });
+    expect(await mismatches()).toBe(1);
+  });
+});
+
+describe("an account its source no longer lists", () => {
+  const gone = async () => (await db().prepare("SELECT ref, message FROM alerts WHERE kind = 'account_gone' AND resolved_at IS NULL ORDER BY ref").all<{ ref: string; message: string }>()).results;
+  const active = async () => Object.fromEntries((await db().prepare("SELECT id, active FROM money_accounts WHERE kind = 'bank' ORDER BY id").all<{ id: string; active: number }>()).results.map((a) => [a.id, a.active]));
+
+  it("is 停用, with a 警示 that says what it was left at; 餘額核對 and 關帳 no longer wait for it; listed again, it is back", async () => {
+    const txns = [mtx("one"), mtx("two", { accountId: "A2" })];
+    const both = memoryMercury({ accounts: [acct("A1", -1), acct("A2", -3)], txns });
+    await runSync(env, { mercury: both, ai: noAi });
+    expect(await mismatches()).toBe(1);
+    const closed = memoryMercury({ accounts: [acct("A1", -1)], txns });
+    await runSync(env, { mercury: closed, ai: noAi });
+    expect(await active()).toEqual({ mercury_A1: 1, mercury_A2: 0 });
+    expect(await gone()).toEqual([{ ref: "mercury_A2", message: "Mercury 已經沒有帳戶「Example A2」：系統把它停用，不再同步和核對餘額，也不會再擋關帳。帳上餘額停在 -$1.00，最後回報的餘額是 -$3.00。" }]);
+    expect(await balances()).toEqual({ mercury_A1: "matched" });
+    expect(await mismatches()).toBe(0);
+    // Said once: a later sync, or the owner's 已處理, does not bring it back
+    await db().prepare("UPDATE alerts SET resolved_at = 'x' WHERE kind = 'account_gone'").run();
+    await runSync(env, { mercury: closed, ai: noAi });
+    expect(await gone()).toEqual([]);
+    await runSync(env, { mercury: both, ai: noAi });
+    expect(await active()).toEqual({ mercury_A1: 1, mercury_A2: 1 });
+  });
+
+  it("one that disappears while its import is under way does not keep every month from closing", async () => {
+    await runSync(env, { mercury: memoryMercury({ accounts: [acct("A1", -1), acct("A2", -150)], txns: [mtx("one"), ...many("y", 150, "A2")] }), ai: noAi });
+    expect((await closeBoard(db(), "2026-04-02")).accounts).toEqual(["Example A2 的交易還沒讀完，餘額還不能核對"]);
+    await runSync(env, { mercury: memoryMercury({ accounts: [acct("A1", -1)], txns: [mtx("one")] }), ai: noAi });
+    expect((await closeBoard(db(), "2026-04-02")).accounts).toEqual([]);
+    expect((await gone())[0].message).toContain("它的交易沒有全部讀進來");
+  });
+
+  it("a list that failed, or came back empty, says nothing about the accounts", async () => {
+    await runSync(env, { mercury: memoryMercury({ accounts: [acct("A1", 0)] }), ai: noAi });
+    await runSync(env, { mercury: memoryMercury(), ai: noAi });
+    expect(await active()).toEqual({ mercury_A1: 1 });
+  });
+
+  it("Stripe: only once every configured account could be opened; with STRIPE_ACCOUNTS removed, all of them, and its failed sync is no longer reported", async () => {
+    const connect = memoryStripes({ rk_test_a: stripeAccount("acct_test1", fees(1)), rk_test_b: stripeAccount("acct_test2", fees(2, "txn_b_")) });
+    const config = (...names: string[]) => envWith({ STRIPE_ACCOUNTS: JSON.stringify(names.map((n) => ({ name: `Example ${n.toUpperCase()}`, key: `rk_test_${n}` }))) });
+    const run = (e: ReturnType<typeof envWith>) => runSync(e, { stripe: connect, mercury: memoryMercury(), ai: noAi });
+    await run(config("a", "b"));
+    await run(config("a", "refused"));
+    expect(await active()).toEqual({ stripe_acct_test1: 1, stripe_acct_test2: 1 });
+    await run(config("a"));
+    expect(await active()).toEqual({ stripe_acct_test1: 1, stripe_acct_test2: 0 });
+    expect((await gone())[0].message).toContain("Stripe 已經沒有帳戶「Example B」");
+    await run(config("refused"));
+    const failed = () => count("alerts WHERE kind = 'job_failed' AND ref = 'stripe_sync' AND resolved_at IS NULL");
+    expect(await failed()).toBe(1);
+    await run(env);
+    expect([await failed(), await active()]).toEqual([0, { stripe_acct_test1: 0, stripe_acct_test2: 0 }]);
   });
 });
 

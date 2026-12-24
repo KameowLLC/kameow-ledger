@@ -9,7 +9,8 @@ integer cents (`amount_cents`), positive when money comes in. Its `status` is
 `pending`, `posted` (已入帳) or `void` (作廢).
 
 **帳戶** (account, `money_accounts`): where money sits. `kind = 'bank'` for
-Mercury and Stripe accounts, `'owner'` for 股東代墊.
+Mercury and Stripe accounts, `'owner'` for 股東代墊. One that Mercury or Stripe no
+longer lists is 已停用: its 交易 stay, and nothing is synced or compared.
 
 **會計科目** (category, `categories`): what a 交易 is filed under, by a
 four-digit code. 9999 is 待分類.

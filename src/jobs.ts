@@ -8,7 +8,7 @@ import { checkUnclosedPeriods } from "./ledger/periods";
 import type { Env } from "./env";
 import { pairTransfers, reconcileBalances } from "./ledger/reconcile";
 import { sendReminderEmail } from "./reminder-email";
-import { bizDate } from "./lib/util";
+import { bizDate, nowIso } from "./lib/util";
 import { purgeConversations } from "./command/conversation";
 import { reportInterrupted, runJob } from "./job-runs";
 import { syncMercury } from "./sync/mercury";
@@ -38,12 +38,13 @@ export interface Deps {
 
 /**
  * One round of syncing: the sources (src/sync/round.ts: Stripe when STRIPE_ACCOUNTS is set, then Mercury, sharing one
- * write budget), AI 分類, transfer pairing, 餘額核對 (of the accounts read up to their balance: reconcileBalances).
+ * write budget), AI 分類, transfer pairing, 餘額核對 (of the accounts this round read up to their balance: reconcileBalances).
  * `round` is what the sources did together; `stripe` and `sync` (Mercury) each source's own result. more = true while an
  * account has 交易 left to read.
  */
 export async function runSync(env: Env, deps: Deps = {}) {
   const db = env.DB;
+  const began = nowIso();
   const run: { [J in RoundSource["job"]]: Extract<RoundSource, { job: J }>["run"] } = {
     stripe_sync: (budget) => syncStripe(db, env.STRIPE_ACCOUNTS, deps.stripe ?? httpStripes(), { budget }),
     mercury_sync: (budget) => syncMercury(db, deps.mercury ?? httpMercury(env), undefined, budget),
@@ -53,7 +54,7 @@ export async function runSync(env: Env, deps: Deps = {}) {
   const round = await syncRound(db, jobs.map((job) => ({ job, run: run[job] }) as RoundSource));
   const ai = await runJob(db, "ai_classify", () => classifyQueueWithAI(db, (deps.ai ?? aiPorts(env)).classifier, deps.aiBatches ?? 1));
   const pair = await runJob(db, "transfer_pairing", () => pairTransfers(db));
-  const balances = await runJob(db, "reconcile", () => reconcileBalances(db));
+  const balances = await runJob(db, "reconcile", () => reconcileBalances(db, undefined, began));
   return { round, stripe: round.runs.stripe_sync ?? null, sync: round.runs.mercury_sync!, ai, pair, balances, more: round.more, ai_remaining: ai.stats?.remaining ?? 0 };
 }
 

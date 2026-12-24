@@ -12,10 +12,15 @@
 //   That a page has nothing new does not mean that what is below it is in the ledger: a run that failed after it, a
 //   webhook or another run at the same time may have recorded that page and nothing else.
 // Two runs at once (the daily one and 立刻同步) read an account each on its own, and every entry is recorded once.
+//
+// Which accounts are in use is kept here too (`active`, accountsListed): those the source lists.
+import { conditionEnded, eventHappened, eventSettled } from "../alerts";
 import { loadContext, type ClassifyContext } from "../classify/engine";
 import { PartialFailure } from "../job-runs";
+import { bookBalanceSql, readToBalanceSql } from "../ledger/accounts";
 import { lockedPeriods } from "../ledger/periods";
 import { sourceTxnsByExternalId, type SourceTxn, type Txn, type UpsertResult } from "../ledger/write";
+import { fmtMoney } from "../lib/util";
 import type { WebhookOutcome } from "../webhook-delivery";
 import type { SourceStats } from "./round";
 
@@ -101,14 +106,40 @@ async function saveAccount<E, P>(db: D1Database, a: AccountListing<E, P>["accoun
 }
 
 /**
- * Imports the accounts in order. `budget`: how many 交易 the run may write, checked before each entry (an entry is
+ * What the source lists now: these accounts (ledger ids), and no other when `complete`. One it no longer lists is 停用:
+ * nothing brings its balance up to date any more, so 餘額核對 and 關帳 leave it out, and a 警示 says once what it was left
+ * at. One listed again is back in use.
+ */
+export async function accountsListed(db: D1Database, source: SourceTxn["source"], listed: ReadonlySet<string>, complete = true): Promise<void> {
+  const { results } = await db
+    .prepare(`SELECT a.id, a.name, a.active, a.source_balance_cents AS source_cents, ${bookBalanceSql()} AS book_cents, ${readToBalanceSql("a")} AS is_read FROM money_accounts a WHERE a.source = ?`)
+    .bind(source)
+    .all<{ id: string; name: string; active: number; source_cents: number | null; book_cents: number; is_read: number }>();
+  for (const a of results) {
+    const inUse = listed.has(a.id);
+    if (inUse === !!a.active || (!inUse && !complete)) continue;
+    await db.prepare("UPDATE money_accounts SET active = ? WHERE id = ?").bind(inUse ? 1 : 0, a.id).run();
+    if (inUse) {
+      await eventSettled(db, "account_gone", a.id);
+      continue;
+    }
+    await conditionEnded(db, "balance_mismatch", a.id);
+    const last = a.source_cents !== null && a.source_cents !== a.book_cents ? `，最後回報的餘額是 ${fmtMoney(a.source_cents)}` : "";
+    await eventHappened(db, "account_gone", a.id,
+      `${source === "stripe" ? "Stripe" : "Mercury"} 已經沒有帳戶「${a.name}」：系統把它停用，不再同步和核對餘額，也不會再擋關帳。帳上餘額停在 ${fmtMoney(a.book_cents)}${last}。${a.is_read ? "" : "它的交易沒有全部讀進來。"}`);
+  }
+}
+
+/**
+ * Imports the source's accounts, all it lists, in order. `budget`: how many 交易 the run may write, checked before each entry (an entry is
  * recorded whole, so one that makes two 交易 may go one over). An account it did not read to the end, because the writes
  * ran out or its reading failed, is counted in `pending_accounts` and gone on with in the next run.
  */
-export async function importAccounts<E, P>(db: D1Database, accounts: AccountToImport<E, P>[], opts: { today: string; budget: number }): Promise<ImportResult> {
+export async function importAccounts<E, P>(db: D1Database, source: SourceTxn["source"], accounts: AccountToImport<E, P>[], opts: { today: string; budget: number }): Promise<ImportResult> {
   const at: RecordAt = { ctx: await loadContext(db), today: opts.today, locked: await lockedPeriods(db) };
   const stats: SourceStats = { accounts: 0, seen: 0, inserted: 0, updated: 0, blocked: 0, more: false, pending_accounts: 0 };
   const failed: ImportResult["failed"] = [];
+  const listed = new Set<string>();
   let budget = opts.budget;
 
   /** Records an entry; whether it wrote anything. */
@@ -125,7 +156,7 @@ export async function importAccounts<E, P>(db: D1Database, accounts: AccountToIm
 
   /** Reads an account's listing to its end. False when the writes ran out first: the next run goes on from there. */
   async function importAccount(a: AccountListing<E, P>): Promise<boolean> {
-    const { id, source, balance_at } = a.account;
+    const { id, balance_at } = a.account;
     const row = await saveAccount(db, a.account);
     const inLedger = (entries: E[]) => sourceTxnsByExternalId(db, source, entries.flatMap((e) => a.externalIds(e)));
     let position: Position<P> = row.sync_position ? (JSON.parse(row.sync_position) as Position<P>) : { page: a.first(row), downTo: row.read_to };
@@ -179,6 +210,7 @@ export async function importAccounts<E, P>(db: D1Database, accounts: AccountToIm
   for (const { what, open } of accounts) {
     try {
       const listing = await open();
+      listed.add(listing.account.id);
       stats.accounts++;
       stats.pending_accounts++;
       if (await importAccount(listing)) stats.pending_accounts--;
@@ -187,6 +219,8 @@ export async function importAccounts<E, P>(db: D1Database, accounts: AccountToIm
     }
   }
   stats.more = stats.pending_accounts > 0;
+  // An empty list says nothing (the token of another organisation, say), nor does one an account of which did not open
+  await accountsListed(db, source, listed, accounts.length > 0 && listed.size === accounts.length);
   return { stats, failed, ctx: at.ctx };
 }
 

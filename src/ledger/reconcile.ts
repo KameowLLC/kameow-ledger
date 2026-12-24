@@ -26,12 +26,14 @@ interface OpenTransfer {
  */
 export async function pairTransfers(db: D1Database, today = bizDate()): Promise<{ paired: number; unmatched: number }> {
   // A pair one side of which no longer counts as a 內部轉帳 (the owner filed it as something else, say, as for a Stripe
-  // deposit put back in 待確認 with 8000 suggested, or a 調整 moved it) is a pair no more: both sides are unlinked, and
-  // the side still on 8000 looks for another side again below.
+  // deposit put back in 待確認 with 8000 suggested, or a 調整 moved it), or whose amounts no longer cancel out (the source
+  // changed one), is a pair no more: both sides are unlinked, and what is still on 8000 looks for another side below.
   const { results: broken } = await db
     .prepare(
       `SELECT t.id, t.linked_txn_id FROM transactions t
-       WHERE t.linked_txn_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${countedNow("n")} WHERE n.id = t.id AND n.category_code = '${INTERNAL_TRANSFER}')`,
+       WHERE t.linked_txn_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM ${countedNow("n")} JOIN transactions o ON o.id = n.linked_txn_id AND o.amount_cents = -n.amount_cents
+                         WHERE n.id = t.id AND n.category_code = '${INTERNAL_TRANSFER}')`,
     )
     .all<{ id: string; linked_txn_id: string }>();
   for (const b of broken) {
@@ -134,10 +136,11 @@ export async function bookBalances(db: D1Database): Promise<BalanceRow[]> {
 /**
  * 餘額核對: stores each account's two balances as the day's row of daily_balances, and raises balance_mismatch while they
  * differ. An account whose 交易 are not all read yet is left for the round that reads them: nothing is stored, and a 警示
- * from before stays. Returns the accounts it checked.
+ * from before stays. So is one whose balance the bank did not report since `since` (the round's start), as its list could
+ * not be read: a 交易 the webhook recorded meanwhile is not in the balance from before. Returns the accounts it checked.
  */
-export async function reconcileBalances(db: D1Database, today = bizDate()): Promise<BalanceRow[]> {
-  const rows = (await bookBalances(db)).filter((r) => r.result !== "unread");
+export async function reconcileBalances(db: D1Database, today = bizDate(), since = ""): Promise<BalanceRow[]> {
+  const rows = (await bookBalances(db)).filter((r) => r.result !== "unread" && (r.source_balance_at ?? "") >= since);
   for (const r of rows) {
     await db
       .prepare(

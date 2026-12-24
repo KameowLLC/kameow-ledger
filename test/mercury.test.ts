@@ -119,6 +119,25 @@ describe("Mercury 同步", () => {
     expect(book!.s).toBe(acct!.source_balance_cents);
   });
 
+  it("a change a closed month kept out is written by the first sync after 解除關帳, however old the 交易 is", async () => {
+    const at = { createdAt: "2026-02-01T18:00:00Z", postedAt: "2026-02-02T18:00:00Z" };
+    await syncMercury(db(), mercury({ balance: -49, txns: [mtx("t1", at), mtx("t2", at)] }), "2026-02-03");
+    await lock("2026-02");
+    const m = mercury({ balance: -59, txns: [mtx("t1", { ...at, amount: -59 }), mtx("t2", at)] });
+    await db().prepare("UPDATE money_accounts SET last_synced_at = '2026-02-05T10:00:00Z'").run();
+    expect(await syncMercury(db(), m, "2026-03-20")).toMatchObject({ blocked: 1 });
+    // While the month is closed, nothing asks for it again
+    await syncMercury(db(), m, "2026-03-21");
+    expect(asked(m)).toEqual([]);
+    await db().prepare("DELETE FROM period_locks").run();
+    expect(await syncMercury(db(), m, "2026-03-22")).toMatchObject({ updated: 1 });
+    expect(asked(m)).toEqual(["t1"]);
+    expect((await one<{ amount_cents: number }>("SELECT amount_cents FROM transactions WHERE external_id = 't1'"))!.amount_cents).toBe(-5900);
+    expect(await count("alerts WHERE kind = 'locked_change' AND resolved_at IS NULL")).toBe(0);
+    await syncMercury(db(), m, "2026-03-23");
+    expect(asked(m)).toEqual(["t1"]);
+  });
+
   it("超過 7 天還在 pending 的交易不會被誤作廢；Mercury 回 404 才作廢", async () => {
     const old = mtx("old", { status: "pending", postedAt: null, createdAt: "2026-02-01T18:00:00Z" });
     const gone = mtx("gone", { status: "pending", postedAt: null, createdAt: "2026-02-02T18:00:00Z" });

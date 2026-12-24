@@ -77,6 +77,18 @@ describe("a 交易 changed between the sync reading it and writing it", () => {
   });
 });
 
+describe("the source changes the amount of a 交易 that passed on its own (自動)", () => {
+  it("it goes to 待確認: what passed was the amount it had", async () => {
+    const t = src({ amount_cents: -4900 });
+    const { id } = await upsertSourceTxn(db(), t);
+    await categorise(id, "6200", { review: "auto", confidence: 0.99 });
+    await upsertSourceTxn(db(), { ...t, payee_raw: "GitHub, Inc." });
+    expect((await getTxn(db(), id))!.review_status).toBe("auto");
+    await upsertSourceTxn(db(), { ...t, amount_cents: -4_900_000 });
+    expect(await getTxn(db(), id)).toMatchObject({ category_code: "6200", review_status: "needs_review", amount_cents: -4_900_000 });
+  });
+});
+
 describe("the webhook and the sync record the same new 交易", () => {
   it("both had read that the ledger does not have it: it is recorded once, and neither fails", async () => {
     const ctx = await loadContext(db());
@@ -143,6 +155,23 @@ describe("the source changes a 交易 a 調整 moved, once its month is reopened
     expect(await sync({ status: "void" })).toMatchObject({ outcome: "updated" });
     expect((await getTxn(db(), id))!.status).toBe("void");
     expect(await expenses()).toEqual({});
+  });
+
+  it("an amount of $0: it is under the 分類 the 調整 gave it, and can be confirmed there", async () => {
+    const { id, sync } = await adjusted();
+    await sync({ amount_cents: 0 });
+    expect(await effective(id)).toBe("6210");
+    await confirmTxn(db(), id);
+    expect(await getTxn(db(), id)).toMatchObject({ category_code: "6210", review_status: "confirmed", amount_cents: 0 });
+  });
+
+  it("what the closed month kept out is in: its 警示 ends by itself, on record", async () => {
+    const { id, sync } = await adjusted();
+    const open = () => count("alerts WHERE kind = 'locked_change' AND ref = ? AND resolved_at IS NULL", id);
+    expect(await open()).toBe(1);
+    await sync({ amount_cents: -12000 });
+    expect(await open()).toBe(0);
+    expect(await count("audit_log WHERE entity = 'alert' AND action = 'resolve' AND actor = 'system'")).toBe(1);
   });
 
   it("a change that is not about money leaves the 調整 as it is", async () => {
