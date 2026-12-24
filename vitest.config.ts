@@ -39,6 +39,7 @@ export default defineConfig(async () => {
       // that imports 250 transactions took 1.5 s on one, and over 5 s, the
       // default limit, on another.
       testTimeout: 30_000,
+      hookTimeout: 30_000,
     },
   };
 });
