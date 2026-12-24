@@ -9,7 +9,7 @@ import { addDays, bizDate, csvCell, fmtDollars, fmtMoney, monthEnd, normalizeDay
 import { conditionHolds } from "../src/alerts";
 import { checkClose } from "../src/ledger/periods";
 import { startSync } from "../src/sync-workflow";
-import { envWith, mercuryWebhook, noSignIn, signIn, staging } from "./env";
+import { envWith, mercuryWebhook, noSignIn, sandbox, signIn, staging } from "./env";
 import { bankReports, categorise, count, db, fakeWorkflow, freshDb, get, html, jobRun, lock, one, post, scripted, sendMessage, src, syncRequest } from "./helpers";
 
 beforeEach(freshDb);
@@ -160,8 +160,20 @@ describe("頁面", () => {
     // 待確認頁：按鈕在確認旁邊，視窗成功時換掉這張卡片
     expect(page).toContain(`data-open="ai-${a.id}"`);
     expect(page).toContain(`hx-target="#r-${a.id}"`);
-    // 交易頁的「待確認」標籤連到待確認頁的那張卡片
-    expect(await (await get("/transactions")).text()).toContain(`href="/review#r-${a.id}"`);
+  });
+
+  it("a 交易's 待確認 chip leads to its card, first on the page: past the 100 the page shows, it would not be there", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 101; i++) ids.push((await upsertSourceTxn(db(), src({ date: "2026-03-01", source_ts: `2026-03-01T18:00:${String(i % 60).padStart(2, "0")}Z` }))).id);
+    const cards = async (path: string) => [...(await html(path)).matchAll(/id="r-([^"]+)"/g)].map((m) => m[1]);
+    const shown = await cards("/review");
+    expect(shown).toHaveLength(100);
+    const [missing] = ids.filter((id) => !shown.includes(id));
+    const chip = (await html(`/transactions?page=3`)).match(new RegExp(`href="(/review[^"]*${missing})"`))?.[1];
+    expect(chip).toBeDefined();
+    const after = await cards(chip!.replaceAll("&amp;", "&"));
+    expect(after).toHaveLength(100);
+    expect(after[0]).toBe(missing);
   });
 
   it("交易明細列出銀行資料：AI 會看的欄位標出來，另外有時間、狀態、Mercury 連結和相關交易", async () => {
@@ -440,6 +452,12 @@ describe("頁面", () => {
     expect(await (await get("/")).text()).not.toContain("env-tag");
   });
 
+  it("the tag says the data is the Mercury sandbox's only where it is", async () => {
+    const tag = async (...variations: Parameters<typeof envWith>) => (await (await get("/", { env: envWith(...variations) })).text()).match(/<div class="env-tag"[^>]*>/)?.[0];
+    expect(await tag(staging, sandbox)).toContain("Mercury 沙盒");
+    expect(await tag(staging)).not.toContain("沙盒");
+  });
+
   it("列表上改分類：回傳更新後的那一列，並標成已確認", async () => {
     const a = await upsertSourceTxn(db(), src());
     const res = await post(`/transactions/${a.id}/category`, { category_code: "6200" });
@@ -578,10 +596,11 @@ describe("頁面", () => {
 
     expect(await checkClose(db(), "2025-13", bizDate())).toMatchObject({ ok: false, problems: ["月份格式不對"] });
     const page = await html("/periods");
-    const at = page.indexOf("2025-13");
-    const row = page.slice(at, page.indexOf("</tr>", at));
-    expect(row).toContain("月份格式不對");
-    expect(row).not.toContain("可以關帳");
+    const at = page.indexOf('id="p-2025-13"');
+    expect(at).toBeGreaterThan(-1);
+    const card = page.slice(at, page.indexOf("</article>", at));
+    expect(card).toContain("月份格式不對");
+    expect(card).not.toContain("可以關帳");
   });
 
   it("關帳頁：解除關帳後，總覽馬上出現那個月還沒關帳的警示", async () => {

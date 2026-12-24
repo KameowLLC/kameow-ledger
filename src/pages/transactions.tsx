@@ -51,11 +51,15 @@ export type TransactionsPage = {
   /** Every account, by name, for the filter */
   accounts: Account[];
   /** How many 交易 each tab holds, whatever else the page is filtered by */
-  tabs: { all: number; review: number; noReceipt: number };
+  tabs: Record<Tab, number>;
 } & Awaited<ReturnType<typeof listTxns>> & { newTxn: NewTxnChoices };
 
-/** The filter each tab is: 全部, 待確認, and the payments without a 收據. */
-const TAB_FILTERS = { all: {}, review: { review: "needs_review" }, noReceipt: { receipt: "missing", direction: "out" } } satisfies Record<string, TxnFilter>;
+/** The filter each tab is: 待確認, the payments without a 收據, and 全部, which any other list is. */
+const TAB_FILTERS = { review: { review: "needs_review" }, noReceipt: { receipt: "missing", direction: "out" }, all: {} } satisfies Record<string, TxnFilter>;
+type Tab = keyof typeof TAB_FILTERS;
+const TABS = Object.keys(TAB_FILTERS) as Tab[];
+/** The tab a query's list is on: the first whose whole filter is in it. The rest of the query narrows it (篩選). */
+const tabOf = (q: Record<string, string>): Tab => TABS.find((tab) => Object.entries(TAB_FILTERS[tab]).every(([k, v]) => q[k] === v)) ?? "all";
 
 /** `?month=YYYY-MM` is that month's `from` and `to`; a month that is not one is dropped. */
 export function withMonth(q: Record<string, string>): Record<string, string> {
@@ -80,9 +84,13 @@ export async function loadTransactions(db: D1Database, q: Record<string, string>
 /** openNew: open the 新增交易 dialog on load. */
 export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ q, page: pageNo, cats, accounts, tabs, rows, hasNext, totals, newTxn, openNew }) => {
   const qs = (over: Record<string, string>) => new URLSearchParams({ ...q, ...over }).toString();
-  // The conditions a tab carries do not count as 篩選
-  const tabKeys = q.review === "needs_review" ? ["review"] : q.receipt === "missing" ? ["receipt", "direction"] : [];
-  const filtered = ["from", "to", "category", "account", "direction", "review", "status", "receipt", "q"].filter((k) => q[k] && !tabKeys.includes(k)).length;
+  const tab = tabOf(q);
+  // The conditions the tab is do not count as 篩選
+  const filtered = ["from", "to", "category", "account", "direction", "review", "status", "receipt", "q"].filter((k) => q[k] && !(k in TAB_FILTERS[tab])).length;
+  const tabLink = (key: Tab, label: string): [string, string, boolean] => {
+    const query = new URLSearchParams(TAB_FILTERS[key]).toString();
+    return [query ? `/transactions?${query}` : "/transactions", `${label} ${tabs[key]}`, key === tab];
+  };
   // The month the dates are, when they are exactly one
   const month = q.from && q.to && monthRange(q.from.slice(0, 7))?.join() === `${q.from},${q.to}` ? q.from.slice(0, 7) : "";
   return (
@@ -92,11 +100,7 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
         <OpenDialog target="dlg-txn">＋ 新增交易</OpenDialog>
       </PageHead>
       <NewTxnDialog {...newTxn} open={openNew} />
-      <Tabs label="交易的範圍" items={[
-        ["/transactions", `全部 ${tabs.all}`, q.review !== "needs_review" && q.receipt !== "missing"],
-        ["/transactions?review=needs_review", `待確認 ${tabs.review}`, q.review === "needs_review"],
-        ["/transactions?receipt=missing&direction=out", `沒有收據 ${tabs.noReceipt}`, q.receipt === "missing"],
-      ]} />
+      <Tabs label="交易的範圍" items={[tabLink("all", "全部"), tabLink("review", "待確認"), tabLink("noReceipt", "沒有收據")]} />
       <div class="toolbar">
         {/* One month in one step: the same as that month's 從 and 到 in 篩選 */}
         <form method="get" class="month-pick">

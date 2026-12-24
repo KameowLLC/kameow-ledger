@@ -13,7 +13,7 @@ import type { AiPorts } from "../ai";
 import type { Env } from "../env";
 import { getSettings } from "../settings";
 import { toCsv } from "../reports/csv";
-import type { MercurySource } from "../sync/mercury-source";
+import { usesSandbox, type MercurySource } from "../sync/mercury-source";
 import type { StripeConnect } from "../sync/stripe-source";
 import { Layout } from "../views/ui";
 
@@ -31,7 +31,19 @@ export const sentQuery = (q: Record<string, string | undefined>): Record<string,
 /** A whole page: the site's layout (sidebar, the company name and theme from 設定) around the page's body. */
 export const page = async (c: C, title: string, body: Child) => {
   const s = await getSettings(c.env.DB);
-  return c.html(html`<!doctype html>${(<Layout title={title} path={c.req.path} company={s.company_name} theme={s.theme} envName={c.env.ENV_NAME}>{body}</Layout>)}`);
+  return c.html(html`<!doctype html>${(<Layout title={title} path={c.req.path} company={s.company_name} theme={s.theme} envName={c.env.ENV_NAME} sandbox={usesSandbox(c.env)}>{body}</Layout>)}`);
+};
+
+/**
+ * The page `path` as the form was sent from it, with its query (the tab, the filter), to go back to. `path` itself when
+ * the form came from elsewhere. `new` only opens a dialog, and does not open it again.
+ */
+export const backTo = (c: C, path: string): string => {
+  const from = c.req.header("HX-Current-URL") ?? c.req.header("Referer") ?? "";
+  if (!URL.canParse(from)) return path;
+  const at = new URL(from);
+  at.searchParams.delete("new");
+  return at.pathname === path ? path + at.search : path;
 };
 
 /** A CSV file to download. */

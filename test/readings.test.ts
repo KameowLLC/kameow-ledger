@@ -151,7 +151,7 @@ describe("the readings themselves", () => {
 });
 
 // Used so a reader's plan stays an indexed one: the readings are plain subqueries SQLite folds into the reader's query
-it("a reading does not read the whole table when the reader names a payee", async () => {
+it("a reading does not read the whole table when the reader names an account and a day", async () => {
   const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM ${countedNow("h")} WHERE h.account_id = ? AND h.txn_date >= ?`).bind("chk", "2026-01-01").all<{ detail: string }>();
   expect(plan.results.map((r) => r.detail).join("\n")).toContain("USING INDEX ix_txn_acct");
 });

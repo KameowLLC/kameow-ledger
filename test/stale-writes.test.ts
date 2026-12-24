@@ -80,7 +80,7 @@ describe("the owner's writes hold the state they were decided on", () => {
       const a = await upsertSourceTxn(db(), src({ payee_raw: "Example Host", amount_cents: -2400, date: "2026-03-10" }));
       await categorise(a.id, "6200", { review: "needs_review", confidence: 0.95 });
       const s = { ...DEFAULT_SETTINGS, ai_trust_min_confirmed: 1 };
-      const sent = sureItems((await reviewQueue(db(), "new", s)).rows);
+      const sent = sureItems((await reviewQueue(db(), { sort: "new" }, s)).rows);
       expect(sent).toBe(`${a.id}:6200`);
       return { a: await txn(a.id), sent };
     }

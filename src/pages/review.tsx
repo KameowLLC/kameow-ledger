@@ -31,9 +31,10 @@ export interface ReviewPage {
 
 const count = (v: string | undefined) => (v && /^\d{1,4}$/.test(v) ? Number(v) : 0);
 
-export async function loadReview(db: D1Database, sort: string | undefined, q: Record<string, string> = {}): Promise<ReviewPage> {
+/** `q`, the page's query: `sort`, `first` (a 交易's 待確認 chip) and what 確認全部有把握的 did. */
+export async function loadReview(db: D1Database, q: Record<string, string>): Promise<ReviewPage> {
   const [cats, settings] = await Promise.all([getCategories(db), getSettings(db)]);
-  const [queue, total] = await Promise.all([reviewQueue(db, sort, settings), reviewTotal(db)]);
+  const [queue, total] = await Promise.all([reviewQueue(db, q, settings), reviewTotal(db)]);
   const done = { confirmed: count(q.confirmed), skipped: count(q.skipped) };
   return { cats, ...queue, total, done: done.confirmed || done.skipped ? done : undefined };
 }
@@ -96,14 +97,14 @@ export const ReviewView: FC<ReviewPage> = ({ cats, sort, rows, total, done }) =>
       {n > 1 && <Tabs label="排序" items={REVIEW_SORTS.map((k): [string, string, boolean] => [k === "new" ? "/review" : `/review?sort=${k}`, REVIEW_SORT_LABEL[k], k === sort])} />}
       {n === 0 && <p class="muted">沒有需要確認的交易。</p>}
       {rows.map((t) => <ReviewCard t={t} cats={cats} />)}
-      {n === REVIEW_LIMIT && <p class="muted small">只顯示依目前排序的前 100 筆，處理完再重新整理。</p>}
+      {n === REVIEW_LIMIT && <p class="muted small">只顯示依目前排序的前 {REVIEW_LIMIT} 筆，處理完再重新整理。</p>}
     </>
   );
 };
 
 export const reviewRoutes = pageRoutes();
 
-reviewRoutes.get("/review", async (c) => page(c, "待確認", <ReviewView {...await loadReview(c.env.DB, c.req.query("sort"), sentQuery(c.req.query()))} />));
+reviewRoutes.get("/review", async (c) => page(c, "待確認", <ReviewView {...await loadReview(c.env.DB, sentQuery(c.req.query()))} />));
 
 // 確認全部有把握的: `items` is the cards the page showed as `id:分類,…`; a card that changed since is skipped
 reviewRoutes.post("/review/confirm-sure", async (c) => {

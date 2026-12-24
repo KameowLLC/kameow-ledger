@@ -1,6 +1,8 @@
-// Queries on 交易: what a 交易 row looks like, the list's filters, the exports. The 待確認 cards are src/ledger/review.ts.呼叫端不用自己寫 WHERE。
+// Queries on 交易: what a 交易 row looks like, the list's filters, the exports, so that no caller writes a WHERE of its
+// own. The 待確認 cards are src/ledger/review.ts.
 // One 交易 with what surrounds it (`txnWithSurroundings`) is read here once for the 交易明細 page and the AI's get_txn.
 import { auditHistory, type AuditRow } from "../lib/audit";
+import { LedgerError } from "../lib/errors";
 import { listReceipts, type Receipt } from "../receipts";
 import { mercuryFacts } from "../sync/mercury-facts";
 import { accountTypeLabel, type Account } from "./accounts";
@@ -22,8 +24,8 @@ const ROW_SQL = `SELECT ${ROW_COLS} ${ROW_FROM}`;
 /** 「待確認」的定義：已入帳、還沒確認分類。t 是 transactions 的別名。 */
 export const NEEDS_REVIEW = "t.status = 'posted' AND t.review_status = 'needs_review'";
 
-/** 一次匯出最多幾筆 */
-export const EXPORT_LIMIT = 20000;
+/** The most 交易 one export holds: a Worker holds them all in memory */
+const EXPORT_LIMIT = 20000;
 export const PAGE_SIZE = 50;
 
 /**
@@ -62,7 +64,8 @@ function whereOf(q: TxnFilter) {
   }
   if (q.direction === "in") add("t.amount_cents > 0");
   if (q.direction === "out") add("t.amount_cents < 0");
-  if (["auto", "needs_review", "confirmed"].includes(q.review ?? "")) add("t.review_status = ?", q.review);
+  if (q.review === "needs_review") add(NEEDS_REVIEW);
+  if (["auto", "confirmed"].includes(q.review ?? "")) add("t.review_status = ?", q.review);
   // Neither of a 調整's two rows can have a 收據 of its own: the 交易 it corrects has it, or misses it
   if (q.receipt === "missing") add(`NOT EXISTS (SELECT 1 FROM receipts r WHERE r.txn_id = t.id) AND ${ownTxnSql("t")}`);
   if (q.receipt === "has") add("EXISTS (SELECT 1 FROM receipts r WHERE r.txn_id = t.id)");
@@ -109,10 +112,11 @@ export async function countTxns(db: D1Database, q: TxnFilter): Promise<number> {
   return (await db.prepare(`SELECT COUNT(*) AS n FROM transactions t ${f.where}`).bind(...f.binds).first<{ n: number }>())?.n ?? 0;
 }
 
-/** 匯出用：符合條件的全部交易，舊的在前。 */
-export async function exportTxns(db: D1Database, q: TxnFilter): Promise<TxnRowData[]> {
+/** All the 交易 a filter finds, oldest first, for an export. Refused when there are more than `limit`: never a part of them. */
+export async function exportTxns(db: D1Database, q: TxnFilter, limit = EXPORT_LIMIT): Promise<TxnRowData[]> {
   const f = whereOf(q);
-  const { results } = await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ${EXPORT_LIMIT}`).bind(...f.binds).all<TxnRowData>();
+  const { results } = await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ?`).bind(...f.binds, limit + 1).all<TxnRowData>();
+  if (results.length > limit) throw new LedgerError(`一次最多匯出 ${limit} 筆，選一段比較短的期間再匯出`);
   return results;
 }
 

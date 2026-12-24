@@ -109,7 +109,7 @@ const reminderCategory = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ??
 const RESULT_LINK = {
   交易: (id: string) => [`/transactions/${id}`, "看這筆交易"],
   提醒事項: () => ["/deadlines", "看提醒事項"],
-  會計科目: (code: string) => [`/categories#cat-${code}`, "看會計科目"],
+  會計科目: (code: string) => [`/categories/${code}`, "看會計科目"],
   規則: (id: string) => [`/rules#rule-${id}`, "看規則"],
   "GL code 對照": () => ["/rules#gl", "看 GL code 對照"],
 } as const satisfies Record<ProposalResult, (id: string) => readonly [string, string]>;
@@ -307,7 +307,7 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     body: ({ data: k, category, edit, would }, { id }) => (
       <>
         <div class="small" style="margin-bottom:8px">
-          {category ? <a href={`/categories#cat-${k.code}`}>{k.code}</a> : k.code}
+          {category ? <a href={`/categories/${k.code}`}>{k.code}</a> : k.code}
           <span class="muted"> 目前：{category?.name ?? k.name_was}{category && (category.active ? " · 啟用中" : " · 停用中")}</span>
         </div>
         <Would would={would} />

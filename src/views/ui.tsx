@@ -56,7 +56,8 @@ const NAV: [string, string, string][][] = [
   ],
 ];
 
-export const Layout: FC<{ title: string; path: string; company?: string; theme?: Theme; envName?: string; children?: Child }> = ({ title, path, company, theme = "system", envName, children }) => {
+/** `envName` marks every page of an environment that has a name (staging); `sandbox`: its 交易 are the Mercury sandbox's. */
+export const Layout: FC<{ title: string; path: string; company?: string; theme?: Theme; envName?: string; sandbox?: boolean; children?: Child }> = ({ title, path, company, theme = "system", envName, sandbox, children }) => {
   const envTag = envName?.trim();
   const org = company?.trim() || APP_NAME;
   return (
@@ -79,7 +80,7 @@ export const Layout: FC<{ title: string; path: string; company?: string; theme?:
               <a class="org" href="/" title={org === APP_NAME ? APP_NAME : `${org}・${APP_NAME}`}>
                 <span class="org-name">{org}</span>
               </a>
-              {envTag && <div class="env-tag" title="這不是正式環境，資料來自 Mercury 沙盒">{envTag}</div>}
+              {envTag && <div class="env-tag" title={sandbox ? "資料來自 Mercury 沙盒，不是正式帳本" : undefined}>{envTag}</div>}
               <nav aria-label="主選單">
                 {NAV.map((group) => (
                   <div class="nav-group">
@@ -185,7 +186,7 @@ export const StatusChips: FC<{ t: Txn }> = ({ t }) => (
   <>
     {t.status === "pending" && <span class="chip">處理中</span>}
     {t.status === "void" && <span class="chip">已作廢</span>}
-    {t.status === "posted" && t.review_status === "needs_review" && <a class="chip warn" href={`/review#r-${t.id}`} title="到待確認頁處理">待確認</a>}
+    {t.status === "posted" && t.review_status === "needs_review" && <a class="chip warn" href={`/review?first=${t.id}`} title="到待確認頁處理">待確認</a>}
     {t.status === "posted" && t.review_status === "confirmed" && <span class="chip ok">已確認</span>}
     {t.status === "posted" && t.review_status === "auto" && <span class="chip">自動</span>}
     {t.adjusts_txn_id && <span class="chip">調整</span>}

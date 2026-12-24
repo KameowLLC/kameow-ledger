@@ -59,7 +59,7 @@ describe("確認全部有把握的, through its own interface", () => {
     await history();
     const a = await suggested("2026-03-10", 0.9);
     const b = await suggested("2026-03-11", 0.95);
-    const { rows } = await reviewQueue(db(), "old", DEFAULT_SETTINGS);
+    const { rows } = await reviewQueue(db(), { sort: "old" }, DEFAULT_SETTINGS);
     const sent = sureItems(rows);
     expect(sent).toBe(`${a}:6200,${b}:6200`);
     expect(await confirmSure(db(), sent, DEFAULT_SETTINGS)).toEqual({ confirmed: 2, skipped: 0 });

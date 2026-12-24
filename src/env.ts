@@ -4,7 +4,6 @@ export interface Env {
   /** 「立刻同步」的背景工作（src/sync-workflow.ts） */
   SYNC: Workflow<{ id: string }>;
   COMMAND: Workflow<{ turnId: string; today: string }>;
-  BUSINESS_TZ: string;
   AI_MODEL: string;
   ACCESS_TEAM_DOMAIN: string;
   ACCESS_AUD: string;

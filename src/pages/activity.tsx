@@ -79,7 +79,7 @@ const MAX_LINES = 5;
 const auditLink = (entity: string, id: string): string | null =>
   entity === "transaction" ? `/transactions/${id}`
   : entity === "deadline" ? "/deadlines"
-  : entity === "category" ? `/categories#cat-${id}`
+  : entity === "category" ? `/categories/${id}`
   : entity === "period" ? "/periods"
   : entity === "rule" ? `/rules#rule-${id}`
   : entity === "settings" ? "/settings"

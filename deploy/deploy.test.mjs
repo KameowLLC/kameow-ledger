@@ -32,7 +32,7 @@ test("a setting takes the place of the one in the code; everything else stays", 
   const own = {
     triggers: { crons: ["0 9 * * *"] },
     workflows: [{ binding: "COMMAND", name: "books-command" }],
-    vars: { BUSINESS_TZ: "America/New_York" },
+    vars: { CF_ACCOUNT_ID: "books-account" },
     env: { staging: { send_email: [], vars: { AI_MODEL: "other" } } },
   };
   const unchanged = merge(base, {});
@@ -41,7 +41,7 @@ test("a setting takes the place of the one in the code; everything else stays", 
     ...unchanged,
     triggers: own.triggers,
     workflows: base.workflows.map((w) => (w.binding === "COMMAND" ? { ...w, name: "books-command" } : w)),
-    vars: { ...unchanged.vars, BUSINESS_TZ: "America/New_York" },
+    vars: { ...unchanged.vars, CF_ACCOUNT_ID: "books-account" },
     env: { staging: { ...staging, send_email: [], vars: { ...staging.vars, AI_MODEL: "other" } } },
   });
 });

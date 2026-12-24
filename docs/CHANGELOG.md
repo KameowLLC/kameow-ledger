@@ -34,6 +34,9 @@ All notable changes to this project are documented here. The format follows
 - Every form says in place why it was refused, and keeps what was filled in. Only
   the dialogs did; the others led to an empty page with the reason. A 關帳 that is
   refused gives its reasons under its button.
+- An export of more than 20,000 交易 is refused, with what to do instead. It
+  stopped at 20,000 without saying so.
+- `BUSINESS_TZ` is no longer a setting: nothing read it. Days are Wyoming's.
 
 ### Fixed
 
@@ -87,3 +90,16 @@ All notable changes to this project are documented here. The format follows
 - An AI command message that is refused keeps its text and its files.
 - The progress of 立刻同步 and of an AI command's answer goes on after a read of it
   that failed. 重新整理 at its end reloads the page it is on, not 總覽.
+- 即時同步 on 總覽 reads 沒有啟用 only when neither Mercury's webhook nor a Stripe
+  account's is set up. It looked at Mercury's alone.
+- The AI command and the tag in the sidebar call the data the Mercury sandbox's
+  only where it is, not in every environment that has a name.
+- A link to a 停用 會計科目 (from 紀錄, or a confirmed 提案) leads to where it is
+  listed.
+- The 待確認 chip in the 交易 list leads to that 交易's card, however many wait.
+- The tabs of the 交易 list mark the one whose list is shown, and 待確認 there no
+  longer counts 交易 still 處理中.
+- 確認全部有把握的 no longer says that a card you had just confirmed by itself was
+  not confirmed.
+- 提醒事項: a button, or another 類別, leads back to the tab it was pressed on,
+  with the list and the counts as they are now.

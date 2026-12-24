@@ -4,6 +4,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { aiPorts } from "../ai";
 import { STEP } from "../background-run";
 import type { Env } from "../env";
+import { usesSandbox } from "../sync/mercury-source";
 import { TURN_RUN } from "./conversation";
 import { runTurn } from "./run";
 
@@ -16,7 +17,7 @@ export class CommandWorkflow extends WorkflowEntrypoint<Env, { turnId: string; t
     const run = { id: turnId, attempt: event.instanceId };
     await TURN_RUN.carryOut(this.env.DB, step, run, () =>
       step.do("answer", STEP, async () => {
-        await runTurn(this.env.DB, this.env.BUCKET, aiPorts(this.env).commandAgent, run, { today, envName: this.env.ENV_NAME });
+        await runTurn(this.env.DB, this.env.BUCKET, aiPorts(this.env).commandAgent, run, { today, sandbox: usesSandbox(this.env) });
       }),
     );
   }

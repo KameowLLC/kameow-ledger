@@ -20,7 +20,7 @@ interface SendProps {
   into?: string;
   /** The element the answer is added to the end of */
   append?: string;
-  /** Sent as soon as a control in it changes, with no button. Its answer has to replace the form, with the value saved */
+  /** Sent as soon as a control in it changes, with no button. What answers it has to show the value saved: the part it is in, or the page */
   on?: "change";
   /** It sends files */
   files?: boolean;

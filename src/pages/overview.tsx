@@ -4,8 +4,9 @@
 // also offers, and a 警示's 已處理.
 import type { FC } from "hono/jsx";
 import { isDeadlineAlert, resolveAlertById } from "../alerts";
-import { UNCATEGORIZED } from "../category-roles";
 import type { BackupStateEnv } from "../backup/job";
+import { UNCATEGORIZED } from "../category-roles";
+import type { Env } from "../env";
 import { closeBoard } from "../ledger/periods";
 import { bookBalances, type BalanceRow } from "../ledger/reconcile";
 import { bizDate, fmtMoney } from "../lib/util";
@@ -13,6 +14,7 @@ import { buildDashboard, type Dashboard } from "../reports/dashboard";
 import { presetRange, reportLink } from "../reports/period";
 import { buildReport, type Report } from "../reports/report";
 import { loadStatus, syncSummary, type LedgerStatus } from "../status";
+import { stripeAccounts } from "../sync/stripe-source";
 import { activeSync, getSyncRequest, startSync, syncProgress, type SyncProgress } from "../sync-workflow";
 import { Send } from "../views/send";
 import { AlertLink, BalanceChip, DueChip, SyncStatus } from "../views/status";
@@ -42,7 +44,7 @@ export interface Overview {
   status: LedgerStatus;
   /** The months that have ended and that today's close check would close, oldest first */
   closable: string[];
-  /** 即時同步 (the webhook): null when it is off; else the events of the last 7 days and when the last one came */
+  /** 即時同步 (Mercury's webhook and Stripe's): null when neither is set up; else the events of the last 7 days and when the last one came */
   webhook: { events: number; lastAt: string | null } | null;
   /** What the 新增交易 dialog offers */
   newTxn: NewTxnChoices;
@@ -52,18 +54,21 @@ export interface Overview {
 
 const pct = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : null);
 
-export async function loadOverview(env: BackupStateEnv, today: string, opts: { webhookEnabled?: boolean; now?: number } = {}): Promise<Overview> {
+type OverviewEnv = BackupStateEnv & Pick<Env, "MERCURY_WEBHOOK_SECRET" | "STRIPE_ACCOUNTS">;
+
+export async function loadOverview(env: OverviewEnv, today: string, now = Date.now()): Promise<Overview> {
   const db = env.DB;
+  const webhookOn = !!env.MERCURY_WEBHOOK_SECRET || stripeAccounts(env.STRIPE_ACCOUNTS).accounts.some((a) => a.webhookSecret);
   const [from, to] = presetRange("this_month", today)!;
   const [report, balances, board, status, webhook, dash, newTxn, sync] = await Promise.all([
     buildReport(db, from, to),
     bookBalances(db),
     closeBoard(db, today),
     loadStatus(env, today),
-    opts.webhookEnabled ? recentWebhookActivity(db, opts.now) : null,
+    webhookOn ? recentWebhookActivity(db, now) : null,
     buildDashboard(db, today),
     loadNewTxnDialog(db),
-    activeSync(db, opts.now ?? Date.now()),
+    activeSync(db, now),
   ]);
   const cash = balances.filter((b) => b.subtype !== "credit");
   const totalCash = cash.reduce((s, b) => s + b.book_cents, 0);
@@ -262,7 +267,7 @@ export const OverviewView: FC<Overview> = (o) => {
 export const overviewRoutes = pageRoutes();
 
 overviewRoutes.get("/", async (c) =>
-  page(c, "總覽", <OverviewView {...await loadOverview(c.env, bizDate(), { webhookEnabled: !!c.env.MERCURY_WEBHOOK_SECRET })} />),
+  page(c, "總覽", <OverviewView {...await loadOverview(c.env, bizDate())} />),
 );
 
 // 立刻同步 runs in the background (Cloudflare Workflows); the page only shows its progress, and it goes on when the

@@ -65,12 +65,15 @@ export type ReviewSort = keyof typeof REVIEW_ORDER;
 export const REVIEW_SORTS = Object.keys(REVIEW_ORDER) as ReviewSort[];
 export const REVIEW_LIMIT = 100;
 
-/** The 交易 waiting in 待確認, as the page's cards, in the order `sort` names (newest first when it names none). */
-export async function reviewQueue(db: D1Database, sort: string | undefined, s: ReviewSettings, limit = REVIEW_LIMIT): Promise<{ sort: ReviewSort; rows: ReviewRow[] }> {
-  const key: ReviewSort = sort && Object.hasOwn(REVIEW_ORDER, sort) ? (sort as ReviewSort) : "new";
+/**
+ * The 交易 waiting in 待確認, as the page's cards, in the order `sort` names (newest first when it names none). The card
+ * of the 交易 `first`, which the owner came for, is before the others, so it is there however many wait.
+ */
+export async function reviewQueue(db: D1Database, asked: { sort?: string; first?: string }, s: ReviewSettings, limit = REVIEW_LIMIT): Promise<{ sort: ReviewSort; rows: ReviewRow[] }> {
+  const key: ReviewSort = asked.sort && Object.hasOwn(REVIEW_ORDER, asked.sort) ? (asked.sort as ReviewSort) : "new";
   const { results } = await db
-    .prepare(`${REVIEW_SQL} WHERE ${NEEDS_REVIEW} ORDER BY ${REVIEW_ORDER[key]} LIMIT ?`)
-    .bind(s.confidence_threshold, limit)
+    .prepare(`${REVIEW_SQL} WHERE ${NEEDS_REVIEW} ORDER BY t.id = ? DESC, ${REVIEW_ORDER[key]} LIMIT ?`)
+    .bind(s.confidence_threshold, asked.first ?? "", limit)
     .all<ReviewRowData>();
   return { sort: key, rows: results.map((r) => reviewRow(r, s)) };
 }
@@ -113,15 +116,18 @@ export const sureItems = (rows: ReviewRow[]) =>
  * `sureItems` wrote it), each on the 分類 it showed, through reviewTxn, so each is the same commit and audit entry as
  * its own 確認. It makes no 規則. A card that changed since (another 分類, no longer 有把握, no longer waiting, a closed
  * month, gone) or an item that is not one is skipped, not confirmed: the owner looks at it on its own. The write holds
- * the card as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too.
+ * the card as it was judged here (`decidedOn`), so a change that lands after the judgement is skipped too. A card the
+ * owner confirmed by itself meanwhile, on the 分類 it showed, is neither: there is nothing left to do or to look at.
  */
 export async function confirmSure(db: D1Database, sent: string, s: ReviewSettings): Promise<{ confirmed: number; skipped: number }> {
   const items = sent.split(",").filter(Boolean);
   let confirmed = 0;
+  let already = 0;
   for (const item of items) {
     const [id, category_code, ...rest] = item.split(":");
     if (!id || !category_code || rest.length) continue;
     const row = await getReviewRow(db, id, s);
+    if (row?.review_status === "confirmed" && row.category_code === category_code) already++;
     if (!row || row.status !== "posted" || row.review_status !== "needs_review" || !row.ai_sure || row.category_code !== category_code) continue;
     try {
       const { status, txn_date, amount_cents, review_status, classified_by, ai_confidence, note } = row;
@@ -131,5 +137,5 @@ export async function confirmSure(db: D1Database, sent: string, s: ReviewSetting
       if (!(e instanceof LedgerError)) throw e;
     }
   }
-  return { confirmed, skipped: items.length - confirmed };
+  return { confirmed, skipped: items.length - confirmed - already };
 }

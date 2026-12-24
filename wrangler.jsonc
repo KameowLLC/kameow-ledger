@@ -37,7 +37,6 @@
     { "name": "ledger-command", "binding": "COMMAND", "class_name": "CommandWorkflow" }
   ],
   "vars": {
-    "BUSINESS_TZ": "America/Denver",
     "AI_MODEL": "claude-opus-5-5",
     // 設定頁選 OpenAI 時，AI 分類和偵測續約用的模型
     "OPENAI_MODEL": "gpt-6.2-sol",
@@ -78,7 +77,6 @@
       "vars": {
         "ENV_NAME": "staging",
         "MERCURY_API_BASE": "https://api-sandbox.mercury.com/api/v1",
-        "BUSINESS_TZ": "America/Denver",
         "AI_MODEL": "claude-opus-5-5",
         "OPENAI_MODEL": "gpt-6.2-sol",
         "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",

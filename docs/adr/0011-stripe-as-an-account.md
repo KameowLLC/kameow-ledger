@@ -45,7 +45,7 @@ Stripe's. A payment with several products stays one 交易: it is not split by l
 
 ### 5. Dates in Wyoming time
 
-A Stripe 交易 is dated by the balance transaction's `created`, in Wyoming time (`BUSINESS_TZ`), as a Mercury 交易 is.
+A Stripe 交易 is dated by the balance transaction's `created`, in Wyoming time (`bizDate`), as a Mercury 交易 is.
 (Chosen by Claude, confirmed by the owner 2026-12-21.)
 
 ### 6. The balance compared is available + pending

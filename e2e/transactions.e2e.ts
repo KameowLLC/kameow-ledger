@@ -40,6 +40,10 @@ test("a 交易 in a closed month offers 調整 instead of an edit; each 調整 r
   await expect(page.getByText("調整 2025-01-15 的交易：改記 6990")).toBeVisible();
   await expect(page.getByText("調整 2025-01-15 的交易：沖回 6200")).toHaveCount(1);
   await expect(page.locator("dl.kv").getByText("（已調整為 6990 其他費用）")).toBeVisible();
+
+  // Money moved once: the two 調整 (four rows, which add up to nothing) are neither money in nor money out
+  await page.goto("/transactions?q=Example+Hardware+Store");
+  await expect(page.locator(".ph-sub")).toHaveText("共 5 筆・已入帳流入 $0.00、流出 -$12.00、淨額 -$12.00");
 });
 
 test("a 交易 in a closed month takes a 備註 alone, and it is still there after a reload", async ({ page }) => {

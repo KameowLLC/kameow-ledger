@@ -386,7 +386,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       expect(await html("/review?confirmed=2")).toContain("已確認 2 筆。");
     });
 
-    it("skips a card that changed after the page showed it: another 分類, no longer 有把握, already confirmed, a closed month, or not a 交易", async () => {
+    it("skips a card that changed after the page showed it: another 分類, no longer 有把握, a closed month, or not a 交易; one the owner confirmed by itself is done, not skipped", async () => {
       await confirmed(2, "6200");
       const moved = await suggested("2026-03-10", 0.9);
       const unsure = await suggested("2026-03-11", 0.9);
@@ -398,11 +398,11 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       await reviewTxn(db(), done);
       await lock("2026-01");
       const res = await bulk([`${moved}:6200`, `${unsure}:6200`, `${done}:6200`, `${closed}:6200`, `${ok}:6200`, "nope:6200", "garbage"].join(","));
-      expect(res.headers.get("Location")).toBe("/review?confirmed=1&skipped=6");
+      expect(res.headers.get("Location")).toBe("/review?confirmed=1&skipped=5");
       expect(await getTxn(db(), ok)).toMatchObject({ review_status: "confirmed" });
       for (const id of [moved, unsure, closed]) expect(await getTxn(db(), id)).toMatchObject({ review_status: "needs_review" });
       expect(await getTxn(db(), moved)).toMatchObject({ category_code: "6210" });
-      expect(await html("/review?confirmed=1&skipped=6")).toContain("已確認 1 筆。6 筆在頁面打開後變了，沒有確認，請一張一張看。");
+      expect(await html("/review?confirmed=1&skipped=5")).toContain("已確認 1 筆。5 筆在頁面打開後變了，沒有確認，請一張一張看。");
     });
 
     it("refuses a request from another site, like every write", async () => {

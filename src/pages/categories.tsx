@@ -2,9 +2,10 @@
 // the AI classifies by), its normal side, its IRS 對應 and how many 交易 use it; editing one in place, and adding one in a dialog.
 import type { FC } from "hono/jsx";
 import {
-  COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, newCategoryFromForm, normalSide,
+  COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, getCategory, newCategoryFromForm, normalSide,
   postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
+import { LedgerError } from "../lib/errors";
 import { Send } from "../views/send";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
@@ -155,16 +156,25 @@ categoriesRoutes.get("/categories", async (c) =>
   page(c, "會計科目", <CategoriesView {...await loadCategories(c.env.DB)} kind={c.req.query("kind")} inactive={c.req.query("inactive") === "1"} openNew={c.req.query("new") === "1"} />),
 );
 
+/** Where a 會計科目 is on the page: the 停用 ones are off the list until asked for */
+const listedAt = (code: string, active: boolean) => `/categories${active ? "" : "?inactive=1"}#cat-${code}`;
+
+// What a link from another page goes to, whether it is in use or 停用
+categoriesRoutes.get("/categories/:code", async (c) => {
+  const cat = await getCategory(c.env.DB, c.req.param("code"));
+  if (!cat) throw new LedgerError("找不到這個分類", 404);
+  return c.redirect(listedAt(cat.code, !!cat.active), 302);
+});
+
 categoriesRoutes.post("/categories", async (c) => {
   const { code, kind, edit } = newCategoryFromForm(await c.req.parseBody());
   await createCategory(c.env.DB, code, kind, edit);
-  return c.redirect(`/categories#cat-${code}`, 303);
+  return c.redirect(listedAt(code, true), 303);
 });
 
 categoriesRoutes.post("/categories/:code", async (c) => {
   const code = c.req.param("code");
   const edit = categoryFromForm(await c.req.parseBody());
   await updateCategory(c.env.DB, code, edit);
-  // One just switched off stays in sight, on the list that shows the 停用 ones
-  return c.redirect(`/categories${edit.active ? "" : "?inactive=1"}#cat-${code}`, 303);
+  return c.redirect(listedAt(code, edit.active), 303);
 });

@@ -40,6 +40,9 @@ export const backups = { CF_API_TOKEN: "t", CF_ACCOUNT_ID: "acc", D1_DATABASE_ID
 /** Staging as it is deployed: it has its vars, and nobody set the secret CF_API_TOKEN */
 export const staging = { ENV_NAME: "staging", CF_ACCOUNT_ID: "acc", D1_DATABASE_ID: "dbid" };
 
+/** The data comes from the Mercury sandbox */
+export const sandbox = { MERCURY_API_BASE: "https://api-sandbox.mercury.com/api/v1" };
+
 /** Both AI providers have their key, and answer with the model the code names */
 export const aiKeys = { ANTHROPIC_API_KEY: "test-anthropic", OPENAI_API_KEY: "test-openai", AI_MODEL: "", OPENAI_MODEL: "" };
 

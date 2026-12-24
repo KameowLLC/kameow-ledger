@@ -256,6 +256,9 @@ function sourceAccounts(listed: MercuryAccount[], credit: MercurySubAccount[], t
 
 // ---- The HTTP adapter ----
 
+/** The 交易 come from the Mercury sandbox: made up, down to their GL codes. */
+export const usesSandbox = (env: Pick<Env, "MERCURY_API_BASE">): boolean => /sandbox/i.test(env.MERCURY_API_BASE ?? "");
+
 /** Mercury's API with the token in MERCURY_API_TOKEN, at MERCURY_API_BASE when set (staging: the sandbox). */
 export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BASE">, f: typeof fetch = fetch): MercurySource {
   /**

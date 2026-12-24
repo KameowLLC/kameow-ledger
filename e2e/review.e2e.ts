@@ -64,6 +64,14 @@ test("確認全部有把握的 confirms the cards marked 有把握 at once, on t
   await expect(page.getByRole("button", { name: /^確認全部有把握的/ })).toHaveCount(0);
 });
 
+test("the 待確認 chip in the 交易 list leads to that 交易's card, the first on the page", async ({ page }) => {
+  aiSuggested("e2e-chip-old", "2025-08-01", "Example Chip Vendor", -350, "6060", 0.95);
+  aiSuggested("e2e-chip-new", "2025-08-30", "Example Chip Other", -350, "6060", 0.2);
+  await page.goto("/transactions?q=Example+Chip+Vendor");
+  await page.locator("#t-e2e-chip-old").getByRole("link", { name: "待確認" }).click();
+  await expect(page.locator("div.card[id^='r-']").first()).toHaveAttribute("id", "r-e2e-chip-old");
+});
+
 test("a 交易's page names who filed its 分類 in words, not as the stored code", async ({ page }) => {
   aiSuggested("e2e-provenance", "2026-03-21", "Example Provenance Vendor", -1500, "6060", 0.9);
   await page.goto("/transactions/e2e-provenance");
