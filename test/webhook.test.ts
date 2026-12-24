@@ -126,6 +126,16 @@ describe("處理事件（經過 POST /webhooks/mercury）", () => {
     expect(await deliver(mercury(), "{}")).toMatchObject({ status: 200 });
   });
 
+  it("紀錄 says in words what became of each event: one a closed month kept out does not read as written", async () => {
+    await deliver(mercury(mtx("t1")), event("e1", "t1"));
+    await db().prepare("INSERT INTO period_locks (period, locked_at) VALUES ('2026-03', '2026-04-01T00:00:00Z')").run();
+    expect(await deliver(mercury(mtx("t1", { amount: -59 })), event("e2", "t1", "transaction", "update"))).toEqual({ status: 200, message: "blocked" });
+    const page = await html("/activity?tab=webhook");
+    expect(page).toContain('<span class="chip ok">已寫入</span>');
+    expect(page).toContain('<span class="chip warn">月份已關帳，沒寫入</span>');
+    expect(page).not.toContain("ingested");
+  });
+
   it("事件紀錄只留 30 天", async () => {
     await db().prepare("INSERT INTO webhook_events (id, event_type, outcome, received_at) VALUES ('old', 'x', 'ignored', '2026-01-01T00:00:00Z'), ('new', 'x', 'ignored', '2026-03-01T00:00:00Z')").run();
     expect(await pruneWebhookEvents(db(), Date.parse("2026-03-10T00:00:00Z"))).toEqual({ deleted: 1 });

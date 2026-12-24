@@ -5,7 +5,7 @@ import { jobLabel, statsSummary } from "../job-runs";
 import { ACTION_LABEL, ACTOR_LABEL, ENTITY_LABEL, changeLines, label } from "../lib/audit";
 import { fmtDateTime } from "../lib/util";
 import { PageHead, Tabs } from "../views/ui";
-import { eventTxns, type EventTxn } from "../webhook-delivery";
+import { eventTxns, type EventTxn, type WebhookOutcome } from "../webhook-delivery";
 import { page, pageRoutes } from "./page";
 
 export const ACTIVITY_TABS = [
@@ -57,6 +57,17 @@ export async function loadActivity(db: D1Database, tab: ActivityTab, page: numbe
 }
 
 const WEBHOOK_LABEL: Record<string, string> = { verify: "驗證請求", no_secret: "還沒設密鑰（沒處理）", rejected: "被拒絕" };
+/** What became of an event's 交易, and whether it is one to look at. */
+const OUTCOME: Record<WebhookOutcome, { label: string; kind: "ok" | "warn" | "" }> = {
+  ingested: { label: "已寫入", kind: "ok" },
+  unchanged: { label: "沒有變更", kind: "ok" },
+  blocked: { label: "月份已關帳，沒寫入", kind: "warn" },
+  ignored: { label: "和交易無關，略過", kind: "" },
+  not_found: { label: "來源沒有這筆", kind: "warn" },
+  unknown_account: { label: "帳上還沒有這個帳戶，等每日同步", kind: "" },
+  other_account: { label: "已記在別的帳戶，沒寫入", kind: "warn" },
+  bad_date: { label: "日期看不懂，沒寫入", kind: "warn" },
+};
 const short = (v: unknown, max = 60): string => {
   if (v == null) return "（空）";
   const s = typeof v === "string" ? v : JSON.stringify(v);
@@ -98,7 +109,9 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
           if (r.src === "webhook") {
             const local = WEBHOOK_LABEL[r.a];
             const stripe = r.d === "stripe";
-            const ok = !local || r.a === "verify";
+            // A request not processed keeps the answer it was given ("401 …"); an event, what became of its 交易
+            const outcome = local ? undefined : OUTCOME[r.b as WebhookOutcome];
+            const kind = r.a === "rejected" ? "err" : (outcome?.kind ?? (r.a === "verify" ? "ok" : "warn"));
             return (
               <tr>
                 {when}
@@ -109,7 +122,7 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
                     <div class="small muted">{txn ? <a href={`/transactions/${txn}`}>查看交易</a> : `${stripe ? "Stripe 餘額異動" : "Mercury 交易"} ${id}`}</div>
                   ))}
                 </td>
-                <td><Chip kind={r.a === "rejected" ? "err" : ok ? "ok" : "warn"}>{short(r.b, 40)}</Chip></td>
+                <td><Chip kind={kind}>{outcome?.label ?? short(r.b, 40)}</Chip></td>
               </tr>
             );
           }

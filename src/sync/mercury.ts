@@ -9,6 +9,7 @@ import { conditionChecked, eventHappened } from "../alerts";
 import { addDays, bizDate, fmtMoney, normalizeDay, nowIso } from "../lib/util";
 import { startAt, type MercuryEntry, type MercurySource, type Position, type SourceAccount, type TreasuryTxn } from "./mercury-source";
 import { MAX_WRITES_PER_RUN, type SourceStats } from "./round";
+import type { WebhookOutcome } from "../webhook-delivery";
 /**
  * A first import starts this many days before the account was opened. Mercury's `start` filters by the day a 交易 was
  * created: one created before the opening and posted after it (a check deposit, say) would otherwise be missed, and the
@@ -208,9 +209,9 @@ export async function syncMercury(db: D1Database, mercury: MercurySource, today 
 /**
  * The webhook's part: reads one 交易 as it is now and records it. One of an account the ledger does not have yet (newly
  * opened), or of Treasury, is left to the daily sync. The latest record is read every time, so repeated or out-of-order
- * events do no harm.
+ * events do no harm. Answers what became of it: `ingested` only when something was written.
  */
-export async function ingestMercuryTxnById(db: D1Database, mercury: MercurySource, txnId: string, today = bizDate()): Promise<"ingested" | "not_found" | "unknown_account" | "other_account" | "bad_date"> {
+export async function ingestMercuryTxnById(db: D1Database, mercury: MercurySource, txnId: string, today = bizDate()): Promise<WebhookOutcome> {
   const e = await mercury.txn(txnId);
   if (!e) return "not_found";
   const account = e.accountId
@@ -219,5 +220,5 @@ export async function ingestMercuryTxnById(db: D1Database, mercury: MercurySourc
   if (!account || account.subtype === "treasury") return "unknown_account";
   const existing = (await sourceTxnsByExternalId(db, "mercury", [e.txn.external_id])).get(e.txn.external_id) ?? null;
   const r = await recordMercuryTxn(db, ledgerTxn(e, account), existing, await loadContext(db), { today });
-  return r.outcome === "other_account" || r.outcome === "bad_date" ? r.outcome : "ingested";
+  return r.outcome === "inserted" || r.outcome === "updated" ? "ingested" : r.outcome;
 }

@@ -52,6 +52,11 @@ makes no rules. Cards that changed since the page was opened are skipped.
   made it. The cash flow does not count it, and 股東往來 counts the corrected 交易
   once, in the year it happened
   ([ADR 13](adr/0013-two-readings-of-the-books.md)).
+- **The bank can change a 交易 after you did.** Your 分類 and 備註 stay. A new
+  amount sends it back to 待確認, unless its month is closed: then nothing is
+  written, and a 警示 says what the bank wanted. If a 調整 had corrected it and you
+  reopened its month, the 調整 is taken back by another pair, and the 交易 is booked
+  under the 分類 the 調整 gave it.
 - **Late transactions are kept.** One dated in a closed month is recorded today,
   with its own date in `source_date`, and raises a 警示.
 - **Refunds are new transactions** on the day they arrive. Filed under the

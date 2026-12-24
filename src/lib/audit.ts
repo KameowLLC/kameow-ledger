@@ -201,6 +201,12 @@ export interface GuardedChange<E extends GuardedEntity> {
   binds?: unknown[];
   /** Statements that run before the change, under the guard they state themselves (a 提醒事項's next period). */
   before?: D1PreparedStatement[];
+  /**
+   * What `before` writes changes what `guard` reads (a 調整's rows, the effective 分類), so the change is not judged by it
+   * again: it runs when the last of `before` wrote. Each of them runs when the one before it did (`CHANGED_SQL`), and
+   * the first when the audit entry was written, under the guard; so it needs exactly one.
+   */
+  chained?: boolean;
   /** The change: an UPDATE's `SET` list (its `?` bound by `setBinds`), or null to DELETE the row (a 提醒事項 only). */
   set: E extends "deadline" ? string | null : string;
   setBinds?: unknown[];
@@ -263,8 +269,8 @@ export const newRows = (entity: CommittedEntity, statements: D1PreparedStatement
 export function guardedChange<E extends GuardedEntity>(db: D1Database, c: GuardedChange<E>): GuardedStatements {
   if (c.set === null && c.entity !== "deadline") throw new Error("guardedChange: only a 提醒事項 is deleted (a 交易 is never deleted)");
   const { table, key } = GUARDED_TABLE[c.entity];
-  const where = `${key} = ? AND (${c.guard})`;
-  const binds = [c.id, ...(c.binds ?? [])];
+  const where = `${key} = ? AND (${c.chained ? CHANGED_SQL : c.guard})`;
+  const binds = [c.id, ...(c.chained ? [] : (c.binds ?? []))];
   const change =
     c.set === null
       ? db.prepare(`DELETE FROM ${table} WHERE ${where}`).bind(...binds)

@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 - 股東往來 counts a 交易 corrected with a 調整 once, in the year it happened, under
   the category it has now. The page says how many were corrected; the CSV has a
   new last column, `corrected_from`.
+- 紀錄 says in words what became of each webhook event; one that a closed month
+  kept out no longer reads as written.
 
 ### Fixed
 
@@ -29,3 +31,10 @@ All notable changes to this project are documented here. The format follows
   without filing them.
 - 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
   sent to the AI.
+- A sync no longer undoes a 確認 or a 分類 you made while it was running, and
+  records on its 修改紀錄 when a new amount sends a 交易 back to 待確認.
+- A sync no longer fails when a webhook records the same new 交易 first, or when a
+  month is closed while it is running.
+- A 交易 corrected with a 調整 keeps its new 分類 when the bank changes its amount
+  after its month is reopened. It was split between the two, and could not be
+  adjusted again.

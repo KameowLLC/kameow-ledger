@@ -10,6 +10,7 @@ import { sourceTxnsByExternalId, upsertSourceTxn, type SourceTxn, type Txn, type
 import { bizDate, fmtMoney, nowIso } from "../lib/util";
 import { stripeTxnsRecorded } from "./stripe-deposits";
 import { MAX_WRITES_PER_RUN, type SourceStats } from "./round";
+import type { WebhookOutcome } from "../webhook-delivery";
 import { carriesSalesTax, stripeFacts } from "./stripe-facts";
 import {
   isLiveKey, isPayment, isPayout, stripeAccounts, stripeExternalIds, stripeSourceTxns, STRIPE_PAGE,
@@ -76,8 +77,7 @@ export async function recordStripeBalanceTxn(db: D1Database, source: StripeSourc
 
 /** What the webhook did with one event */
 export interface StripeEventOutcome {
-  /** ingested (a 交易 written), unchanged, blocked, ignored (no balance transaction), not_found (Stripe has no such event) */
-  outcome: "ingested" | "unchanged" | "blocked" | "ignored" | "not_found";
+  outcome: WebhookOutcome;
   /** The event's type, as Stripe's API gives it */
   type: string | null;
   balanceTxns: string[];
