@@ -1,4 +1,5 @@
-// 每日排程和「立刻同步」共用的工作。每一項各自記一筆 sync_runs，其中一項失敗不影響後面。
+// The jobs of the daily schedule and of 立刻同步. Each is a row of its own in sync_runs, and one that fails does not stop
+// those after it.
 import { aiPorts, type AiPorts } from "./ai";
 import { runBackupJob } from "./backup/job";
 import { sendBackupEmail } from "./backup/weekly-email";
@@ -17,6 +18,7 @@ import { stripeNotConfigured, syncStripe } from "./sync/stripe";
 import { httpStripes, type StripeConnect } from "./sync/stripe-source";
 import { httpMercury, type MercurySource } from "./sync/mercury-source";
 import { sendStatusEmail } from "./status-email";
+import { inOwnersLang } from "./settings";
 import { pruneWebhookEvents } from "./webhook-delivery";
 
 export interface Deps {
@@ -25,9 +27,8 @@ export interface Deps {
   /** The AI; `aiPorts(env)` when not given (tests give `fakeAi`) */
   ai?: AiPorts;
   /**
-   * 這一輪最多送幾批給 AI（一批 20 筆，Opus 大約 20 秒）。
-   * 網頁上的「立刻同步」只跑 1 批，跑完自動接下一輪：每個請求短，中途離開頁面最多少一批。
-   * 每日排程沒有網頁連線，一次多跑幾批。
+   * The most batches this round sends the AI (20 交易 each, about 20 seconds with Opus). A round of 立刻同步 sends one,
+   * so that its progress is seen often; the daily schedule, which nobody watches, sends more at once.
    */
   aiBatches?: number;
   /** Mercury: its API when not given (tests give an in-memory Mercury) */
@@ -60,13 +61,15 @@ export async function runSync(env: Env, deps: Deps = {}) {
 
 export { runJob };
 
-export async function runDaily(env: Env, deps: Deps = {}) {
+export const runDaily = (env: Env, deps: Deps = {}) => inOwnersLang(env.DB, () => daily(env, deps));
+
+async function daily(env: Env, deps: Deps) {
   // One day for the whole run: the 提醒事項, the unclosed months, and both emails are judged as of it.
   const today = bizDate();
   await reportInterrupted(env.DB);
   await runSync(env, { aiBatches: 10, ...deps });
   await runJob(env.DB, "deadlines", async () => ({ ...(await checkDeadlines(env.DB, today)), unclosed: await checkUnclosedPeriods(env.DB, today) }));
-  // 提醒事項通知信：跟在期限檢查後面，寄今天剛進入新階段的事項
+  // After the 提醒事項 were checked: it has those due a notice today
   await runJob(env.DB, "reminder_email", () => sendReminderEmail(env, today));
   await runJob(env.DB, "webhook_prune", () => pruneWebhookEvents(env.DB));
   await runJob(env.DB, "command_cleanup", () => purgeConversations(env.DB, env.BUCKET));
@@ -74,6 +77,6 @@ export async function runDaily(env: Env, deps: Deps = {}) {
   await runBackupJob(env, deps.fetch ?? fetch);
   // Once a week, after a backup of that week exists: mail it to the owner (src/backup/weekly-email.ts).
   await runJob(env.DB, "backup_email", () => sendBackupEmail(env));
-  // 狀態信排最後，才能把今天所有工作的結果都寫進去。
+  // Last, so that it has what came of all the others.
   await runJob(env.DB, "status_email", () => sendStatusEmail(env, today));
 }

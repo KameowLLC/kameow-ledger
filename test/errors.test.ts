@@ -1,6 +1,7 @@
 // What an unexpected error leaves in the Cloudflare logs (src/lib/errors.ts): what kind it is and where it was thrown,
 // never its message, which can name a payee, an amount or a day.
 import { describe, expect, it } from "vitest";
+import { msg } from "../src/i18n";
 import { LedgerError, forLog } from "../src/lib/errors";
 
 const SECRET = "Example Vendor -$49.00";
@@ -11,7 +12,7 @@ describe("forLog", () => {
     expect(s).toMatch(/^TypeError\n +at .*errors\.test\.ts/);
     expect(s).not.toContain("Example Vendor");
     // A subclass by its class, a DOMException by its name
-    expect(forLog(new LedgerError(SECRET))).toMatch(/^LedgerError\n +at /);
+    expect(forLog(new LedgerError(msg("{name}：{value}", { name: "x", value: SECRET })))).toMatch(/^LedgerError\n +at [^]*(?<!Example Vendor[^]*)$/);
     expect(forLog(new DOMException(SECRET, "TimeoutError"))).toMatch(/^TimeoutError/);
   });
 

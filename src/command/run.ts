@@ -1,4 +1,4 @@
-// The AI 指令: the owner asks about the books in Chinese, or asks the AI to help record. A conversation is kept (deleted
+// The AI 指令: the owner asks about the books in their language, or asks the AI to help record. A conversation is kept (deleted
 // 7 days after its last use), so the owner can follow up, and one invoice can become several 提案.
 // Each message is answered in the background (a Cloudflare Workflow, command/workflow.ts); the page reads its progress,
 // and the answer completes even when the page is closed.
@@ -10,7 +10,8 @@ import type { Attempt } from "../background-run";
 import { categoryTable } from "../ai-view";
 import { CONDITION_LIST } from "../rule-conditions";
 import { getCategories } from "../categories";
-import { LedgerError, forLog } from "../lib/errors";
+import { LANGS, lang, msg, say, wordsIn, type Value } from "../i18n";
+import { LedgerError, forLog, saidBy } from "../lib/errors";
 import { checkUploads, fileKind } from "../lib/upload";
 import { nowIso, ulid } from "../lib/util";
 import guide from "../../docs/ai-guide.md";
@@ -45,12 +46,13 @@ export interface AgentTurn {
  */
 export type CommandAgent = (t: AgentTurn) => Promise<{ model: string; answer: string; messages: unknown[] }>;
 
-const SYSTEM = `你是這套帳本系統裡的助手（就在系統的「AI 指令」頁），替一家美國一人 LLC（外國人持有）的負責人服務，用繁體中文回答。這是一段對話，負責人可以接著問。
+/** In Chinese whatever language the pages are in: {LANGUAGE} says which the owner reads, and {WORDS} how the pages call things in it */
+const SYSTEM = `你是這套帳本系統裡的助手（就在系統的「AI 指令」頁），替一家美國一人 LLC（外國人持有）的負責人服務，用{LANGUAGE}回答；提案裡寫給負責人看的字（標題、說明、理由、備註）也用{LANGUAGE}。這是一段對話，負責人可以接著問。
 負責人就是這套系統的使用者兼管理者，沒有另外的開發方或客服；問到怎麼操作時，直接說明在哪一頁、怎麼做，附上站內連結（例如 [規則](/rules)）。
 下面的「系統導覽」說明每一頁的角色和閱讀順序：判斷一件事之前，先照閱讀順序確認前提（例如判斷待確認的交易前，先確定分類的意思和規則）。
 
 {GUIDE}
-
+{WORDS}
 常見操作：
 - 新增股東代墊：交易頁右上角「＋ 新增交易」，或在這裡請你提案。
 - 一筆交易改分類、寫備註、上傳收據、請 AI 重新分類、作廢手動交易、已關帳的用調整：交易頁點進那一筆（確認、改分類、改備註、請 AI 重新分類和存收據也可以在這裡請你提案）。
@@ -79,7 +81,10 @@ export async function systemPrompt(db: D1Database, tools: Pick<CommandTool, "nam
   const cats = await getCategories(db, true);
   const env = opts.sandbox ? "\n這是測試環境，資料來自 Mercury 沙盒，不是正式帳本；回答時不用一直提醒這件事。\n" : "";
   const list = tools.map((t) => `- ${t.name}：${t.promptLine}`).join("\n");
-  return SYSTEM.replace("{GUIDE}", () => guide.trim()).replace("{ENV}", env).replace("{TOOLS}", () => list) + categoryTable(cats);
+  const prompt = SYSTEM.replaceAll("{LANGUAGE}", LANGS[lang()]).replace("{GUIDE}", () => guide.trim()).replace("{ENV}", env).replace("{TOOLS}", () => list);
+  const shown = wordsIn(prompt).map(([name, words]) => `${name.replace(/##(.+)$/, "（$1）")}＝${words}`);
+  const words = shown.length ? `\n這份說明用中文寫，負責人的畫面是 ${LANGS[lang()]}。提到畫面上的名稱時，用畫面上的字（說明裡的字＝畫面上的字）：\n${shown.join("\n")}\n` : "";
+  return prompt.replace("{WORDS}", () => words) + categoryTable(cats);
 }
 
 function toBase64(buf: ArrayBuffer): string {
@@ -99,7 +104,7 @@ async function launch(db: D1Database, runner: TurnRunner, run: Attempt, today: s
   try {
     await runner.create({ id: run.attempt, params: { turnId: run.id, today } });
   } catch (e) {
-    await finishTurn(db, run, now, `沒辦法開始背景回答：${e instanceof Error ? e.message : String(e)}`);
+    await finishTurn(db, run, now, msg("沒辦法開始背景回答：{error}", { error: saidBy(e) }));
   }
 }
 
@@ -119,8 +124,8 @@ export async function startTurn(
 ): Promise<{ conversationId: string; turn: Turn }> {
   const text = input.text.trim();
   if (!text && !input.files.length) throw new LedgerError("請輸入問題或附上檔案");
-  if (text.length > MAX_COMMAND_TEXT) throw new LedgerError(`問題太長，上限 ${MAX_COMMAND_TEXT} 字`);
-  if (input.files.length > MAX_COMMAND_FILES) throw new LedgerError(`一次最多附 ${MAX_COMMAND_FILES} 個檔案`);
+  if (text.length > MAX_COMMAND_TEXT) throw new LedgerError(msg("問題太長，上限 {max} 字", { max: MAX_COMMAND_TEXT }));
+  if (input.files.length > MAX_COMMAND_FILES) throw new LedgerError(msg("一次最多附 {max} 個檔案", { max: MAX_COMMAND_FILES }));
 
   const existing = input.conversationId ? await loadConversation(db, input.conversationId) : null;
   if (input.conversationId && !existing) throw new LedgerError("這個對話已經過期或不存在", 404);
@@ -130,7 +135,7 @@ export async function startTurn(
 
   const now = nowIso();
   const turn = { id: ulid(), seq: (existing?.turns.length ?? 0) + 1 };
-  const title = (text || files[0]?.name || "新對話").replace(/\s+/g, " ").slice(0, 40);
+  const title = (text || files[0]?.name || say("新對話")).replace(/\s+/g, " ").slice(0, 40);
   const { status, attempt, alive_at } = TURN_RUN.fresh(Date.parse(now));
   await db.batch([
     existing
@@ -158,7 +163,7 @@ export async function retryTurn(db: D1Database, runner: TurnRunner, id: string, 
   return (await getTurn(db, id, now))!;
 }
 
-const finishTurn = (db: D1Database, run: Attempt, now: number, error: string) => TURN_RUN.finish(db, run, now, { status: "failed", error });
+const finishTurn = (db: D1Database, run: Attempt, now: number, error: Value) => TURN_RUN.finish(db, run, now, { status: "failed", error });
 
 /**
  * The background work: attempt `run` answers one turn. The messages of earlier turns go back as they were, with
@@ -178,14 +183,14 @@ export async function runTurn(
   if (!(await TURN_RUN.report(db, run, clock()))) return;
   try {
     const c = await turnInConversation(db, run.id, { now: clock(), history: true });
-    if (!c) throw new Error("找不到這則訊息");
+    if (!c) throw new LedgerError("找不到這則訊息", 404);
     const { turn: t, conversationId } = c;
     const { tools, proposals } = commandTools(db, { today: opts.today, files: c.files, proposals: c.proposals.length });
     const steps: string[] = [];
     const tracked = tools.map((tool) => ({
       ...tool,
       run: async (input: unknown) => {
-        steps.push(tool.step);
+        steps.push(say(tool.step));
         await TURN_RUN.report(db, run, clock(), { set: "progress = ?", binds: [steps.join(" → ")] });
         return tool.run(input);
       },
@@ -215,6 +220,6 @@ export async function runTurn(
     ]);
   } catch (e) {
     console.error(`turn ${run.id} failed: ${forLog(e)}`);
-    await finishTurn(db, run, clock(), e instanceof Error ? e.message : String(e));
+    await finishTurn(db, run, clock(), saidBy(e));
   }
 }

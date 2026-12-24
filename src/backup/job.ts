@@ -3,6 +3,7 @@
 // show. The export itself is src/backup/daily.ts; the weekly mail (ADR 0005) keeps its own gate.
 import { conditionEnded, conditionHolds } from "../alerts";
 import type { Env } from "../env";
+import { msg, say } from "../i18n";
 import { lastRun, runJob } from "../job-runs";
 import { runDailyBackup, stagingSkipsBackup } from "./daily";
 
@@ -23,7 +24,7 @@ export interface BackupState {
 export async function backupState(env: BackupStateEnv): Promise<BackupState> {
   const run = await lastRun(env.DB, "daily_backup", true);
   return {
-    off: stagingSkipsBackup(env) ? "staging 不備份（沒有設定 CF_API_TOKEN）" : null,
+    off: stagingSkipsBackup(env) ? say("staging 不備份（沒有設定 CF_API_TOKEN）") : null,
     last: run?.finished_at ? { at: run.finished_at, key: run.stats?.key ?? null } : null,
   };
 }
@@ -43,7 +44,7 @@ export async function runBackupJob(env: Env, f: typeof fetch = fetch, now = Date
   await runJob(env.DB, "daily_backup", () => runDailyBackup(env, f));
   const last = (await lastRun(env.DB, "daily_backup", true))?.finished_at;
   if (!last || now - Date.parse(last) > STALE_AFTER_MS) {
-    await conditionHolds(env.DB, "backup_stale", null, `超過 2 天沒有成功的備份（上次：${last ?? "從未成功"}）。`);
+    await conditionHolds(env.DB, "backup_stale", null, last ? msg("超過 2 天沒有成功的備份（上次：{date}）。", { date: last }) : msg("超過 2 天沒有成功的備份（從未成功）。"));
   } else {
     await conditionEnded(env.DB, "backup_stale", null);
   }

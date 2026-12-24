@@ -7,6 +7,7 @@ import { isDeadlineAlert, resolveAlertById } from "../alerts";
 import type { BackupStateEnv } from "../backup/job";
 import { UNCATEGORIZED } from "../category-roles";
 import type { Env } from "../env";
+import { monthName, rich, say } from "../i18n";
 import { closeBoard } from "../ledger/periods";
 import { bookBalances, type BalanceRow } from "../ledger/reconcile";
 import { shownBy } from "../lib/audit";
@@ -102,7 +103,7 @@ export const OverviewView: FC<Overview> = (o) => {
   const h = (n: number, max: number) => `height:${Math.max(0, (n / max) * 100).toFixed(1)}%`;
   const w = (n: number, max: number) => `width:${Math.max(0, Math.min(100, (n / max) * 100)).toFixed(1)}%`;
   const catLink = (code: string) => `/transactions?from=${from}&to=${to}&category=${code}&status=posted`;
-  const monthX = <div class="chart-x">{dash.months.map((m) => <span>{Number(m.period.slice(5))} 月</span>)}</div>;
+  const monthX = <div class="chart-x">{dash.months.map((m) => <span>{monthName(Number(m.period.slice(5)))}</span>)}</div>;
   const expTop = report.expenses.slice(0, 6);
   const Acct = ({ b }: { b: (typeof balances)[number] }) => (
     <div class="acct">
@@ -115,14 +116,14 @@ export const OverviewView: FC<Overview> = (o) => {
   );
   // What waits for the owner, each line a link to where it is done
   const todo: { href: string; t: string; s?: string }[] = [];
-  if (review > 0) todo.push({ href: "/review", t: `${review} 筆交易等你確認`, s: "AI 的分類要你確認才算數" });
-  if (report.uncategorized.count > 0) todo.push({ href: catLink(UNCATEGORIZED), t: `本月 ${report.uncategorized.count} 筆還沒分類`, s: `${fmtMoney(Math.abs(report.uncategorized.cents))}，沒算進損益` });
-  if (closable.length > 0) todo.push({ href: "/periods", t: closable.length === 1 ? `${closable[0]} 可以關帳` : `${closable.length} 個月可以關帳`, s: closable.length === 1 ? "月份結束了，也沒有待處理的事" : `${closable[0]} 到 ${closable[closable.length - 1]}` });
+  if (review > 0) todo.push({ href: "/review", t: say("{n} 筆交易等你確認", { n: review }), s: say("AI 的分類要你確認才算數") });
+  if (report.uncategorized.count > 0) todo.push({ href: catLink(UNCATEGORIZED), t: say("本月 {n} 筆還沒分類", { n: report.uncategorized.count }), s: say("{amount}，沒算進損益", { amount: fmtMoney(Math.abs(report.uncategorized.cents)) }) });
+  if (closable.length > 0) todo.push({ href: "/periods", t: closable.length === 1 ? say("{month} 可以關帳", { month: closable[0] }) : say("{n} 個月可以關帳", { n: closable.length }), s: closable.length === 1 ? say("月份結束了，也沒有待處理的事") : say("{from} 到 {to}", { from: closable[0], to: closable[closable.length - 1] }) });
   return (
     <>
-      <PageHead title="總覽" sub={`${from} – ${to}（本月至今）`}>
-        <OpenDialog target="dlg-txn" ghost>＋ 新增交易</OpenDialog>
-        <Send to="/sync" replace="#sync-status"><button type="submit">立刻同步</button></Send>
+      <PageHead title={say("總覽")} sub={say("{from} – {to}（本月至今）", { from, to })}>
+        <OpenDialog target="dlg-txn" ghost>{say("＋ 新增交易")}</OpenDialog>
+        <Send to="/sync" replace="#sync-status"><button type="submit">{say("立刻同步")}</button></Send>
       </PageHead>
       <NewTxnDialog {...newTxn} />
 
@@ -136,9 +137,9 @@ export const OverviewView: FC<Overview> = (o) => {
               </div>
               {isDeadlineAlert(a.kind) && a.ref ? (
                 // A 提醒事項's 警示 is marked done on the 提醒事項 itself, or it would be back tomorrow
-                <Send to={`/deadlines/${a.ref}/done`} replace={`#al-${a.id}`}><input type="hidden" name="from" value="overview" /><button class="ghost" type="submit">標記完成</button></Send>
+                <Send to={`/deadlines/${a.ref}/done`} replace={`#al-${a.id}`}><input type="hidden" name="from" value="overview" /><button class="ghost" type="submit">{say("標記完成")}</button></Send>
               ) : (
-                <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`} shown={{ message: a.message }}><button class="ghost" type="submit">已處理</button></Send>
+                <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`} shown={{ message: a.kept }}><button class="ghost" type="submit">{say("已處理")}</button></Send>
               )}
             </div>
           ))}
@@ -146,36 +147,36 @@ export const OverviewView: FC<Overview> = (o) => {
       )}
 
       <Tiles items={[
-        { k: "現金合計", v: fmtMoney(totalCash), s: `截至 ${today}` },
-        { k: "本月淨現金流", v: <Money cents={cur.cash_in_cents - cur.cash_out_cents} signed />, s: `流入 ${fmtMoney(cur.cash_in_cents)}・流出 ${fmtMoney(cur.cash_out_cents)}（不含內部轉帳）` },
-        { k: "本月費用", v: fmtMoney(report.totals.expense_cents), s: <>淨利 <Money cents={report.totals.net_cents} signed /></> },
-        { k: "本月收入", v: fmtMoney(income), s: <><a href="/review">{review} 筆待確認</a></> },
+        { k: say("現金合計"), v: fmtMoney(totalCash), s: say("截至 {today}", { today }) },
+        { k: say("本月淨現金流"), v: <Money cents={cur.cash_in_cents - cur.cash_out_cents} signed />, s: say("流入 {in}・流出 {out}（不含內部轉帳）", { in: fmtMoney(cur.cash_in_cents), out: fmtMoney(cur.cash_out_cents) }) },
+        { k: say("本月費用"), v: fmtMoney(report.totals.expense_cents), s: <>{say("淨利")} <Money cents={report.totals.net_cents} signed /></> },
+        { k: say("本月收入"), v: fmtMoney(income), s: <><a href="/review">{say("{n} 筆待確認", { n: review })}</a></> },
       ]} />
 
       <div class="cols-main">
         <section>
-          <div class="col-hd"><h2>現金流入與流出</h2><span class="small muted">近 {dash.months.length} 個月</span></div>
-          <div class="chart" role="img" aria-label="每月現金流入與流出">
+          <div class="col-hd"><h2>{say("現金流入與流出")}</h2><span class="small muted">{say("近 {n} 個月", { n: dash.months.length })}</span></div>
+          <div class="chart" role="img" aria-label={say("每月現金流入與流出")}>
             {dash.months.map((m) => (
-              <div class="grp" title={`${m.period}：流入 ${fmtMoney(m.cash_in_cents)}，流出 ${fmtMoney(m.cash_out_cents)}`}>
+              <div class="grp" title={say("{month}：流入 {in}，流出 {out}", { month: m.period, in: fmtMoney(m.cash_in_cents), out: fmtMoney(m.cash_out_cents) })}>
                 <div class="bar in" style={h(m.cash_in_cents, maxFlow)}></div>
                 <div class="bar" style={h(m.cash_out_cents, maxFlow)}></div>
               </div>
             ))}
           </div>
           {monthX}
-          <div class="legend"><span><i class="in"></i>流入</span><span><i></i>流出</span></div>
+          <div class="legend"><span><i class="in"></i>{say("流入")}</span><span><i></i>{say("流出")}</span></div>
           <div class="ratios">
-            <div><span>月均淨流出{dash.burn_months > 0 && `（近 ${dash.burn_months} 個月）`}</span><span>{dash.burn_cents ? fmtMoney(dash.burn_cents) : dash.burn_months ? "淨流入" : "—"}</span></div>
-            <div><span>可撐月數</span><span>{runway == null ? "—" : `${runway.toFixed(1)} 個月`}</span></div>
-            <div><span>淨利率</span><span>{pct(o.netMarginPct)}</span></div>
-            <div><span>費用率</span><span>{pct(o.expenseRatioPct)}</span></div>
+            <div><span>{dash.burn_months > 0 ? say("月均淨流出（近 {n} 個月）", { n: dash.burn_months }) : say("月均淨流出")}</span><span>{dash.burn_cents ? fmtMoney(dash.burn_cents) : dash.burn_months ? say("淨流入") : "—"}</span></div>
+            <div><span>{say("可撐月數")}</span><span>{runway == null ? "—" : say("{n} 個月", { n: runway.toFixed(1) })}</span></div>
+            <div><span>{say("淨利率")}</span><span>{pct(o.netMarginPct)}</span></div>
+            <div><span>{say("費用率")}</span><span>{pct(o.expenseRatioPct)}</span></div>
           </div>
         </section>
 
-        <section class="panel todo" aria-label="要處理的事">
-          <div class="col-hd"><h2>要處理的事</h2>{todo.length > 0 && <span class="chip warn">{todo.length} 項</span>}</div>
-          {todo.length === 0 && <div class="empty">沒有要處理的事。</div>}
+        <section class="panel todo" aria-label={say("要處理的事")}>
+          <div class="col-hd"><h2>{say("要處理的事")}</h2>{todo.length > 0 && <span class="chip warn">{say("{n} 項", { n: todo.length })}</span>}</div>
+          {todo.length === 0 && <div class="empty">{say("沒有要處理的事。")}</div>}
           {todo.map((x) => (
             <a class="todo-item" href={x.href}><span class="t">{x.t}</span>{x.s && <span class="small muted">{x.s}</span>}</a>
           ))}
@@ -184,10 +185,10 @@ export const OverviewView: FC<Overview> = (o) => {
 
       <div class="cols3">
         <section>
-          <div class="col-hd"><h2>費用</h2><a href={reportLink(from, to)} title="查看報表">↗</a></div>
-          <div class="sub-k" style="margin-top:0">本月・依分類</div>
+          <div class="col-hd"><h2>{say("費用")}</h2><a href={reportLink(from, to)} title={say("查看報表")}>↗</a></div>
+          <div class="sub-k" style="margin-top:0">{say("本月・依分類")}</div>
           <div class="blist">
-            {expTop.length === 0 && <div class="empty">本月還沒有費用。</div>}
+            {expTop.length === 0 && <div class="empty">{say("本月還沒有費用。")}</div>}
             {expTop.map((l) => (
               <a href={catLink(l.code)}>
                 <div class="bl-top"><span>{l.code} {l.name}</span><span>{fmtMoney(l.cents)}</span></div>
@@ -195,21 +196,21 @@ export const OverviewView: FC<Overview> = (o) => {
               </a>
             ))}
           </div>
-          {report.expenses.length > expTop.length && <div class="empty">另有 {report.expenses.length - expTop.length} 個分類，<a href={reportLink(from, to)}>看報表</a></div>}
+          {report.expenses.length > expTop.length && <div class="empty">{rich("另有 {n} 個分類，<a>看報表</a>", { n: report.expenses.length - expTop.length, a: (x) => <a href={reportLink(from, to)}>{x}</a> })}</div>}
         </section>
 
         <section>
-          <div class="col-hd"><h2>收入</h2><a href={reportLink(from, to)} title="查看報表">↗</a></div>
-          <div class="sub-k" style="margin-top:0">收入趨勢（近 {dash.months.length} 個月）</div>
-          <div class="chart" role="img" aria-label="每月收入">
+          <div class="col-hd"><h2>{say("收入")}</h2><a href={reportLink(from, to)} title={say("查看報表")}>↗</a></div>
+          <div class="sub-k" style="margin-top:0">{say("收入趨勢（近 {n} 個月）", { n: dash.months.length })}</div>
+          <div class="chart" role="img" aria-label={say("每月收入")}>
             {dash.months.map((m) => (
-              <div class="grp" title={`${m.period}：${fmtMoney(m.income_cents)}`}><div class="bar in" style={h(m.income_cents, maxIncome)}></div></div>
+              <div class="grp" title={say("{name}：{value}", { name: m.period, value: fmtMoney(m.income_cents) })}><div class="bar in" style={h(m.income_cents, maxIncome)}></div></div>
             ))}
           </div>
           {monthX}
-          <div class="sub-k">本月・依分類</div>
+          <div class="sub-k">{say("本月・依分類")}</div>
           <div class="blist">
-            {report.income.length === 0 && <div class="empty">本月還沒有收入。</div>}
+            {report.income.length === 0 && <div class="empty">{say("本月還沒有收入。")}</div>}
             {report.income.map((l) => (
               <a href={catLink(l.code)}>
                 <div class="bl-top"><span>{l.code} {l.name}</span><span>{fmtMoney(l.cents)}</span></div>
@@ -220,13 +221,13 @@ export const OverviewView: FC<Overview> = (o) => {
         </section>
 
         <section>
-          <div class="col-hd"><h2>帳戶</h2><a href="/reconciliation" title="查看對帳">↗</a></div>
-          <div class="sub-k" style="margin-top:0">依帳戶（帳上餘額，和銀行核對）</div>
-          {balances.length === 0 && <div class="empty">還沒有銀行帳戶。設定好 Mercury token 後按「立刻同步」。</div>}
+          <div class="col-hd"><h2>{say("帳戶")}</h2><a href="/reconciliation" title={say("查看對帳")}>↗</a></div>
+          <div class="sub-k" style="margin-top:0">{say("依帳戶（帳上餘額，和銀行核對）")}</div>
+          {balances.length === 0 && <div class="empty">{say("還沒有銀行帳戶。設定好 Mercury token 後按「立刻同步」。")}</div>}
           {cash.map((b) => <Acct b={b} />)}
           {cards.length > 0 && (
             <>
-              <div class="sub-k">信用卡（負數是欠款）</div>
+              <div class="sub-k">{say("信用卡（負數是欠款）")}</div>
               {cards.map((b) => <Acct b={b} />)}
             </>
           )}
@@ -235,27 +236,27 @@ export const OverviewView: FC<Overview> = (o) => {
 
       <div class="cols2">
         <section>
-          <div class="col-hd"><h2>近期提醒事項</h2><a href="/deadlines" title="查看提醒事項">↗</a></div>
+          <div class="col-hd"><h2>{say("近期提醒事項")}</h2><a href="/deadlines" title={say("查看提醒事項")}>↗</a></div>
           <div class="tablewrap">
-            <table>
+            <table class="cards">
               <tbody>
-                {upcoming.length === 0 && <tr><td class="muted">沒有待辦的提醒事項。<a href="/deadlines">新增或查看</a></td></tr>}
+                {upcoming.length === 0 && <tr><td class="muted">{rich("沒有待辦的提醒事項。<a>新增或查看</a>", { a: (x) => <a href="/deadlines">{x}</a> })}</td></tr>}
                 {upcoming.map((d) => (
-                  <tr><td><a href="/deadlines">{d.title}</a></td><td class="num">{d.due_date}</td><td class="num"><DueChip due={d.due} /></td></tr>
+                  <tr><td><a href="/deadlines">{d.title}</a></td><td style="white-space:nowrap">{d.due_date}</td><td class="num"><DueChip due={d.due} /></td></tr>
                 ))}
               </tbody>
             </table>
           </div>
         </section>
         <section>
-          <div class="col-hd"><h2>系統狀態</h2></div>
+          <div class="col-hd"><h2>{say("系統狀態")}</h2></div>
           <div class="kvl" style="margin-top:0">
-            <div><span>上次同步</span><span>{syncSummary(lastSync)}</span></div>
-            <div><span>即時同步（webhook）</span><span>{!webhook ? "沒有啟用" : webhook.lastAt ? `最近 7 天 ${webhook.events} 個事件，最後一個在 ${bizDate(webhook.lastAt)}` : "已啟用，最近 7 天沒有事件"}</span></div>
+            <div><span>{say("上次同步")}</span><span>{syncSummary(lastSync)}</span></div>
+            <div><span>{say("即時同步（webhook）")}</span><span>{!webhook ? say("沒有啟用") : webhook.lastAt ? say("最近 7 天 {n} 個事件，最後一個在 {date}", { n: webhook.events, date: bizDate(webhook.lastAt) }) : say("已啟用，最近 7 天沒有事件")}</span></div>
             {backup.off ? (
-              <div><span>備份</span><span>{backup.off}</span></div>
+              <div><span>{say("備份")}</span><span>{backup.off}</span></div>
             ) : (
-              <div><span>上次備份</span><span>{backup.last ? `${bizDate(backup.last.at)}${backup.last.key ? `（${backup.last.key}）` : ""}` : "還沒有成功的備份"}</span></div>
+              <div><span>{say("上次備份")}</span><span>{!backup.last ? say("還沒有成功的備份") : backup.last.key ? say("{name}（{note}）", { name: bizDate(backup.last.at), note: backup.last.key }) : bizDate(backup.last.at)}</span></div>
             )}
           </div>
           <SyncStatus p={sync} />
@@ -268,7 +269,7 @@ export const OverviewView: FC<Overview> = (o) => {
 export const overviewRoutes = pageRoutes();
 
 overviewRoutes.get("/", async (c) =>
-  page(c, "總覽", <OverviewView {...await loadOverview(c.env, bizDate())} />),
+  page(c, say("總覽"), <OverviewView {...await loadOverview(c.env, bizDate())} />),
 );
 
 // 立刻同步 runs in the background (Cloudflare Workflows); the page only shows its progress, and it goes on when the

@@ -63,7 +63,7 @@ describe("提案 for 會計科目: proposing", () => {
     const edit = (input: object) => call(tools, "propose_coa_edit", input);
     expect(await edit({ code: "6999", name: "x" })).toEqual({ error: "找不到這個分類" });
     expect(await edit({ code: "6120" })).toEqual({ error: "沒有要改的欄位" });
-    expect(await edit({ code: "6120", name: "業務餐費" })).toEqual({ error: "已經是這樣了" });
+    expect(await edit({ code: "6120", name: "業務餐費" })).toEqual({ error: "這個會計科目已經是這樣了" });
     expect(await edit({ code: "8000", active: false })).toEqual({ error: "8000 是系統會自動用到的分類，不能停用" });
     expect((await edit({ code: "6200", active: false })).error).toMatch(/^還有 1 條啟用中的規則用這個分類（對象等於「UDEMY」，且 方向是流出），先停用或改掉規則$/);
     expect(await edit({ code: "6120", name: "" })).toEqual({ error: "名稱要填，最多 50 字" });
@@ -182,7 +182,7 @@ describe("提案 for 會計科目: the card and its confirmation", () => {
     const card = await html(`/command/${conversationId}`);
     expect(card).toContain("代碼 6220 已經有了，確認時會失敗");
     expect(card).toMatch(/還有 1 條啟用中的規則用這個分類（[^）]*），先停用或改掉規則，確認時會失敗/);
-    expect(card).toContain("已經是這樣了，確認不會有變更");
+    expect(card).toContain("這個會計科目已經是這樣了，確認不會有變更");
 
     const before = await chart();
     const r1 = await post(`/command/proposals/${add.id}/confirm`, addForm);
@@ -193,7 +193,7 @@ describe("提案 for 會計科目: the card and its confirmation", () => {
     expect(await r2.text()).toContain("先停用或改掉規則");
     const k = (await getCategory("6200"))!;
     const r3 = await post(`/command/proposals/${rename.id}/confirm`, { name: k.name, description: k.description, irs_ref: k.irs_ref ?? "", sort_order: String(k.sort_order), active: "1" });
-    expect([r3.status, await r3.text()]).toEqual([409, "會計科目已經是這樣了，沒有變更"]);
+    expect([r3.status, await r3.text()]).toEqual([409, "這個會計科目已經是這樣了，沒有變更"]);
     expect(await chart()).toEqual(before);
     for (const p of [add, off, rename]) expect((await getProposal(db(), p.id))!.status).toBe("open");
   });

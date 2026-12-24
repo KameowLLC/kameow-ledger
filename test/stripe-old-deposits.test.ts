@@ -8,7 +8,7 @@ import { memoryMercury, type MercuryTxn } from "../src/sync/mercury-source";
 import { ingestStripeEvent, syncStripe } from "../src/sync/stripe";
 import { httpStripe, memoryStripes, type StripeBalanceTxnRecord, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
 import { envWith, oneStripe, STRIPE } from "./env";
-import { count, db, fakeAi, freshDb, html, lock, one, post } from "./helpers";
+import { count, db, fakeAi, freshDb, html, lock, one, post, setSetting } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -82,6 +82,22 @@ describe("putting right the Stripe deposits already filed as income", () => {
     expect(await row("dep1")).toMatchObject({ category_code: "8000", review_status: "needs_review", classified_by: "fixed" });
   });
 
+  it("the reason is the system's own, not the AI's, and reads in the language of the page", async () => {
+    await filedAsIncome();
+    await withStripe();
+    const { id } = (await row("dep1"))!;
+    const pages = async () => [await html("/review"), await html(`/transactions/${id}`)];
+    for (const page of await pages()) {
+      expect(page).toContain("這筆是 Stripe 撥款到 Mercury（內部轉帳）");
+      expect(page).not.toMatch(/AI：這筆是|AI 的理由/);
+    }
+    await setSetting(db(), "language", "en");
+    for (const page of await pages()) {
+      expect(page).toContain("This is a Stripe payout to Mercury (an internal transfer)");
+      expect(page).not.toMatch(/AI: This is|The AI&#39;s reason/);
+    }
+  });
+
   it("the owner keeps 4000 on the card: the next sync does not bring it back, and it is no longer paired", async () => {
     await filedAsIncome();
     await withStripe();
@@ -107,6 +123,10 @@ describe("putting right the Stripe deposits already filed as income", () => {
     expect(alert!.message).toContain("$19.12");
     const page = await html(`/transactions/${d.id}`);
     expect(page).toContain("確認調整為 8000");
+    expect(page).toContain('value="這筆是 Stripe 撥款到 Mercury（內部轉帳）');
+    await setSetting(db(), "language", "en");
+    expect(await html(`/transactions/${d.id}`)).toContain('value="This is a Stripe payout to Mercury (an internal transfer)');
+    await setSetting(db(), "language", "zh-Hant");
 
     // Running again proposes nothing more
     await withStripe();

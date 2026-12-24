@@ -24,6 +24,7 @@ import { getCategories, type Category } from "../categories";
 import { getSettings } from "../settings";
 import { buildOwner5472, buildReport } from "../reports/report";
 import { LATE_DAYS, PERIOD_DAYS, RECENT_DAYS, listSubscriptions, recurringCheck } from "../reports/subscriptions";
+import type { Label } from "../i18n";
 import { DAY } from "../lib/form";
 import { conversationFiles, type ConversationFiles } from "./files";
 import { PROPOSE_TOOLS, proposing } from "./proposals";
@@ -35,7 +36,7 @@ import { PROPOSE_TOOLS, proposing } from "./proposals";
 export interface CommandTool<S extends z.ZodType = z.ZodType> {
   name: string;
   /** What the progress line shows while the AI uses it, e.g. 「查交易」 */
-  step: string;
+  step: Label;
   /** Its line in the system prompt's 「你可以」 list, after its name: what it is for, not how to call it */
   promptLine: string;
   description: string;
@@ -46,7 +47,7 @@ export interface CommandTool<S extends z.ZodType = z.ZodType> {
 const tool = <S extends z.ZodType>(t: CommandTool<S>): CommandTool => t as unknown as CommandTool;
 
 /** The progress label of every propose tool. */
-const PROPOSE_STEP = "建立提案";
+const PROPOSE_STEP: Label = "建立提案";
 
 /**
  * The tools of one answer, and the 提案 it makes (`proposals`, stored with the answer). `files`: the conversation's
@@ -82,8 +83,9 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
       run: async ({ limit = 20, account, ...filter }) => {
         // Accounts go by name: the AI never sees an account id (docs/usage.md, What is sent to the AI)
         const name = account?.trim();
-        if (name && !(await listAccounts(db)).some((a) => a.name === name)) return JSON.stringify({ error: `沒有叫「${name}」的帳戶；帳戶名稱用 list_accounts 查` });
-        const [page, c] = await Promise.all([listTxns(db, { ...filter, account_name: name || undefined }, 1, limit), categories()]);
+        const named = name ? (await listAccounts(db)).filter((a) => a.name === name) : [];
+        if (name && !named.length) return JSON.stringify({ error: `沒有叫「${name}」的帳戶；帳戶名稱用 list_accounts 查` });
+        const [page, c] = await Promise.all([listTxns(db, { ...filter, accounts: named.map((a) => a.id).join(",") }, 1, limit), categories()]);
         return JSON.stringify({ count: page.totals.n, inflow_usd: usd(page.totals.inflow), outflow_usd: usd(page.totals.outflow), adjustments_usd: usd(page.totals.adjustments), shown: page.rows.length, more: page.hasNext, rows: page.rows.map((t) => commandTxn(t, c)) });
       },
     }),

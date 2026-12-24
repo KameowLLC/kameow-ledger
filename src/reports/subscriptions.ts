@@ -4,6 +4,7 @@
 // Both read one history of each payee's expenses. The findings are the program's, in cents; the AI 指令 reads them through
 // src/ai-view.ts, which turns them into dollars (hard rules 5 and 9).
 import { daysUntil } from "../deadlines";
+import { said } from "../i18n";
 import { countedNow } from "../ledger/readings";
 import { addDays } from "../lib/util";
 
@@ -68,7 +69,7 @@ export async function payeeHistory(db: D1Database, today: string): Promise<Payee
     byPayee.set(r.payee, p);
   }
   return [...byPayee].map(([payee, { name, rows }]) => {
-    const charges = rows.map(({ id, date, cents, account_id, account }) => ({ id, date, cents, account_id, account }));
+    const charges = rows.map(({ id, date, cents, account_id, account }) => ({ id, date, cents, account_id, account: said(account) }));
     return { payee, name, category_code: rows[rows.length - 1].code, charges, median_gap_days: median(gapsOf(charges)) };
   });
 }

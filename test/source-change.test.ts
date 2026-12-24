@@ -5,6 +5,7 @@ import { loadContext } from "../src/classify/engine";
 import { checkClose, lockPeriod, lockedPeriods, unlockPeriod } from "../src/ledger/periods";
 import { getReviewRow } from "../src/ledger/review";
 import { correctCategory, getTxn, sourceTxnsByExternalId, txnStateSql, updateTxnByUser, updateTxnNote, confirmTxn, upsertSourceTxn, type SourceTxn } from "../src/ledger/write";
+import { said } from "../src/i18n";
 import { auditHistory } from "../src/lib/audit";
 import { buildDashboard } from "../src/reports/dashboard";
 import { buildReport } from "../src/reports/report";
@@ -85,7 +86,7 @@ it("the 警示 of a closed month name a 交易 that has no payee as the pages do
   await lock("2026-03");
   await upsertSourceTxn(db(), { ...t, amount_cents: -5900 });
   await upsertSourceTxn(db(), src({ amount_cents: -1200, payee_raw: null, external_id: "x2" }), { today: "2026-04-05" });
-  const says = async (kind: string) => (await one<{ message: string }>("SELECT message FROM alerts WHERE kind = ?", kind))!.message;
+  const says = async (kind: string) => said((await one<{ message: string }>("SELECT message FROM alerts WHERE kind = ?", kind))!.message);
   expect(await says("locked_change")).toMatch(/^來源想修改已關帳的交易（2026-03-10 （無對象））：金額/);
   expect(await says("late_arrival")).toMatch(/^交易 （無對象） -\$12\.00 的原始日期 2026-03-10 /);
 });
@@ -108,7 +109,7 @@ describe("the source changes the amount of a 交易 that passed on its own (自�
     expect((await getTxn(db(), id))!.review_status).toBe("auto");
     await upsertSourceTxn(db(), { ...t, amount_cents: -4_900_000 });
     expect(await getTxn(db(), id)).toMatchObject({ category_code: "6200", review_status: "needs_review", amount_cents: -4_900_000 });
-    expect(await one("SELECT message FROM alerts WHERE kind = 'amount_changed' AND ref = ?", id)).toEqual({ message: "自動分類的交易金額被來源改動：-$49.00 → -$49,000.00，已改到待確認。" });
+    expect(said((await one<{ message: string }>("SELECT message FROM alerts WHERE kind = 'amount_changed' AND ref = ?", id))!.message)).toBe("自動分類的交易金額被來源改動：-$49.00 → -$49,000.00，已改到待確認。");
   });
 
   it("it waits there for the owner: a 規則 saved meanwhile, whichever, does not pass it again", async () => {

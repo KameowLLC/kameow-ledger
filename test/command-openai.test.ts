@@ -6,6 +6,7 @@ import { aiPorts } from "../src/ai";
 import { conversationFiles } from "../src/command/files";
 import { retryTurn, type AgentTurn } from "../src/command/run";
 import { commandTools } from "../src/command/tools";
+import { said } from "../src/i18n";
 import { aiKeys, envWith } from "./env";
 import { count, db, freshDb, inline, one, sendMessage, setSetting, urlOf } from "./helpers";
 
@@ -225,7 +226,8 @@ describe("a conversation keeps the AI it started with", () => {
     const r = await sendMessage(db(), env.BUCKET, async () => { throw new Error("x"); }, { text: "一", files: [] }, TODAY);
     await db().prepare("UPDATE command_conversations SET provider = 'retired' WHERE id = ?").bind(r.conversationId).run();
     await retryTurn(db(), inline(aiPorts(KEYS).commandAgent), r.turn.id, TODAY);
-    expect(await one("SELECT status, error FROM command_turns WHERE id = ?", r.turn.id)).toEqual({ status: "failed", error: "這個對話用的 AI（retired）已經不能用了，請開新對話" });
+    const turn = await one<{ status: string; error: string }>("SELECT status, error FROM command_turns WHERE id = ?", r.turn.id);
+    expect([turn!.status, said(turn!.error)]).toEqual(["failed", "這個對話用的 AI（retired）已經不能用了，請開新對話"]);
     expect(sent).toHaveLength(0);
   });
 

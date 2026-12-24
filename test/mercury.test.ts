@@ -7,6 +7,7 @@ import { httpMercury, memoryMercury, type MercurySource, type MercuryTxn, type T
 import { addDays } from "../src/lib/util";
 import { voidMissingSourceTxn } from "../src/ledger/write";
 import { openAlerts } from "../src/alerts";
+import { said } from "../src/i18n";
 import { envWith } from "./env";
 import { count, db, fakeAi, fakeWorkflow, freshDb, lock, one, syncRequest, urlOf } from "./helpers";
 
@@ -78,7 +79,7 @@ const BANK = "acct-9f2e7155", CARD = "card-4c8d0522", TSY = "tsy-7d1e9a33";
 const bankAccount = { id: BANK, name: "Example Checking", status: "active", type: "mercury", kind: "checking", createdAt: "2025-06-01T12:00:00Z", currentBalance: 0, availableBalance: 0 };
 const subAccount = (id: string) => ({ id, status: "active", createdAt: "2025-07-01T12:00:00Z", currentBalance: 0, availableBalance: 0 });
 /** The open job_failed 警示 of the Mercury sync: what 總覽 shows and system_status hands the AI 指令 */
-const syncFailure = async () => (await one<{ message: string }>("SELECT message FROM alerts WHERE kind = 'job_failed' AND ref = 'mercury_sync' AND resolved_at IS NULL"))?.message ?? "";
+const syncFailure = async () => (await openAlerts(db())).find((a) => a.kind === "job_failed" && a.ref === "mercury_sync")?.message ?? "";
 const noAi = () => fakeAi({ classifier: async () => ({ model: "m", results: [] }) });
 
 describe("Mercury 同步", () => {
@@ -366,7 +367,7 @@ describe("信用卡和 Treasury", () => {
     // The listing no longer shows it, so it is asked for by id, and Mercury fails
     await runSync(env, { mercury: mercuryApi({ ...api, [`/account/${BANK}/transactions`]: { transactions: [] }, "/transaction/txn-6a1b3f90": 500 }), ai: noAi() });
     const message = await syncFailure();
-    expect(message).toBe("Mercury 同步執行失敗：讀 Example Checking 的交易時，處理中的一筆（Example Hosting，-$12.50，2026-03-10）讀不到：Mercury API 回應 500");
+    expect(message).toBe("Mercury 同步執行失敗：讀 Example Checking 的交易時，處理中的一筆（Example Hosting、-$12.50、2026-03-10）讀不到：Mercury API 回應 500");
     expect(message).not.toContain("txn-6a1b3f90");
   });
 
@@ -375,7 +376,7 @@ describe("信用卡和 Treasury", () => {
     await runSync(env, { mercury: mercuryApi({ "/accounts": { accounts: [] }, "/credit": { accounts: [subAccount(CARD)] }, "/transactions": { transactions: [bad] } }), ai: noAi() });
     const message = await syncFailure();
     expect(message).toContain("讀 Mercury 信用卡 的交易時，");
-    expect(message).toContain("一筆信用卡消費（Example Software，$49.00，2026-03-10）是正數");
+    expect(message).toContain("一筆信用卡消費（Example Software、$49.00、2026-03-10）是正數");
     expect(message).toContain("正負號");
     for (const id of [CARD, "txn-c0ffee42"]) expect(message).not.toContain(id);
     expect(await count("transactions WHERE external_id = 'txn-c0ffee42'")).toBe(0);
@@ -385,7 +386,7 @@ describe("信用卡和 Treasury", () => {
     const m = mercury({ balance: 0, txns: [mtx("bad", { accountId: "C1", amount: 49, kind: "creditCardTransaction" })], credit: { balance: 0 } });
     const r = await runSync(env, { mercury: m, ai: fakeAi({ classifier: async () => ({ model: "m", results: [] }) }) });
     expect(r.sync.ok).toBe(false);
-    expect(r.sync.error).toContain("正負號");
+    expect(await syncFailure()).toContain("正負號");
     expect(await count("transactions WHERE external_id = 'bad'")).toBe(0);
   });
 
@@ -404,7 +405,7 @@ describe("信用卡和 Treasury", () => {
   it("兩張信用卡、兩個 Treasury：名稱加上 ID 的開頭來分辨", async () => {
     const sub = (id: string) => ({ id, status: "active", createdAt: "2025-07-01T12:00:00Z", currentBalance: 0, availableBalance: 0 });
     await syncMercury(db(), memoryMercury({ credit: [sub("C1aaaa"), sub("C2bbbb")], treasury: [sub("T1cccc"), sub("T2dddd")] }), "2026-03-20");
-    expect((await env.DB.prepare("SELECT name FROM money_accounts WHERE source = 'mercury' ORDER BY id").all<{ name: string }>()).results.map((r) => r.name)).toEqual([
+    expect((await env.DB.prepare("SELECT name FROM money_accounts WHERE source = 'mercury' ORDER BY id").all<{ name: string }>()).results.map((r) => said(r.name))).toEqual([
       "Mercury 信用卡（C1aa）", "Mercury 信用卡（C2bb）", "Mercury Treasury（T1cc）", "Mercury Treasury（T2dd）",
     ]);
   });
@@ -502,8 +503,8 @@ describe("信用卡和 Treasury", () => {
     const alerts = await openAlerts(db(), { kinds: ["bad_source_date"] });
     // The ref keeps Mercury's id (one 警示 per 交易); the message, which the AI 指令 reads too, does not
     expect(alerts.map((a) => String(a.ref)).sort()).toEqual(["bad1", "bad2"]);
-    expect(alerts.find((a) => a.ref === "bad1")!.message).toBe("Mercury 交易的日期「not a date」看不懂，沒有寫入：Mercury Checking，GitHub，-$49.00。需要調整同步程式。");
-    expect(alerts.find((a) => a.ref === "bad2")!.message).toBe("Mercury 交易的日期「2026-13-45」看不懂，沒有寫入：Mercury Checking，Example Vendor，-$12.50。需要調整同步程式。");
+    expect(alerts.find((a) => a.ref === "bad1")!.message).toBe("Mercury 交易的日期「not a date」看不懂，沒有寫入：Mercury Checking、GitHub、-$49.00。需要調整同步程式。");
+    expect(alerts.find((a) => a.ref === "bad2")!.message).toBe("Mercury 交易的日期「2026-13-45」看不懂，沒有寫入：Mercury Checking、Example Vendor、-$12.50。需要調整同步程式。");
   });
 
   it("Treasury 看不懂的日期不寫入、記警示，其他交易照常匯入", async () => {
@@ -517,7 +518,7 @@ describe("信用卡和 Treasury", () => {
     expect(r.sync.ok).toBe(true);
     const rows = await env.DB.prepare("SELECT external_id, txn_date FROM transactions WHERE account_id = 'mercury_T1'").all();
     expect(rows.results).toEqual([{ external_id: "treasury:ok", txn_date: "2026-03-05" }]);
-    const alert = await one<{ message: string }>("SELECT message FROM alerts WHERE kind = 'bad_source_date' AND resolved_at IS NULL");
-    expect(alert!.message).toBe("Mercury 交易的日期「not a date」看不懂，沒有寫入：Mercury Treasury，$2.00。需要調整同步程式。");
+    const alert = (await openAlerts(db())).find((a) => a.kind === "bad_source_date");
+    expect(alert!.message).toBe("Mercury 交易的日期「not a date」看不懂，沒有寫入：Mercury Treasury、$2.00。需要調整同步程式。");
   });
 });

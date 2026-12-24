@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { aiPorts, aiReadiness } from "../src/ai";
+import { openAlerts } from "../src/alerts";
 import type { Env } from "../src/env";
 import type { ClassifierItem } from "../src/ai-view";
 import { openAiSchema } from "../src/ai/openai";
@@ -143,7 +144,7 @@ describe("the setting chooses who answers", () => {
     await setSetting(db(), "ai_provider", "openai");
     const r = await runSync(envWith(aiKeys, { OPENAI_API_KEY: undefined }), { fetch: mercury });
     expect(r.ai.stats).toMatchObject({ classified: 0, failed: 1 });
-    expect((await one<{ message: string }>("SELECT message FROM alerts WHERE kind = 'ai_failed'"))!.message).toContain("沒有設定 OPENAI_API_KEY");
+    expect((await openAlerts(db())).find((a) => a.kind === "ai_failed")!.message).toBe("AI 分類失敗：沒有設定 OPENAI_API_KEY。交易已留在待確認。");
     expect(await one("SELECT classified_by, review_status FROM transactions WHERE id = ?", t.id)).toEqual({ classified_by: null, review_status: "needs_review" });
     expect(sent).toHaveLength(0);
   });
@@ -162,7 +163,7 @@ describe("what is missing (aiReadiness)", () => {
 
   it("lists the providers 設定 offers, each with the model it uses here", () => {
     expect(aiReadiness(KEYS, "claude").providers).toEqual([
-      { id: "claude", label: "Claude（Anthropic）", name: "Claude", model: "claude-opus-5-5", modelVar: "AI_MODEL" },
+      { id: "claude", label: "Claude (Anthropic)", name: "Claude", model: "claude-opus-5-5", modelVar: "AI_MODEL" },
       { id: "openai", label: "OpenAI", name: "OpenAI", model: "gpt-6.2-sol", modelVar: "OPENAI_MODEL" },
     ]);
     const models = aiReadiness(envWith(aiKeys, { AI_MODEL: "claude-example", OPENAI_MODEL: "gpt-example" }), "openai").providers.map((p) => p.model);
@@ -190,7 +191,7 @@ describe("設定頁", () => {
     const page = await html("/settings");
     expect(page).toContain('<label for="settings-ai_provider">AI 分類、偵測續約和 AI 指令用哪一家的 AI</label><div class="small muted" id="settings-ai_provider-help">已經開始的 AI 指令對話繼續用原本那一家</div>');
     expect(page).not.toContain("AI 指令一律用 Claude");
-    expect(page).toContain('<option value="claude" selected="">Claude（Anthropic）</option>');
+    expect(page).toContain('<option value="claude" selected="">Claude (Anthropic)</option>');
     expect(page).toContain('<option value="openai">OpenAI</option>');
     expect((await getSettings(db())).ai_provider).toBe("claude");
 

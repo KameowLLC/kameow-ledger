@@ -3,6 +3,7 @@
 // whole before anything is stored: a caller gets every file back checked, or an error naming the first refused one.
 // What belongs to where a file goes stays with the caller: 收據 keep the count limit, the duplicate check and the audit
 // entry; the AI 指令 keeps the file index and its R2 folder.
+import { listOf, msg, say } from "../i18n";
 import { LedgerError } from "./errors";
 
 /** What a file of one accepted type allows. */
@@ -11,7 +12,7 @@ export interface FileKind {
   type: string;
   /** The extension of its R2 key */
   ext: string;
-  /** What a page calls it where it is not previewed */
+  /** What a page calls it where it is not previewed, in the language of now */
   label: string;
   /** Shown as a picture on a page */
   preview: boolean;
@@ -38,7 +39,7 @@ const kinds: FileKind[] = KINDS.map(({ is: _is, ...k }) => k);
 
 /** What a file of this type allows. A type that is not accepted allows nothing. */
 export const fileKind = (type: string): FileKind =>
-  kinds.find((k) => k.type === type) ?? { type, ext: "", label: "檔案", preview: false, ai: null };
+  kinds.find((k) => k.type === type) ?? { type, ext: "", label: say("檔案"), preview: false, ai: null };
 
 /** The largest file accepted. */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -46,9 +47,10 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_ACCEPT = kinds.map((k) => k.type).join(",");
 /** The extensions a stored file's key can end with. */
 export const UPLOAD_EXTENSIONS: readonly string[] = kinds.map((k) => k.ext);
-const TYPE_NAMES = `${kinds.slice(0, -1).map((k) => k.label).join("、")} 或 ${kinds[kinds.length - 1].label}`;
+const TYPE_NAMES = listOf(kinds.map((k) => k.label), "或");
+const MAX_MB = MAX_UPLOAD_BYTES / 1024 / 1024;
 /** What an upload form says it accepts. */
-export const UPLOAD_HINT = `${TYPE_NAMES}，每個檔案最大 ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`;
+export const UPLOAD_HINT = msg("{types}，每個檔案最大 {max} MB", { types: TYPE_NAMES, max: MAX_MB });
 
 /** A file that passed the checks. Nothing is stored yet. */
 export interface Upload {
@@ -69,11 +71,11 @@ function cleanName(name: string): string {
 
 async function checkUpload(file: File): Promise<Upload> {
   const name = cleanName(file.name);
-  if (file.size === 0) throw new LedgerError(`${name} 是空的`);
-  if (file.size > MAX_UPLOAD_BYTES) throw new LedgerError(`${name} 太大，上限 ${MAX_UPLOAD_BYTES / 1024 / 1024} MB`);
+  if (file.size === 0) throw new LedgerError(msg("{file} 是空的", { file: name }));
+  if (file.size > MAX_UPLOAD_BYTES) throw new LedgerError(msg("{file} 太大，上限 {max} MB", { file: name, max: MAX_MB }));
   const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
   const kind = KINDS.find((k) => k.is(head));
-  if (!kind) throw new LedgerError(`${name}：只能上傳 ${TYPE_NAMES}`);
+  if (!kind) throw new LedgerError(msg("{file}：只能上傳 {types}", { file: name, types: TYPE_NAMES }));
   return { name, kind: fileKind(kind.type), data: file };
 }
 
@@ -93,6 +95,6 @@ export async function checkUploads(files: File[]): Promise<Upload[]> {
  */
 export function storedUpload(file: { name: string; type: string }, data: Blob): Upload {
   const kind = kinds.find((k) => k.type === file.type);
-  if (!kind) throw new LedgerError(`${file.name} 的類型不能上傳`);
+  if (!kind) throw new LedgerError(msg("{file} 的類型不能上傳", { file: file.name }));
   return { name: file.name, kind, data };
 }

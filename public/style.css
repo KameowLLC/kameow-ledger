@@ -66,6 +66,13 @@ aside.side nav a .ico { color: var(--muted); flex: none; }
 aside.side nav a:hover { background: var(--hover); color: var(--ink); text-decoration: none; }
 aside.side nav a.on { background: var(--hover); color: var(--ink); font-weight: 500; }
 aside.side nav a.on .ico { color: var(--ink); }
+/* The language (LanguageSwitch in src/views/ui.tsx), under the pages */
+.lang { display: flex; align-items: center; gap: 10px; padding: 10px 10px 0; border-top: 1px solid var(--line-soft); color: var(--muted); }
+.lang .ico { flex: none; }
+.lang select { flex: 1; min-width: 0; padding: 4px 6px; margin-left: -7px; background: transparent; border-color: transparent; border-radius: 8px; color: var(--nav-ink); cursor: pointer; }
+.lang select:hover { background: var(--hover); }
+.lang .reason { flex-basis: 100%; }
+.lang:has(.reason:not([hidden])) { flex-wrap: wrap; }
 /* The content keeps a readable width on a wide screen: the side padding grows past 1160px of content (percentages are of
    the shell, which the 216px sidebar shares) */
 main { flex: 1; min-width: 0; padding: 26px max(36px, calc((100% - 216px - 1160px) / 2)) 64px; }
@@ -232,13 +239,19 @@ dialog.modal form { display: flex; flex-direction: column; max-height: calc(100v
 @media (max-width: 800px) {
   .shell { display: block; }
   aside.side { position: sticky; top: 0; z-index: 5; border-right: 0; border-bottom: 1px solid var(--line-soft); }
-  aside.side .side-in { position: static; max-height: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px; overflow-x: auto; }
+  aside.side .side-in { position: static; max-height: none; display: flex; align-items: center; padding: 0; overflow: visible; }
+  .side-pages { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 6px 0 6px 12px; overflow-x: auto; }
   .org { padding: 0 8px 0 4px; max-width: 140px; flex: none; }
   .env-tag { margin: 0 6px 0 0; flex: none; }
   aside.side nav { flex-direction: row; }
   .nav-group { flex-direction: row; border-top: 0; padding: 0; }
   aside.side nav a { padding: 6px 9px; }
   aside.side nav a .ico { display: none; }
+  /* Beside the pages, which scroll: only the globe shows, and the list of languages opens where it is touched */
+  .lang { position: relative; flex: none; padding: 10px 14px; border-top: 0; border-left: 1px solid var(--line-soft); }
+  .lang select { position: absolute; inset: 0; width: 100%; margin: 0; opacity: 0; }
+  .lang:focus-within { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 10px; }
+  .lang .reason { position: fixed; top: 48px; right: 12px; left: 12px; }
   main { padding: 18px 16px 60px; }
   .cols2 { grid-template-columns: 1fr; }
   .ph { flex-direction: column; }
@@ -249,9 +262,11 @@ dialog.modal form { display: flex; flex-direction: column; max-height: calc(100v
   table.cards tr { display: block; padding: 10px 12px; border-bottom: 1px solid var(--line-soft); }
   table.cards td { display: block; border: 0; padding: 2px 0; text-align: left; }
   table.cards td.num { font-size: 16px; font-weight: 500; }
+  table.cards .chip { white-space: normal; border-radius: 12px; }
   dl.kv { grid-template-columns: 1fr; gap: 0; } dl.kv dd { margin-bottom: 8px; }
 }
 
+strong + .chip { margin-left: 6px; }
 a.chip { text-decoration: none; }
 a.chip:hover { filter: brightness(.95); text-decoration: none; }
 /* 報表的期間選單：選「自訂日期」才顯示日期欄位 */
@@ -332,7 +347,7 @@ a.chip:hover { filter: brightness(.95); text-decoration: none; }
 .acct-card .hd a { color: var(--ink); }
 .acct-card .v { font-size: 26px; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums lining-nums; }
 .acct-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0; }
-.acct-facts > div { display: flex; gap: 6px; } .acct-facts dt { color: var(--muted); } .acct-facts dd { margin: 0; }
+.acct-facts > div { display: flex; flex-wrap: wrap; align-content: start; gap: 0 6px; } .acct-facts dt { color: var(--muted); } .acct-facts dd { margin: 0; white-space: nowrap; }
 
 /* 設定：groups of settings, each a label with its explanation and its control beside them */
 .settings-group h2 { margin: 0 0 6px; font-size: 15px; }
@@ -340,7 +355,7 @@ a.chip:hover { filter: brightness(.95); text-decoration: none; }
 .setting { display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line-soft); }
 .settings-group h2 + .setting { border-top: 0; }
 .setting-text { flex: 1 1 320px; min-width: 0; } .setting-text label { font-weight: 500; }
-.setting-control { flex: 0 1 300px; min-width: 0; }
+.setting-control { flex: 0 1 320px; min-width: 0; }
 .setting-control input[type=text], .setting-control input[type=date], .setting-control input[type=number], .setting-control select, .setting-control textarea { width: 100%; }
 .setting.check label { cursor: pointer; }
 .settings-save { display: flex; flex-direction: column; align-items: flex-end; position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
@@ -367,7 +382,7 @@ tr.group th { background: transparent; color: var(--muted); font-size: 12.5px; p
 .cols-main > section { background: var(--panel); border: 1px solid var(--line-soft); border-radius: 16px; padding: 18px 20px; min-width: 0; margin: 0; }
 .cols-main .chart { height: 170px; }
 .ratios { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); }
-.ratios > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ratios > div { display: flex; flex-direction: column; justify-content: space-between; gap: 2px; min-width: 0; }
 .ratios > div > span:first-child { color: var(--muted); font-size: 12.5px; }
 .ratios > div > span:last-child { font-size: 16px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .todo-item { display: flex; flex-direction: column; gap: 1px; padding: 10px 12px; margin: 0 -12px; border-radius: 10px; color: var(--ink); }
@@ -378,7 +393,7 @@ tr.group th { background: transparent; color: var(--muted); font-size: 12.5px; p
 
 /* 交易：月份、分類選單收成小按鈕的樣子 */
 .month-pick input[type=month] { width: auto; padding: 6px 10px; }
-select.cat-pick { width: auto; max-width: 240px; padding: 4px 26px 4px 10px; border-radius: 999px; background-color: var(--raise); border-color: var(--line-soft); font-size: 13px; }
+select.cat-pick { width: auto; max-width: 310px; padding: 4px 26px 4px 10px; border-radius: 999px; background-color: var(--raise); border-color: var(--line-soft); font-size: 13px; }
 select.cat-pick:hover { border-color: var(--line); }
 
 /* 關帳：一個月一張卡片 */

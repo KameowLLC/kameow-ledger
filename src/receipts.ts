@@ -1,6 +1,7 @@
 // 收據: files on a 交易, stored in R2. A 交易 in a closed month can still get one (it changes no amount or 分類).
 // Which files are accepted is src/lib/upload.ts; a 收據 adds the count limit, the duplicate check and the audit entry.
 // Deleting one only takes it off the 交易: the file moves to receipts-deleted/ and is kept.
+import { msg } from "./i18n";
 import { LedgerError } from "./lib/errors";
 import { auditEntry, type Actor } from "./lib/audit";
 import { getTxn, type Txn } from "./ledger/write";
@@ -29,7 +30,7 @@ export interface NewReceipts {
 
 /** Why a 交易 with `has` 收據 cannot take `adding` more: the count limit. Null when it can. */
 export const tooManyReceipts = (has: number, adding: number): LedgerError | null =>
-  has + adding > MAX_RECEIPTS_PER_TXN ? new LedgerError(`一筆交易最多 ${MAX_RECEIPTS_PER_TXN} 個收據`) : null;
+  has + adding > MAX_RECEIPTS_PER_TXN ? new LedgerError(msg("一筆交易最多 {max} 個收據", { max: MAX_RECEIPTS_PER_TXN })) : null;
 
 /** The 收據 of `has` that already is the file with this sha256 (a 交易 never takes the same file twice); null when none. */
 export const sameReceipt = <R extends Pick<Receipt, "sha256">>(has: R[], sha256: string): R | null => has.find((r) => r.sha256 === sha256) ?? null;
@@ -46,9 +47,9 @@ export async function newReceipts(db: D1Database, txn: Pick<Txn, "id" | "txn_dat
   const files: NewReceipts["files"] = [];
   for (const up of uploads) {
     const sha256 = await sha256Hex(await up.data.arrayBuffer());
-    if (sameReceipt(has, sha256)) throw new LedgerError(`${up.name} 已經上傳過了`, 409);
+    if (sameReceipt(has, sha256)) throw new LedgerError(msg("{file} 已經上傳過了", { file: up.name }), 409);
     const twin = files.find((f) => f.receipt.sha256 === sha256);
-    if (twin) throw new LedgerError(`${up.name} 和 ${twin.receipt.filename} 是同一個檔案`, 409);
+    if (twin) throw new LedgerError(msg("{file} 和 {other} 是同一個檔案", { file: up.name, other: twin.receipt.filename }), 409);
     const id = ulid();
     const receipt: Receipt = {
       id, txn_id: txn.id, r2_key: `receipts/${txn.txn_date.slice(0, 4)}/${txn.id}/${id}.${up.kind.ext}`, filename: up.name,

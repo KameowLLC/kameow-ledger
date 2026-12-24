@@ -10,6 +10,7 @@ import {
 } from "../deadlines";
 import { CATEGORY_LABEL, REPEAT_LABEL } from "../labels";
 import { getCategories, type Category } from "../categories";
+import { msg, named, rich, say } from "../i18n";
 import { getSettings, type Settings } from "../settings";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
@@ -59,12 +60,12 @@ export async function loadDeadlinesPage(db: D1Database, today: string, view: Dea
   };
 }
 
-const catLabel = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ?? c;
+const catLabel = (c: string) => named(CATEGORY_LABEL, c);
 
 /** The 類別 of a 提醒事項 the owner added, in its row: picking another sends at once. */
 const CategoryPick: FC<{ id: string; category: string }> = ({ id, category }) => (
   <Send to={`/deadlines/${id}/category`} on="change">
-    <select id={`dl-${id}-category`} name="category" aria-label={F.category.label} style="min-width:90px">
+    <select id={`dl-${id}-category`} name="category" aria-label={say(F.category.label)} style="min-width:90px">
       {CATEGORIES.map((k) => <option value={k} selected={category === k}>{catLabel(k)}</option>)}
     </select>
   </Send>
@@ -76,19 +77,19 @@ const CategoryPick: FC<{ id: string; category: string }> = ({ id, category }) =>
  */
 export const ReminderFields: FC<{ id: string; r?: Partial<Pick<Deadline, "title" | "due_date" | "note">> & { category?: DeadlineCategory; repeat_months?: number } }> = ({ id, r = {} }) => (
   <>
-    <Field label={F.title.label} id={`${id}-title`}><input id={`${id}-title`} type="text" name="title" value={r.title} {...F.title.input} placeholder="例如：註冊代理人續約" /></Field>
+    <Field label={say(F.title.label)} id={`${id}-title`}><input id={`${id}-title`} type="text" name="title" value={r.title} {...F.title.input} placeholder={say("例如：註冊代理人續約")} /></Field>
     <div class="row">
-      <Field label={`${F.due_date.label}（重複的話填第一期）`} id={`${id}-due_date`}><input id={`${id}-due_date`} type="date" name="due_date" value={r.due_date} required /></Field>
-      <Field label={F.category.label} id={`${id}-category`}>
+      <Field label={say("{label}（重複的話填第一期）", { label: F.due_date.label })} id={`${id}-due_date`}><input id={`${id}-due_date`} type="date" name="due_date" value={r.due_date} required /></Field>
+      <Field label={say(F.category.label)} id={`${id}-category`}>
         <select id={`${id}-category`} name="category">{CATEGORIES.map((k) => <option value={k} selected={k === (r.category ?? "other")}>{catLabel(k)}</option>)}</select>
       </Field>
     </div>
-    <Field label="重複" id={`${id}-repeat_months`}>
+    <Field label={say("重複")} id={`${id}-repeat_months`}>
       <select id={`${id}-repeat_months`} name="repeat_months">
-        {REPEAT_OPTIONS.map((n) => <option value={String(n)} selected={n === (r.repeat_months ?? 0)}>{REPEAT_LABEL[n]}{n > 0 ? "（完成後自動排下一期）" : ""}</option>)}
+        {REPEAT_OPTIONS.map((n) => <option value={String(n)} selected={n === (r.repeat_months ?? 0)}>{n > 0 ? say("{name}（{note}）", { name: REPEAT_LABEL[n], note: msg("完成後自動排下一期") }) : say(REPEAT_LABEL[n])}</option>)}
       </select>
     </Field>
-    <Field label={F.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name="note" value={r.note ?? ""} {...F.note.input} placeholder="例如：$125/年，從 Mercury 信用卡扣" /></Field>
+    <Field label={say(F.note.label)} id={`${id}-note`}><input id={`${id}-note`} type="text" name="note" value={r.note ?? ""} {...F.note.input} placeholder={say("例如：$125/年，從 Mercury 信用卡扣")} /></Field>
   </>
 );
 
@@ -99,58 +100,58 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
   const cat = p.view.kind === "category" ? p.view.category : null;
   return (
     <>
-      <PageHead title="提醒事項" sub="續約、年度報稅和年報：會重複的事項按「完成」後，系統自動排好下一期。每月的訂閱從交易自動算出，不用提醒。">
-        <OpenDialog target="dlg-deadline">＋ 新增提醒事項</OpenDialog>
+      <PageHead title={say("提醒事項")} sub={say("續約、年度報稅和年報：會重複的事項按「完成」後，系統自動排好下一期。每月的訂閱從交易自動算出，不用提醒。")}>
+        <OpenDialog target="dlg-deadline">{say("＋ 新增提醒事項")}</OpenDialog>
       </PageHead>
-      <Dialog id="dlg-deadline" title="新增提醒事項" action="/deadlines" open={openNew}>
+      <Dialog id="dlg-deadline" title={say("新增提醒事項")} action="/deadlines" open={openNew}>
         <ReminderFields id="deadline-new" r={{ category: cat ?? "other" }} />
       </Dialog>
-      <Tabs label="提醒事項的類別" items={[
-        ["/deadlines", `全部 ${counts.all}`, !cat && !subsView],
+      <Tabs label={say("提醒事項的類別")} items={[
+        ["/deadlines", say("全部 {n}", { n: counts.all }), !cat && !subsView],
         ...CATEGORIES.map((k): [string, string, boolean] => [`/deadlines?category=${k}`, `${catLabel(k)} ${counts[k]}`, cat === k]),
-        ["/deadlines?category=subscription", `訂閱 ${subs.items.length}`, subsView],
+        ["/deadlines?category=subscription", say("訂閱 {n}", { n: subs.items.length }), subsView],
       ]} />
       {subsView ? (
         <>
           <div class="tiles" style="max-width:560px">
-            <div class="tile"><div class="k">每月合計</div><div class="v">{fmtMoney(subs.monthly_cents)}</div></div>
-            <div class="tile"><div class="k">一年約</div><div class="v">{fmtMoney(subs.monthly_cents * 12)}</div></div>
+            <div class="tile"><div class="k">{say("每月合計")}</div><div class="v">{fmtMoney(subs.monthly_cents)}</div></div>
+            <div class="tile"><div class="k">{say("一年約")}</div><div class="v">{fmtMoney(subs.monthly_cents * 12)}</div></div>
           </div>
           <div class="tablewrap">
             <table class="cards">
-              <thead><tr><th>對象</th><th>科目</th><th>最近一次扣款</th><th class="num">金額</th><th class="num">近 13 個月</th></tr></thead>
+              <thead><tr><th>{say("對象")}</th><th>{say("科目")}</th><th>{say("最近一次扣款")}</th><th class="num">{say("金額")}</th><th class="num">{say("近 13 個月")}</th></tr></thead>
               <tbody>
-                {subs.items.length === 0 && <tr><td colspan={5} class="muted">還沒有找到每月固定扣款的對象。</td></tr>}
+                {subs.items.length === 0 && <tr><td colspan={5} class="muted">{say("還沒有找到每月固定扣款的對象。")}</td></tr>}
                 {subs.items.map((x) => (
                   <tr>
                     <td><a href={`/transactions?q=${encodeURIComponent(x.name)}&direction=out`}>{x.name}</a></td>
                     <td class="small">{x.category_code} {cats.find((k) => k.code === x.category_code)?.name}</td>
                     <td style="white-space:nowrap">{x.last_date}</td>
-                    <td class="num">{fmtMoney(x.last_cents)}{x.prev_cents != null && <div><span class="chip warn">金額變了：上次 {fmtMoney(x.prev_cents)}</span></div>}</td>
-                    <td class="num muted">{x.count} 筆</td>
+                    <td class="num">{fmtMoney(x.last_cents)}{x.prev_cents != null && <div><span class="chip warn">{say("金額變了：上次 {prev}", { prev: fmtMoney(x.prev_cents) })}</span></div>}</td>
+                    <td class="num muted">{say("{n} 筆", { n: x.count })}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p class="small muted">這份清單直接從交易紀錄算出來，不用維護也不用按完成：同一個對象近 13 個月至少 3 筆支出、間隔約一個月、最近 45 天內還有扣款。停止扣款的對象過 45 天會自動消失；合計用的是每個對象最近一次的金額。</p>
+          <p class="small muted">{say("這份清單直接從交易紀錄算出來，不用維護也不用按完成：同一個對象近 13 個月至少 3 筆支出、間隔約一個月、最近 45 天內還有扣款。停止扣款的對象過 45 天會自動消失；合計用的是每個對象最近一次的金額。")}</p>
         </>
       ) : (
       <>
       {!s.formation_date && (
-        <div class="alert"><div>還沒填公司成立日，系統算不出 Form 5472 和懷俄明州年報的期限。<a href="/settings">去設定</a></div></div>
+        <div class="alert"><div>{rich("還沒填公司成立日，系統算不出 Form 5472 和懷俄明州年報的期限。<a>去設定</a>", { a: (x) => <a href="/settings">{x}</a> })}</div></div>
       )}
       <div class="tablewrap">
         <table class="cards">
-          <thead><tr><th>項目</th><th>類別</th><th>到期日</th><th>還有</th><th></th></tr></thead>
+          <thead><tr><th>{say("項目")}</th><th>{say("類別")}</th><th>{say("到期日")}</th><th>{say("還有")}</th><th></th></tr></thead>
           <tbody>
-            {open.length === 0 && <tr><td colspan={5} class="muted">{cat ? `沒有待辦的${catLabel(cat)}事項。` : "沒有待辦的提醒事項。"} <a href={`/deadlines?new=1${cat ? `&category=${cat}` : ""}`} data-open="dlg-deadline">新增一筆</a></td></tr>}
+            {open.length === 0 && <tr><td colspan={5} class="muted">{cat ? say("沒有待辦的{category}事項。", { category: CATEGORY_LABEL[cat] }) : say("沒有待辦的提醒事項。")} <a href={`/deadlines?new=1${cat ? `&category=${cat}` : ""}`} data-open="dlg-deadline">{say("新增一筆")}</a></td></tr>}
             {open.map((d) => (
               <tr>
                 <td>
                   <strong>{d.title}</strong>
-                  {!!d.extended && <span class="chip">已延期</span>}
-                  {d.repeat_months > 0 && <span class="chip">{REPEAT_LABEL[d.repeat_months]}</span>}
+                  {!!d.extended && <span class="chip">{say("已延期")}</span>}
+                  {d.repeat_months > 0 && <span class="chip">{say(REPEAT_LABEL[d.repeat_months])}</span>}
                   {d.note && <div class="small muted">{d.note}</div>}
                 </td>
                 <td>
@@ -164,12 +165,12 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                 <td><DueChip due={d.due} /></td>
                 <td>
                   <div class="row">
-                    <Send to={`/deadlines/${d.id}/done`}><button type="submit">完成</button></Send>
+                    <Send to={`/deadlines/${d.id}/done`}><button type="submit">{say("完成")}</button></Send>
                     {d.kind === "form_5472" && !d.extended && (
-                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">已申請延期</button></Send>
+                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">{say("已申請延期")}</button></Send>
                     )}
                     {d.kind === "custom" && (
-                      <Send to={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">刪除</button></Send>
+                      <Send to={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">{say("刪除")}</button></Send>
                     )}
                   </div>
                 </td>
@@ -179,20 +180,19 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
         </table>
       </div>
 
-
       {done.length > 0 && (
         <>
-          <h2>已完成</h2>
+          <h2>{say("已完成")}</h2>
           <div class="tablewrap">
             <table class="cards">
-              <thead><tr><th>項目</th><th>到期日</th><th>完成日</th><th></th></tr></thead>
+              <thead><tr><th>{say("項目")}</th><th>{say("到期日")}</th><th>{say("完成日")}</th><th></th></tr></thead>
               <tbody>
                 {done.map((d) => (
                   <tr>
                     <td>{d.title}</td>
                     <td>{d.due_date}</td>
                     <td>{bizDate(d.done_at!)}</td>
-                    <td><Send to={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">改回未完成</button></Send></td>
+                    <td><Send to={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">{say("改回未完成##按鈕")}</button></Send></td>
                   </tr>
                 ))}
               </tbody>
@@ -200,8 +200,8 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
           </div>
         </>
       )}
-      <p class="small muted">到期前 {s.reminder_days} 天開始在總覽提醒，剩 {URGENT_DAYS} 天內或逾期會標成紅色。每月重複的事項只在最後 {URGENT_DAYS} 天提醒，逾期才標紅。辦完按「完成」，提醒就會消失。</p>
-      <p class="small muted">系統算出的日期只是提醒用（IRS 期限遇週末和華盛頓特區假日會順延），實際以 IRS 和懷俄明州政府公告為準。</p>
+      <p class="small muted">{say("到期前 {n} 天開始在總覽提醒，剩 {urgent} 天內或逾期會標成紅色。每月重複的事項只在最後 {urgent} 天提醒，逾期才標紅。辦完按「完成」，提醒就會消失。", { n: s.reminder_days, urgent: URGENT_DAYS })}</p>
+      <p class="small muted">{say("系統算出的日期只是提醒用（IRS 期限遇週末和華盛頓特區假日會順延），實際以 IRS 和懷俄明州政府公告為準。")}</p>
       </>
       )}
     </>
@@ -211,7 +211,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
 export const deadlinesRoutes = pageRoutes();
 
 deadlinesRoutes.get("/deadlines", async (c) =>
-  page(c, "提醒事項", <DeadlinesView {...await loadDeadlinesPage(c.env.DB, bizDate(), deadlineView(c.req.query("category")))} openNew={c.req.query("new") === "1"} />),
+  page(c, say("提醒事項"), <DeadlinesView {...await loadDeadlinesPage(c.env.DB, bizDate(), deadlineView(c.req.query("category")))} openNew={c.req.query("new") === "1"} />),
 );
 
 deadlinesRoutes.post("/deadlines", async (c) => {

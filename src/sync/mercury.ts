@@ -6,7 +6,9 @@
 import { classifyDeterministic, loadContext, type ClassifyContext } from "../classify/engine";
 import { sourceTxnsByExternalId, upsertSourceTxn, voidMissingSourceTxn, type SourceTxn, type Txn, type UpsertOpts, type UpsertResult } from "../ledger/write";
 import { conditionChecked, eventHappened, openAlerts } from "../alerts";
+import { kept, listOf, msg, said, type Message, type Value } from "../i18n";
 import { openPeriodSql } from "../ledger/periods";
+import { Failure, saidBy } from "../lib/errors";
 import { addDays, bizDate, fmtMoney, normalizeDay, nowIso } from "../lib/util";
 import { startAt, type MercuryEntry, type MercurySource, type Position, type SourceAccount, type TreasuryTxn } from "./mercury-source";
 import { eventOutcome, importAccounts, importReport, type AccountListing, type AccountTxns } from "./import";
@@ -32,11 +34,15 @@ const ledgerId = (mercuryId: string) => `mercury_${mercuryId}`;
 /** A Mercury 交易 as the ledger records it: in the ledger's account. */
 const ledgerTxn = (e: MercuryEntry, account: LedgerAccount): SourceTxn => ({ ...e.txn, account_id: account.id });
 
-/** What the ledger calls a Mercury account: a bank account by Mercury's name; the card and Treasury, which it does not name, here. */
-function accountName(a: SourceAccount, all: SourceAccount[]): string {
+/**
+ * What the ledger calls a Mercury account: a bank account by Mercury's name; the card and Treasury, which it does not
+ * name, here.
+ */
+function accountName(a: SourceAccount, all: SourceAccount[]): Value {
   if (a.type === "deposit") return a.name ?? "";
+  const name = a.type === "credit" ? msg("Mercury 信用卡") : "Mercury Treasury";
   const several = all.filter((b) => b.type === a.type).length > 1;
-  return `${a.type === "credit" ? "Mercury 信用卡" : "Mercury Treasury"}${several ? `（${a.id.slice(0, 4)}）` : ""}`;
+  return several ? msg("{name}（{note}）", { name, note: a.id.slice(0, 4) }) : name;
 }
 
 export interface SyncStats extends SourceStats {
@@ -47,11 +53,11 @@ export interface SyncStats extends SourceStats {
  * The bad_source_date 警示's message: the 交易 by its account's name, payee, amount and the date as Mercury gave it.
  * Not Mercury's id, which the 警示 keeps as its ref: the AI 指令 reads the message (docs/usage.md, What is sent to the AI).
  */
-async function badDateMessage(db: D1Database, t: SourceTxn): Promise<string> {
+async function badDateMessage(db: D1Database, t: SourceTxn): Promise<Message> {
   const account = await db.prepare("SELECT name FROM money_accounts WHERE id = ?").bind(t.account_id).first<string>("name");
   // A Treasury 交易's payee is the account's name: said once
-  const which = [...new Set([account, t.payee_raw])].filter(Boolean).join("，");
-  return `Mercury 交易的日期「${t.date}」看不懂，沒有寫入：${which}，${fmtMoney(t.amount_cents)}。需要調整同步程式。`;
+  const which: Value[] = [...(account ? [kept(account)] : []), ...(t.payee_raw && t.payee_raw !== (account && said(account)) ? [t.payee_raw] : [])];
+  return msg("Mercury 交易的日期「{date}」看不懂，沒有寫入：{txn}。需要調整同步程式。", { date: t.date, txn: listOf([...which, fmtMoney(t.amount_cents)]) });
 }
 
 /**
@@ -85,11 +91,10 @@ export async function recordMercuryTxn(
  * not add up with the balances around it. It ends only when a later run reads that 交易 again and it agrees; a 交易
  * a run did not read (a daily run stops at the first page that changes nothing) keeps its 警示.
  */
-function treasuryAmountMessage(m: TreasuryTxn | null): string | null {
-  return m
-    ? `Treasury 交易 ${m.canonicalDay} ${m.type} ${m.amount} 的金額和前後餘額的差對不上（變動後餘額 ${m.balance}）。帳上餘額可能會和 Mercury 不一致，需要調整同步程式的對應方式。`
-    : null;
-}
+const treasuryAmountMessage = (m: TreasuryTxn | null): Message | null =>
+  m && msg("Treasury 交易 {date} {type} {amount} 的金額和前後餘額的差對不上（變動後餘額 {balance}）。帳上餘額可能會和 Mercury 不一致，需要調整同步程式的對應方式。", {
+    date: m.canonicalDay, type: m.type, amount: m.amount, balance: m.balance,
+  });
 
 /** How many days after its last balance an account whose kind Mercury gives no list of is taken for gone (停用); a failure until then */
 const NOT_LISTED_DAYS = 7;
@@ -118,10 +123,23 @@ export async function syncMercury(db: D1Database, mercury: MercurySource, today 
   const imported = await importAccounts<MercuryEntry, Position>(db, "mercury", [
     ...toRead.map((a) => {
       const name = accountName(a, toRead);
-      return { what: ` ${name || "銀行帳戶"} 的交易`, closed: a.closed, open: async () => mercuryListing(db, mercury, a, name, run) };
+      return {
+        unread: (error: Value) => msg("讀 {account} 的交易時，{error}", { account: name || msg("銀行帳戶"), error }),
+        closed: a.closed,
+        open: async () => mercuryListing(db, mercury, a, name, run),
+      };
     }),
-    ...missing.map((b) => ({ what: ` ${b.name} `, open: async () => { throw new Error("Mercury 沒有列出這種帳戶"); } })),
-  ], { today, budget, askedAt, notRead: notRead.map((b) => ({ what: ` ${b.name} 的交易`, txns: mercuryTxns(db, mercury, b, run) })) });
+    ...missing.map((b) => ({
+      unread: (error: Value) => msg("讀 {account} 時，{error}", { account: kept(b.name), error }),
+      open: async () => { throw new Failure("Mercury 沒有列出這種帳戶"); },
+    })),
+  ], {
+    today, budget, askedAt,
+    notRead: notRead.map((b) => ({
+      unread: (error: Value) => msg("讀 {account} 的交易時，{error}", { account: kept(b.name), error }),
+      txns: mercuryTxns(db, mercury, b, run),
+    })),
+  });
   await conditionChecked(db, "treasury_amount_check", run.amountChecks);
   return importReport(imported, { ...imported.stats, voided_missing: run.voidedMissing });
 }
@@ -133,7 +151,7 @@ interface MercuryRun {
   /** Pending 交易 Mercury no longer has, voided */
   voidedMissing: number;
   /** Each Treasury 交易 whose amount the run checked: a 警示 message if it does not add up, null if it does */
-  amountChecks: Map<string, string | null>;
+  amountChecks: Map<string, Message | null>;
 }
 
 /** The 交易 of a Mercury account, as the import records them. */
@@ -152,7 +170,7 @@ function mercuryTxns(db: D1Database, mercury: MercurySource, account: LedgerAcco
 }
 
 /** A Mercury account's listing, as the import reads it. */
-function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount, name: string, run: MercuryRun): AccountListing<MercuryEntry, Position> {
+function mercuryListing(db: D1Database, mercury: MercurySource, a: SourceAccount, name: Value, run: MercuryRun): AccountListing<MercuryEntry, Position> {
   const account: LedgerAccount = { id: ledgerId(a.id), subtype: a.type };
   return {
     ...mercuryTxns(db, mercury, account, run),
@@ -191,8 +209,8 @@ async function* unlistedTxns(db: D1Database, mercury: MercurySource, accountId: 
       e = await mercury.txn(p.external_id!);
     } catch (cause) {
       // Named by what the owner knows of it, not by Mercury's id: the 警示 reaches the AI 指令
-      const which = [p.payee_raw, fmtMoney(p.amount_cents), p.txn_date].filter(Boolean).join("，");
-      throw new Error(`${p.status === "pending" ? "處理中" : "Mercury 改過"}的一筆（${which}）讀不到：${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+      const txn = listOf([p.payee_raw, fmtMoney(p.amount_cents), p.txn_date].filter((x) => x !== null));
+      throw new Failure(msg(p.status === "pending" ? "處理中的一筆（{txn}）讀不到：{error}" : "Mercury 改過的一筆（{txn}）讀不到：{error}", { txn, error: saidBy(cause) }), { cause });
     }
     if (e) yield e;
     else if (p.status === "pending" && (await voidMissingSourceTxn(db, p.id))) voided();

@@ -12,6 +12,7 @@ import { claudeCommandAgent } from "./command/claude";
 import { openAiCommandAgent } from "./command/openai";
 import type { CommandAgent } from "./command/run";
 import type { Env } from "./env";
+import { msg } from "./i18n";
 import { LedgerError } from "./lib/errors";
 import { getSettings } from "./settings";
 import { usesSandbox } from "./sync/mercury-source";
@@ -42,9 +43,9 @@ const COMMAND_AGENTS = {
 const commandAgent =
   (env: Env): CommandAgent =>
   async (t) => {
-    if (!isProvider(t.provider)) throw new LedgerError(`這個對話用的 AI（${t.provider}）已經不能用了，請開新對話`);
+    if (!isProvider(t.provider)) throw new LedgerError(msg("這個對話用的 AI（{name}）已經不能用了，請開新對話", { name: t.provider }));
     const ai = PRIMARY_AIS[t.provider];
-    if (!env[ai.key]) throw new LedgerError(`沒有設定 ${ai.key}：這個對話用 ${ai.name}，對話開始後不會換 AI；要換就在設定頁改主要 AI，再開新對話`);
+    if (!env[ai.key]) throw new LedgerError(msg("沒有設定 {key}：這個對話用 {name}，對話開始後不會換 AI；要換就在設定頁改主要 AI，再開新對話", { key: ai.key, name: ai.name }));
     return COMMAND_AGENTS[t.provider](env)(t);
   };
 

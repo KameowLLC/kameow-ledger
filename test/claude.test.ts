@@ -101,7 +101,7 @@ describe("one Claude call module behind the two adapters", () => {
     const cases: [number, unknown, RegExp][] = [
       [401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key: test-anth***" } }, /^Claude 回應 HTTP 401（authentication_error）$/],
       // A code of its own says more than the kind: which limit was reached
-      [400, { type: "error", error: { type: "billing_error", message: "Example words", details: { error_code: "enforced_spend_limit_reached" } } }, /^Claude 回應 HTTP 400（billing_error，enforced_spend_limit_reached）$/],
+      [400, { type: "error", error: { type: "billing_error", message: "Example words", details: { error_code: "enforced_spend_limit_reached" } } }, /^Claude 回應 HTTP 400（billing_error、enforced_spend_limit_reached）$/],
       // A gateway's own page, and a kind that is not a code: the status alone
       [400, "<html>Example words</html>", /^Claude 回應 HTTP 400$/],
       [400, { error: { type: "Example words, not a code", message: "Example words" } }, /^Claude 回應 HTTP 400$/],

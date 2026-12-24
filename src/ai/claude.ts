@@ -9,7 +9,7 @@ import { aiFailed, httpFailed, missingKey, modelIn, type Ask, type AskAi, type P
 
 /** Claude as 設定 offers it for the primary AI (分類, the AI 指令: ADR 0002, ADR 0008). */
 export const CLAUDE: PrimaryAi = {
-  label: "Claude（Anthropic）",
+  label: "Claude (Anthropic)",
   name: "Claude",
   key: "ANTHROPIC_API_KEY",
   model: { variable: "AI_MODEL", default: "claude-opus-5-5" },

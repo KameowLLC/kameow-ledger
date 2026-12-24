@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ACTION_LABEL, CHANGED_SQL, asReadChange, auditEntry, auditHistory, changeLines, commitChange, guardedChange, label, recordAudit } from "../src/lib/audit";
+import { CHANGED_SQL, actionInWords, asReadChange, auditEntry, auditHistory, changeLines, commitChange, guardedChange, recordAudit } from "../src/lib/audit";
 import type { Category } from "../src/categories";
 import { addCustomDeadline } from "../src/deadlines";
 import { upsertSourceTxn } from "../src/ledger/write";
@@ -26,10 +26,12 @@ describe("操作紀錄", () => {
     expect(h.map((r) => [r.actor, r.action, r.after_json])).toEqual([["system", "deactivate", null], ["user", "create", '{"gl_code":"500"}']]);
   });
 
-  it("顯示名稱：認得的換成中文，舊紀錄裡不認得的照原樣", () => {
-    expect(label(ACTION_LABEL, "reclassify")).toBe("請 AI 重新分類");
-    expect(label(ACTION_LABEL, "something_old")).toBe("something_old");
-    expect(label(ACTION_LABEL, null)).toBe("");
+  it("says what was done, and to what where the page is not the thing's own; an action of an old entry it does not know as it is", () => {
+    expect(actionInWords("reclassify")).toBe("請 AI 重新分類");
+    expect(actionInWords("update", "rule")).toBe("修改規則");
+    // These say what they were done with already; the system is no thing to name
+    expect([actionInWords("receipt_add", "transaction"), actionInWords("sync", "system")]).toEqual(["上傳收據", "按下立刻同步"]);
+    expect(actionInWords("something_old")).toBe("something_old");
   });
 
   it("a field outside its entity's vocabulary does not compile", () => {
@@ -180,7 +182,7 @@ describe("a guarded, audited change", () => {
   it("never deletes a 交易: it does not compile, and it throws", () => {
     // @ts-expect-error a 交易's change is an UPDATE
     const del = () => guardedChange(db(), { entity: "transaction", id: "t1", guard: "1", set: null, audit: { actor: "system", action: "void" } });
-    expect(del).toThrow("a 交易 is never deleted");
+    expect(del).toThrow("a transaction never is");
   });
 });
 
@@ -205,7 +207,7 @@ describe("a change to a row as it was read, and its one answer", () => {
     expect(rename(row, row.name).statements).toEqual([]);
     expect(await commitChange(db(), rename(row, row.name))).toBe("nothing_to_change");
     const sort = await sortOf6100();
-    await expect(commitChange(db(), rename(row, row.name), { commitWith: [follow()] })).rejects.toMatchObject({ status: 409, message: "會計科目已經是這樣了，沒有變更" });
+    await expect(commitChange(db(), rename(row, row.name), { commitWith: [follow()] })).rejects.toMatchObject({ status: 409, message: "這個會計科目已經是這樣了，沒有變更" });
     expect([await entries(), await sortOf6100()]).toEqual([[], sort]);
   });
 

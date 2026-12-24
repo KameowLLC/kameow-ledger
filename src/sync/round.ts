@@ -2,6 +2,7 @@
 // round has, the write budget they share, and what the round did, summed over them. The background sync's progress
 // and 上次同步 on 總覽 and in the status mail read this result and do not know how many sources there are.
 import type { Env } from "../env";
+import { listOf, msg, type Message } from "../i18n";
 import { JOBS, runJob, type JobResult, type JobStats } from "../job-runs";
 
 /**
@@ -43,7 +44,7 @@ export interface RoundResult {
   /** Some source has more to read */
   more: boolean;
   /** Each source that failed, as 「Stripe 同步失敗：…」, joined; null when none did */
-  error: string | null;
+  error: Message | null;
 }
 
 /**
@@ -52,12 +53,12 @@ export interface RoundResult {
  */
 export async function syncRound(db: D1Database, sources: RoundSource[]): Promise<RoundResult> {
   const r: RoundResult = { runs: {}, inserted: 0, updated: 0, accounts: 0, pending_accounts: 0, more: false, error: null };
-  const failed: string[] = [];
+  const failed: Message[] = [];
   for (const s of sources as AnySource[]) {
     const left = Math.max(0, MAX_WRITES_PER_RUN - r.inserted - r.updated);
     const res = await runJob(db, s.job, () => s.run(left));
     (r.runs as Record<SourceJob, JobResult<SourceJob>>)[s.job] = res;
-    if (!res.ok) failed.push(`${JOBS[s.job].label}失敗：${res.error ?? ""}`);
+    if (!res.ok) failed.push(msg("{what}失敗：{error}", { what: JOBS[s.job].label, error: res.error ?? "" }));
     const st = res.stats;
     if (!st) continue;
     r.inserted += st.inserted;
@@ -66,6 +67,6 @@ export async function syncRound(db: D1Database, sources: RoundSource[]): Promise
     r.pending_accounts += st.pending_accounts;
     r.more ||= st.more;
   }
-  r.error = failed.length ? failed.join("；") : null;
+  r.error = failed.length ? listOf(failed, "；") : null;
   return r;
 }

@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { alertOpen, eventHappened } from "../src/alerts";
 import { editOf, getCategory, updateCategory } from "../src/categories";
 import { getProposal } from "../src/command/proposals";
-import { addCustomDeadline, getDeadline, setDeadlineCategory } from "../src/deadlines";
+import { addCustomDeadline, checkDeadlines, getDeadline, setDeadlineCategory } from "../src/deadlines";
+import { inLang, type Lang } from "../src/i18n";
 import { reviewTxn } from "../src/ledger/review";
 import { createManualTxn, getTxn, updateTxnByUser, updateTxnNote, upsertSourceTxn, type SourceTxn } from "../src/ledger/write";
 import { NO_CONDITIONS } from "../src/rule-conditions";
@@ -158,15 +159,15 @@ describe("a 提案 card left open", () => {
   });
 });
 
-describe("a page left open", () => {
-  /** `page`'s form to `action`, drawn before `meanwhile` and sent after it. */
-  async function sentLate(page: string, action: string, meanwhile: () => Promise<unknown>, over: Record<string, string> = {}) {
-    const open = await fieldsOf(await html(page), action);
-    await meanwhile();
-    const res = await post(action, { ...open, ...over });
-    return [res.status, await res.text()];
-  }
+/** `page`'s form to `action`, drawn before `meanwhile` and sent after it. */
+async function sentLate(page: string, action: string, meanwhile: () => Promise<unknown>, over: Record<string, string> = {}) {
+  const open = await fieldsOf(await html(page), action);
+  await meanwhile();
+  const res = await post(action, { ...open, ...over });
+  return [res.status, await res.text()];
+}
 
+describe("a page left open", () => {
   it("a 待確認 card, the 交易 page and the 交易 list do not confirm an amount they never showed", async () => {
     const { id, sync } = await waiting();
     const says = (was: string, now: string) => [409, `這筆交易剛剛有變動（金額：${was} → ${now}）${RELOAD}`];
@@ -313,6 +314,65 @@ describe("a page left open", () => {
     const sent = await sentLate(`/transactions/${id}`, `/transactions/${id}/edit`, () => updateTxnNote(db(), id, "三月的月費"));
     expect(sent).toEqual([409, `這筆交易剛剛有變動（備註：月費 → 三月的月費）${RELOAD}`]);
     expect((await txn(id)).note).toBe("三月的月費");
+  });
+});
+
+describe("a page left open while the owner switched the language", () => {
+  const speak = (language: Lang) => saveSettings(db(), { language }, { today: TODAY });
+  const stored6120 = () => one("SELECT name, description, irs_ref, sort_order FROM categories WHERE code = '6120'");
+
+  describe.each<[Lang, Lang]>([["zh-Hant", "en"], ["en", "zh-Hant"]])("from %s to %s: nothing it shows has changed", (from, to) => {
+    beforeEach(() => speak(from));
+
+    it("會計科目: saved, and the texts left alone stay the program's, to read in either", async () => {
+      const before = await stored6120();
+      expect(await sentLate("/categories", "/categories/6120", () => speak(to), { sort_order: "311" })).toEqual([303, ""]);
+      expect(await stored6120()).toEqual({ ...before, sort_order: 311 });
+    });
+
+    it("會計科目: the name it has in the other language is a new name, given on the page or by a 提案", async () => {
+      const [name, description] = await inLang(to, async () => { const c = (await getCategory(db(), "6120"))!; return [c.name, c.description]; });
+      const both = () => Promise.all([from, to].map((l) => inLang(l, async () => { const c = (await getCategory(db(), "6120"))!; return [c.name, c.description]; })));
+      const [card] = await inLang(from, () => cardsOf(["propose_coa_edit", { code: "6120", name }]));
+      expect(await card()).toEqual([200, ""]);
+      expect((await both()).map((c) => c[0])).toEqual([name, name]);
+      expect(await sentLate("/categories", "/categories/6120", async () => {}, { description })).toEqual([303, ""]);
+      expect(await both()).toEqual([[name, description], [name, description]]);
+    });
+
+    it("設定: saved, in the language it was switched to", async () => {
+      expect(await sentLate("/settings", "/settings", () => speak(to), { reminder_days: "45" })).toEqual([303, ""]);
+      expect(await getSettings(db())).toMatchObject({ reminder_days: 45, language: to });
+    });
+
+    it("警示: 已處理", async () => {
+      const { id, sync } = await waiting();
+      await reviewTxn(db(), id);
+      await sync({ amount_cents: -2500 });
+      const alert = (await one<{ id: string }>("SELECT id FROM alerts WHERE kind = 'amount_changed'"))!.id;
+      expect(await sentLate("/", `/alerts/${alert}/resolve`, () => speak(to))).toEqual([200, ""]);
+      expect(await alertOpen(db(), "amount_changed", id)).toBe(false);
+    });
+
+    it("AI 指令: the 會計科目 and the 提醒事項 cards", async () => {
+      await setSetting(db(), "formation_date", "2025-01-15");
+      await inLang(from, () => checkDeadlines(db(), TODAY));
+      const { id } = (await one<{ id: string }>("SELECT id FROM deadlines WHERE kind = 'form_5472' AND done_at IS NULL ORDER BY due_date"))!;
+      const before = await stored6120();
+      const [coa, reminder] = await inLang(from, () => cardsOf(["propose_coa_edit", { code: "6120", sort_order: 311 }], ["propose_reminder_change", { id, action: "extend" }]));
+      await speak(to);
+      expect([await coa(), await reminder()]).toEqual([[200, ""], [200, ""]]);
+      expect(await stored6120()).toEqual({ ...before, sort_order: 311 });
+    });
+  });
+
+  it("what did change is said in the language of now, whatever it was drawn in", async () => {
+    const c = (await getCategory(db(), "6120"))!;
+    const sent = await sentLate("/categories", "/categories/6120", async () => {
+      await updateCategory(db(), "6120", { ...editOf(c), name: "Client meals" });
+      await speak("en");
+    });
+    expect(sent).toEqual([409, "This category changed a moment ago (Name: Business meals → Client meals), so nothing was saved. Reload the page and look again"]);
   });
 });
 

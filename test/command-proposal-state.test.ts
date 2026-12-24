@@ -34,52 +34,51 @@ const GITHUB: RuleInput = { ...NO_CONDITIONS, priority: 100, payee_type: "equals
 
 /**
  * A 提案 that can be made, and what makes it so already: the tool and its input, the card's fields as the owner sends
- * them, the words of "already so", and how the stale card's refusal names the thing.
+ * them, and the words of "already so".
  */
 interface Row {
   kind: string;
   make: () => Promise<{ tool: string; input: Record<string, unknown>; form: Record<string, string>; already: () => Promise<unknown> }>;
   words: string;
-  subject: string;
 }
 const ROWS: Row[] = [
-  { kind: "reminder_complete", words: "已經完成了", subject: "", make: async () => {
+  { kind: "reminder_complete", words: "已經完成了", make: async () => {
     const id = await reminder();
     return { tool: "propose_reminder_change", input: { id, action: "complete" }, form: {}, already: () => completeDeadline(db(), id, TODAY) };
   } },
-  { kind: "reminder_category", words: "已經是「報稅」了", subject: "", make: async () => {
+  { kind: "reminder_category", words: "已經是「報稅」了", make: async () => {
     const id = await reminder();
     return { tool: "propose_reminder_change", input: { id, action: "category", category: "tax" }, form: { category: "tax" }, already: () => setDeadlineCategory(db(), id, "tax") };
   } },
-  { kind: "coa_edit", words: "已經是這樣了", subject: "會計科目", make: async () => {
+  { kind: "coa_edit", words: "這個會計科目已經是這樣了", make: async () => {
     const c = (await getCategory(db(), "6120"))!;
     const form = { name: "客戶餐費", description: c.description, irs_ref: c.irs_ref ?? "", sort_order: String(c.sort_order), active: "1", always_review: c.always_review ? "1" : "" };
     return { tool: "propose_coa_edit", input: { code: "6120", name: "客戶餐費" }, form, already: () => updateCategory(db(), "6120", { ...editOf(c), name: "客戶餐費" }) };
   } },
-  { kind: "rule_edit", words: "已經是這樣了", subject: "規則", make: async () => {
+  { kind: "rule_edit", words: "這條規則已經是這樣了", make: async () => {
     const id = await saveRule(db(), GITHUB);
     return { tool: "propose_rule_edit", input: { id, category_code: "6210" }, form: ruleForm({ ...GITHUB, category_code: "6210" }), already: () => saveRule(db(), { ...GITHUB, category_code: "6210" }, id) };
   } },
-  { kind: "rule_disable", words: "已經停用了", subject: "規則", make: async () => {
+  { kind: "rule_disable", words: "這條規則已經停用了", make: async () => {
     const id = await saveRule(db(), GITHUB);
     return { tool: "propose_rule_switch", input: { id, active: false }, form: {}, already: () => setRuleActive(db(), id, false) };
   } },
-  { kind: "rule_gl", words: "已經是這樣了", subject: "GL code 對照", make: async () => {
+  { kind: "rule_gl", words: "GL code 對照已經是這樣了", make: async () => {
     await upsertSourceTxn(db(), src({ payee_raw: "Example Office Store", raw_json: JSON.stringify({ kind: "outgoingPayment", generalLedgerCodeName: "500 - Office" }) }));
     return { tool: "propose_gl_mapping", input: { gl_code: "500 - Office", category_code: "6060" }, form: { category_code: "6060" }, already: () => mapGlCode(db(), "500 - Office", "6060") };
   } },
-  { kind: "txn_confirm", words: "這筆交易已經確認過了（分類 6200）", subject: "", make: async () => {
+  { kind: "txn_confirm", words: "這筆交易已經確認過了（分類 6200）", make: async () => {
     const t = await waiting();
     return { tool: "propose_txn_change", input: { txn_id: t.id, action: "confirm" }, form: { category_code: "6200" }, already: () => confirmTxn(db(), t.id) };
   } },
-  { kind: "txn_edit", words: "備註已經是這樣了", subject: "", make: async () => {
+  { kind: "txn_edit", words: "備註已經是這樣了", make: async () => {
     const t = await waiting();
     return { tool: "propose_txn_change", input: { txn_id: t.id, action: "edit", note: "年費" }, form: { note: "年費" }, already: () => updateTxnNote(db(), t.id, "年費") };
   } },
 ];
 
 describe("a 提案 that is so already: one answer, three reactions", () => {
-  it.each(ROWS)("$kind: the tool refuses it, its card says so, and a stale card is refused", async ({ kind, make, words, subject }) => {
+  it.each(ROWS)("$kind: the tool refuses it, its card says so, and a stale card is refused", async ({ kind, make, words }) => {
     const { tool, input, form, already } = await make();
     const { conversationId, p } = await proposed([tool, input]);
     expect(p.kind).toBe(kind);
@@ -87,7 +86,7 @@ describe("a 提案 that is so already: one answer, three reactions", () => {
     expect(await call(commandTools(db(), { today: TODAY }).tools, tool, input)).toEqual({ error: words });
     expect(await html(`/command/${conversationId}`)).toContain(`${words}，確認不會有變更`);
     const res = await post(`/command/proposals/${p.id}/confirm`, form);
-    expect([res.status, await res.text()]).toEqual([409, `${subject}${words}，沒有變更`]);
+    expect([res.status, await res.text()]).toEqual([409, `${words}，沒有變更`]);
     expect((await getProposal(db(), p.id))!.status).toBe("open");
   });
 });

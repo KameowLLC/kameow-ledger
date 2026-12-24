@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { loadContext } from "../src/classify/engine";
+import { msg, said, say, type Message } from "../src/i18n";
 import { runSync } from "../src/jobs";
 import { PartialFailure, runJob } from "../src/job-runs";
 import { closeBoard } from "../src/ledger/periods";
@@ -65,7 +66,8 @@ describe("餘額核對 compares an account once its 交易 are read up to the ba
     await runSync(env, { mercury: m, ai: noAi });
     expect(await balances()).toEqual({ mercury_A1: "unread" });
     const r = await runSync(env, { mercury: failing(m, "A1"), ai: noAi });
-    expect(r.round).toMatchObject({ accounts: 1, pending_accounts: 1, more: true, error: "Mercury 同步失敗：讀 Example A1 的交易時，Mercury API 回應 500" });
+    expect(r.round).toMatchObject({ accounts: 1, pending_accounts: 1, more: true });
+    expect(say(r.round.error!)).toBe("Mercury 同步失敗：讀 Example A1 的交易時，Mercury API 回應 500");
     expect(await mismatches()).toBe(0);
     expect(await count("daily_balances")).toBe(0);
     await runSync(env, { mercury: m, ai: noAi });
@@ -129,7 +131,7 @@ describe("the source's balances were not read this round", () => {
   });
 });
 
-const gone = async () => (await db().prepare("SELECT ref, message FROM alerts WHERE kind = 'account_gone' AND resolved_at IS NULL ORDER BY ref").all<{ ref: string; message: string }>()).results;
+const gone = async () => (await db().prepare("SELECT ref, message FROM alerts WHERE kind = 'account_gone' AND resolved_at IS NULL ORDER BY ref").all<{ ref: string; message: string }>()).results.map((a) => ({ ...a, message: said(a.message) }));
 const active = async () => Object.fromEntries((await db().prepare("SELECT id, active FROM money_accounts WHERE kind = 'bank' ORDER BY id").all<{ id: string; active: number }>()).results.map((a) => [a.id, a.active]));
 
 describe("an account its source no longer lists", () => {
@@ -292,7 +294,7 @@ describe("an account closed at Mercury", () => {
     await runSync(env, { mercury: m(acct("A2", 0)), ai: noAi });
     await runSync(env, { mercury: m(closed("A2")), ai: noAi });
     const r = await runSync(env, { mercury: { ...m(closed("A2")), txn: async () => { throw new Error("Mercury API 回應 500"); } }, ai: noAi });
-    expect(r.round.error).toBe(`Mercury 同步失敗：讀 Example A2 的交易時，處理中的一筆（Example Hosting，-$1.00，${bizDate(waiting.createdAt)}）讀不到：Mercury API 回應 500`);
+    expect(say(r.round.error!)).toBe(`Mercury 同步失敗：讀 Example A2 的交易時，處理中的一筆（Example Hosting、-$1.00、${bizDate(waiting.createdAt)}）讀不到：Mercury API 回應 500`);
     expect(await active()).toEqual({ mercury_A1: 1, mercury_A2: 0 });
   });
 
@@ -322,9 +324,10 @@ describe("Mercury gave no list of a kind of account (404), or an empty one", () 
   it("is a failure while the ledger has one in use, which is named and stays so; the others are read", async () => {
     await runSync(env, { mercury: memoryMercury(all), ai: noAi });
     const r = await runSync(env, { mercury: memoryMercury({ accounts: all.accounts, credit: all.credit }), ai: noAi });
-    expect(r.sync).toMatchObject({ ok: false, error: "讀 Mercury Treasury 時，Mercury 沒有列出這種帳戶", stats: { accounts: 2 } });
+    expect(r.sync).toMatchObject({ ok: false, stats: { accounts: 2 } });
+    expect(say(r.sync.error as Message)).toBe("讀 Mercury Treasury 時，Mercury 沒有列出這種帳戶");
     const banks = await runSync(env, { mercury: memoryMercury({ accounts: [], credit: all.credit, treasury: all.treasury }), ai: noAi });
-    expect(banks.sync.error).toBe("讀 Example A1 時，Mercury 沒有列出這種帳戶");
+    expect(say(banks.sync.error as Message)).toBe("讀 Example A1 時，Mercury 沒有列出這種帳戶");
     expect([await active(), await gone()]).toEqual([{ mercury_A1: 1, mercury_C1: 1, mercury_T1: 1 }, []]);
   });
 
@@ -489,7 +492,8 @@ describe("one account that cannot be read does not stop the others, and what was
     const m = memoryMercury({ accounts: [acct("A1", 0), acct("A2", -1)], txns: [mtx("b1", { accountId: "A2" })] });
     const r = await runSync(env, { mercury: failing(m, "A1"), ai: noAi });
     expect(await count("transactions WHERE external_id = 'b1'")).toBe(1);
-    expect(r.sync).toMatchObject({ ok: false, error: "讀 Example A1 的交易時，Mercury API 回應 500", stats: { accounts: 2, inserted: 1, pending_accounts: 1 } });
+    expect(r.sync).toMatchObject({ ok: false, stats: { accounts: 2, inserted: 1, pending_accounts: 1 } });
+    expect(say(r.sync.error as Message)).toBe("讀 Example A1 的交易時，Mercury API 回應 500");
     expect(r.round).toMatchObject({ inserted: 1, accounts: 2, pending_accounts: 1 });
     expect(await balances()).toEqual({ mercury_A1: "unread", mercury_A2: "matched" });
   });
@@ -516,11 +520,11 @@ describe("one account that cannot be read does not stop the others, and what was
   });
 
   it("a job that fails in part is a failure on 紀錄, with what it did", async () => {
-    const r = await runJob(db(), "transfer_pairing", async () => { throw new PartialFailure("第二步失敗", { paired: 2, unmatched: 0 }); });
-    expect(r).toEqual({ ok: false, error: "第二步失敗", stats: { paired: 2, unmatched: 0 } });
-    expect(await one("SELECT status, error, stats_json FROM sync_runs")).toEqual({ status: "failed", error: "第二步失敗", stats_json: '{"paired":2,"unmatched":0}' });
+    const r = await runJob(db(), "transfer_pairing", async () => { throw new PartialFailure("匯出檔是空的", { paired: 2, unmatched: 0 }); });
+    expect(r).toEqual({ ok: false, error: msg("匯出檔是空的"), stats: { paired: 2, unmatched: 0 } });
+    expect(await one("SELECT status, error, stats_json FROM sync_runs")).toEqual({ status: "failed", error: "匯出檔是空的", stats_json: '{"paired":2,"unmatched":0}' });
     const page = await html("/activity?tab=jobs");
-    expect(page).toContain("第二步失敗");
+    expect(page).toContain("匯出檔是空的");
     expect(page).toContain("配對 2");
   });
 
@@ -528,11 +532,12 @@ describe("one account that cannot be read does not stop the others, and what was
     const budgets: number[] = [];
     const did = { accounts: 2, seen: 40, inserted: 40, updated: 0, blocked: 0, more: true, pending_accounts: 1 };
     const r = await syncRound(db(), [
-      { job: "stripe_sync", run: async () => { throw new PartialFailure("讀 Stripe 帳戶「Example B」時，Stripe API 回應 401", did); } },
+      { job: "stripe_sync", run: async () => { throw new PartialFailure(msg("讀 Stripe 帳戶「{account}」時，{error}", { account: "Example B", error: "Stripe API 回應 401" }), did); } },
       { job: "mercury_sync", run: async (budget) => (budgets.push(budget), { ...did, inserted: 1, more: false, pending_accounts: 0, voided_missing: 0 }) },
     ]);
     expect(budgets).toEqual([MAX_WRITES_PER_RUN - 40]);
-    expect(r).toMatchObject({ inserted: 41, accounts: 4, pending_accounts: 1, more: true, error: expect.stringContaining("Example B") });
+    expect(r).toMatchObject({ inserted: 41, accounts: 4, pending_accounts: 1, more: true });
+    expect(say(r.error!)).toBe("Stripe 同步失敗：讀 Stripe 帳戶「Example B」時，Stripe API 回應 401");
   });
 });
 

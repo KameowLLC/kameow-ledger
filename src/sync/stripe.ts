@@ -5,6 +5,7 @@
 // 餘額核對 compares, and recording each 交易 (recordStripeTxn, through src/ledger/write.ts), which the webhook does too.
 import { conditionChecked, conditionEnded, conditionHolds, eventHappened } from "../alerts";
 import { classifyDeterministic, loadContext, type ClassifyContext } from "../classify/engine";
+import { listOf, msg, type Message } from "../i18n";
 import { lockedPeriods } from "../ledger/periods";
 import { sourceTxnsByExternalId, upsertSourceTxn, type SourceTxn, type Txn, type UpsertOpts, type UpsertResult } from "../ledger/write";
 import { bizDate, fmtMoney, nowIso } from "../lib/util";
@@ -42,8 +43,9 @@ export async function recordStripeTxn(db: D1Database, t: SourceTxn, existing: Tx
   if (r.becamePosted) await classifyDeterministic(db, r.id, ctx);
   if (r.outcome === "inserted" && carriesSalesTax(t)) {
     const f = stripeFacts(t.raw_json);
-    await eventHappened(db, "stripe_sales_tax", r.id,
-      `Stripe 收款 ${t.date} ${fmtMoney(t.amount_cents)}（${t.description ?? "沒有商品"}）含銷售稅 ${fmtMoney(f.amountTax)}：沒有套用規則，也不送 AI，留在待分類等你決定怎麼記。`);
+    await eventHappened(db, "stripe_sales_tax", r.id, msg("Stripe 收款 {date} {amount}（{products}）含銷售稅 {tax}：沒有套用規則，也不送 AI，留在待分類等你決定怎麼記。", {
+      date: t.date, amount: fmtMoney(t.amount_cents), products: t.description ?? msg("沒有商品"), tax: fmtMoney(f.amountTax),
+    }));
   }
   return r;
 }
@@ -122,9 +124,9 @@ export async function syncStripe(db: D1Database, raw: string | undefined, connec
   await conditionEnded(db, "stripe_config", null);
 
   /** Each account read: the stripe_currency 警示's message, or null when it holds US dollars only */
-  const currency = new Map<string, string | null>();
+  const currency = new Map<string, Message | null>();
   const imported = await importAccounts(db, "stripe", accounts.map((config) => ({
-    what: ` Stripe 帳戶「${config.name}」`,
+    unread: (error) => msg("讀 Stripe 帳戶「{account}」時，{error}", { account: config.name, error }),
     open: () => stripeListing(db, connect(config), config, opts.pageSize ?? STRIPE_PAGE, currency),
   })), { today: opts.today ?? bizDate(), budget: opts.budget ?? MAX_WRITES_PER_RUN, askedAt: nowIso() });
   await conditionChecked(db, "stripe_currency", currency);
@@ -137,7 +139,7 @@ export async function syncStripe(db: D1Database, raw: string | undefined, connec
  * subtype and source 'stripe', opened on the day Stripe created it, in Wyoming time. The balance 餘額核對 compares is its
  * USD balance; one in another currency goes to `currency`.
  */
-async function stripeListing(db: D1Database, source: StripeSource, config: StripeAccountConfig, pageSize: number, currency: Map<string, string | null>): Promise<AccountListing<StripeBalanceTxnRecord, StripePosition>> {
+async function stripeListing(db: D1Database, source: StripeSource, config: StripeAccountConfig, pageSize: number, currency: Map<string, Message | null>): Promise<AccountListing<StripeBalanceTxnRecord, StripePosition>> {
   const askedAt = nowIso();
   const info = await source.account();
   const balance = await source.balance();
@@ -145,7 +147,7 @@ async function stripeListing(db: D1Database, source: StripeSource, config: Strip
   currency.set(
     id,
     balance.otherCurrencies.length
-      ? `Stripe 帳戶「${config.name}」有美元以外的餘額（${balance.otherCurrencies.join("、")}）。帳上只記美元，餘額核對只比美元的部分；這些款項要另外處理。`
+      ? msg("Stripe 帳戶「{account}」有美元以外的餘額（{currencies}）。帳上只記美元，餘額核對只比美元的部分；這些款項要另外處理。", { account: config.name, currencies: listOf(balance.otherCurrencies) })
       : null,
   );
   return {

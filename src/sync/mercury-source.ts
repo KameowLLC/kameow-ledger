@@ -16,7 +16,9 @@
 // - A Treasury 交易's amount: assumed positive when the balance grows. Each Treasury 交易 carries the balance after it,
 //   so every page is checked; a mismatch is reported to the sync, which raises a 警示.
 import type { Env } from "../env";
+import { listOf, msg } from "../i18n";
 import type { SourceTxn } from "../ledger/write";
+import { Failure } from "../lib/errors";
 import { addDays, bizDate, fmtMoney, normalizeDay, toCents } from "../lib/util";
 
 export const MERCURY_API = "https://api.mercury.com/api/v1";
@@ -166,8 +168,8 @@ export interface MercurySource {
  */
 function checkCardSign(m: MercuryTxn) {
   if (m.kind === "creditCardTransaction" && m.amount > 0 && STATUS[m.status] !== "void") {
-    const which = [m.counterpartyName, fmtMoney(toCents(m.amount)), normalizeDay(m.createdAt) ?? m.createdAt].filter(Boolean).join("，");
-    throw new Error(`一筆信用卡消費（${which}）是正數，和預期的正負號相反。為了不寫入錯誤的金額，信用卡同步已停止，需要調整同步程式。`);
+    const txn = listOf([m.counterpartyName, fmtMoney(toCents(m.amount)), normalizeDay(m.createdAt) ?? m.createdAt].filter((x) => !!x).map(String));
+    throw new Failure(msg("一筆信用卡消費（{txn}）是正數，和預期的正負號相反。為了不寫入錯誤的金額，信用卡同步已停止，需要調整同步程式。", { txn }));
   }
 }
 
@@ -281,17 +283,17 @@ export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BA
    * Mercury's ids, and the sync says what was being read, in the ledger's names.
    */
   async function get<T>(path: string, query: Record<string, string | number | undefined> = {}, none = [404]): Promise<T | null> {
-    if (!env.MERCURY_API_TOKEN) throw new Error("沒有設定 MERCURY_API_TOKEN");
+    if (!env.MERCURY_API_TOKEN) throw new Failure(msg("沒有設定 {name}", { name: "MERCURY_API_TOKEN" }));
     const base = (env.MERCURY_API_BASE?.trim() || MERCURY_API).replace(/\/+$/, "");
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) q.set(k, String(v));
     const qs = q.toString();
     const res = await f(`${base}${path}${qs ? `?${qs}` : ""}`, { headers: { Authorization: `Bearer ${env.MERCURY_API_TOKEN}`, Accept: "application/json" } });
     if (none.includes(res.status)) return null;
-    if (!res.ok) throw new Error(`Mercury API 回應 ${res.status}`);
+    if (!res.ok) throw new Failure(msg("{name} API 回應 {status}", { name: "Mercury", status: res.status }));
     return (await res.json()) as T;
   }
-  const notFound = () => new Error("Mercury API 回應 404");
+  const notFound = () => new Failure(msg("{name} API 回應 {status}", { name: "Mercury", status: 404 }));
   /**
    * A page of the account's listing; null once a closed account has none any more. Mercury's documentation does not say how
    * it refuses one: taken for a failure, it would keep every month from closing for good.

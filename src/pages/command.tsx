@@ -21,6 +21,8 @@ import {
   type Proposal, type ProposalKind, type ProposalNow, type ProposalResult, type ProposalRow, type ReminderChangeKind, type RuleSwitchKind, type TxnChangeKind,
 } from "../command/proposals";
 import { NEW_SORT_ORDER, deactivationBlocker, getCategories, type Category } from "../categories";
+import { listOf, msg, named, rich, say, sentences, type Label } from "../i18n";
+import { reasonInWords } from "../ledger/provenance";
 import type { TxnRowData } from "../ledger/query";
 import { TXN_FIELDS } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
@@ -31,7 +33,6 @@ import { describeRule } from "../rule-conditions";
 import { RuleFields } from "./rules";
 import { CATEGORIES as DEADLINE_CATEGORIES, type Deadline } from "../deadlines";
 import { CATEGORY_LABEL, REPEAT_LABEL, REVIEW_LABEL, STATUS_LABEL } from "../labels";
-import { label } from "../lib/audit";
 import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT } from "../lib/upload";
 import { bizDate, fmtDateTime, fmtDollars } from "../lib/util";
@@ -40,19 +41,18 @@ import { Reason, Send, SendButton } from "../views/send";
 import { CategorySelect, Field, Money, PageHead } from "../views/ui";
 import { page, pageRoutes, type C } from "./page";
 
-
 /**
  * The recent conversations at a conversation's side: ＋ 新對話 first, then those last used today (the business date)
  * and the earlier ones, the one open marked.
  */
 export const ChatList: FC<{ items: Conversation[]; current?: string; today: string }> = ({ items, current, today }) => {
   const groups = [
-    { name: "今天", items: items.filter((c) => bizDate(c.updated_at) === today) },
-    { name: `過去 ${RETENTION_DAYS} 天`, items: items.filter((c) => bizDate(c.updated_at) !== today) },
+    { name: say("今天"), items: items.filter((c) => bizDate(c.updated_at) === today) },
+    { name: say("過去 {n} 天", { n: RETENTION_DAYS }), items: items.filter((c) => bizDate(c.updated_at) !== today) },
   ];
   return (
-    <nav class="chat-list" aria-label="最近的對話">
-      <a href="/command" class="btn ghost">＋ 新對話</a>
+    <nav class="chat-list" aria-label={say("最近的對話")}>
+      <a href="/command" class="btn ghost">{say("＋ 新對話")}</a>
       {groups.map((g) => g.items.length > 0 && (
         <>
           <div class="chat-list-hd small muted">{g.name}</div>
@@ -64,7 +64,7 @@ export const ChatList: FC<{ items: Conversation[]; current?: string; today: stri
           ))}
         </>
       ))}
-      <div class="small muted">對話在最後一次使用後保留 {RETENTION_DAYS} 天。</div>
+      <div class="small muted">{say("對話在最後一次使用後保留 {n} 天。", { n: RETENTION_DAYS })}</div>
     </nav>
   );
 };
@@ -72,8 +72,8 @@ export const ChatList: FC<{ items: Conversation[]; current?: string; today: stri
 /** The recent conversations on the start page, under the 常用指令; nothing when there are none yet. */
 const Recents: FC<{ items: Conversation[] }> = ({ items }) =>
   items.length ? (
-    <section class="recents" aria-label="最近的對話">
-      <div class="recents-hd small muted"><span>最近的對話</span><span>最後一次使用後保留 {RETENTION_DAYS} 天</span></div>
+    <section class="recents" aria-label={say("最近的對話")}>
+      <div class="recents-hd small muted"><span>{say("最近的對話")}</span><span>{say("最後一次使用後保留 {n} 天", { n: RETENTION_DAYS })}</span></div>
       {items.map((c) => (
         <a href={`/command/${c.id}`}><span class="t">{c.title}</span><span class="small muted">{fmtDateTime(c.updated_at)}</span></a>
       ))}
@@ -85,9 +85,9 @@ const Files: FC<{ files: StoredFile[] }> = ({ files }) =>
     <div class="chat-files">
       {files.map((f) =>
         fileKind(f.type).preview ? (
-          <a href={fileUrl(f)} target="_blank" title={`檔案 ${f.index}：${f.name}`}><img src={fileUrl(f)} alt={f.name} loading="lazy" /></a>
+          <a href={fileUrl(f)} target="_blank" title={say("檔案 {n}：{name}", { n: f.index, name: f.name })}><img src={fileUrl(f)} alt={f.name} loading="lazy" /></a>
         ) : (
-          <a class="chip" href={fileUrl(f)} target="_blank">{fileKind(f.type).label} · 檔案 {f.index}：{f.name}</a>
+          <a class="chip" href={fileUrl(f)} target="_blank">{fileKind(f.type).label} · {say("檔案 {n}：{name}", { n: f.index, name: f.name })}</a>
         ),
       )}
     </div>
@@ -95,38 +95,38 @@ const Files: FC<{ files: StoredFile[] }> = ({ files }) =>
 
 const Status: FC<{ p: ProposalRow }> = ({ p }) =>
   p.status === "confirmed" ? (
-    <span class="chip ok">{PROPOSAL_KINDS[p.kind].confirmed}</span>
+    <span class="chip ok">{say(PROPOSAL_KINDS[p.kind].confirmed)}</span>
   ) : p.status === "dismissed" ? (
-    <span class="chip">不要</span>
+    <span class="chip">{say("不要##結果")}</span>
   ) : (
-    <span class="chip warn">等你確認</span>
+    <span class="chip warn">{say("等你確認")}</span>
   );
 
-const Warnings: FC<{ warnings: string[] }> = ({ warnings }) => <>{warnings.map((w) => <div class="small"><span class="chip warn">注意</span>{w}</div>)}</>;
+const Warnings: FC<{ warnings: string[] }> = ({ warnings }) => <>{warnings.map((w) => <div class="small"><span class="chip warn">{say("注意")}</span>{w}</div>)}</>;
 
-const reminderCategory = (c: string) => label(CATEGORY_LABEL, c);
+const reminderCategory = (c: string) => named(CATEGORY_LABEL, c);
+/** The facts of a card's line in a row, without the empty ones */
+const facts = (...f: (string | null | undefined | false | 0)[]) => f.filter(Boolean).join(" · ");
 
 /** Where a confirmed 提案's result is seen, by what it is (PROPOSAL_KINDS' result). */
 const RESULT_LINK = {
-  交易: (id: string) => [`/transactions/${id}`, "看這筆交易"],
-  提醒事項: () => ["/deadlines", "看提醒事項"],
-  會計科目: (code: string) => [`/categories/${code}`, "看會計科目"],
-  規則: (id: string) => [`/rules#rule-${id}`, "看規則"],
-  "GL code 對照": () => ["/rules#gl", "看 GL code 對照"],
+  transaction: (id: string) => [`/transactions/${id}`, say("看這筆交易")],
+  deadline: () => ["/deadlines", say("看提醒事項##連結")],
+  category: (code: string) => [`/categories/${code}`, say("看會計科目##連結")],
+  rule: (id: string) => [`/rules#rule-${id}`, say("看規則")],
+  gl_mapping: () => ["/rules#gl", say("看 GL code 對照")],
 } as const satisfies Record<ProposalResult, (id: string) => readonly [string, string]>;
 
 /** What saving a 規則 card does, as the 規則 page says it. */
-const REAPPLIES = "確認後會重新套用到還沒確認的交易；已經確認的交易不會變。";
+const REAPPLIES: Label = "確認後會重新套用到還沒確認的交易；已經確認的交易不會變。";
 
 /** A 交易's state in a card's 目前 line, as its page's status chips name it. */
-const txnState = (t: Pick<TxnRowData, "status" | "review_status">) => (t.status === "posted" ? REVIEW_LABEL[t.review_status] : STATUS_LABEL[t.status]);
+const txnState = (t: Pick<TxnRowData, "status" | "review_status">) => say(t.status === "posted" ? REVIEW_LABEL[t.review_status] : STATUS_LABEL[t.status]);
 
 /** A 提醒事項 as a change card shows it: its title, due date, category and repeat, as they are now. */
 const ReminderNow: FC<{ d: Deadline }> = ({ d }) => (
   <div class="small" style="margin-bottom:8px">
-    <a href={d.done_at ? "/deadlines" : `/deadlines?category=${d.category}`}>{d.title}</a> · 到期日 {d.due_date} · {reminderCategory(d.category)}
-    {d.repeat_months > 0 && ` · ${REPEAT_LABEL[d.repeat_months]}`}
-    {d.done_at && " · 已完成"}
+    <a href={d.done_at ? "/deadlines" : `/deadlines?category=${d.category}`}>{d.title}</a> · {facts(say("到期日 {date}", { date: d.due_date }), reminderCategory(d.category), d.repeat_months > 0 && say(REPEAT_LABEL[d.repeat_months]), d.done_at && say("已完成"))}
   </div>
 );
 
@@ -134,7 +134,7 @@ const ReminderNow: FC<{ d: Deadline }> = ({ d }) => (
 const TxnNow: FC<{ txn: TxnRowData | null; was?: string; children?: Child }> = ({ txn, was, children }) =>
   txn ? (
     <div class="small" style="margin-bottom:8px">
-      <a href={`/transactions/${txn.id}`}>{txn.txn_date} {txn.payee_raw || "（無對象）"}</a> · {txn.account_name} · <Money cents={txn.amount_cents} signed />
+      <a href={`/transactions/${txn.id}`}>{txn.txn_date} {txn.payee_raw || say("（無對象）")}</a> · {txn.account_name} · <Money cents={txn.amount_cents} signed />
       {children}
     </div>
   ) : was ? (
@@ -142,7 +142,7 @@ const TxnNow: FC<{ txn: TxnRowData | null; was?: string; children?: Child }> = (
   ) : null;
 
 /** What confirming the card would do now; nothing when it would do nothing (its warnings say why). */
-const Would: FC<{ would: string | null }> = ({ would }) => (would ? <div class="small">確認後：{would}</div> : null);
+const Would: FC<{ would: string | null }> = ({ would }) => (would ? <div class="small">{say("確認後：{would}", { would })}</div> : null);
 
 /** The open card of kind K: the ProposalNow member that names K. */
 type NowOf<K extends ProposalKind> = ProposalNow extends infer N ? (N extends { kind: infer NK } ? (K extends NK ? N : never) : never) : never;
@@ -166,21 +166,21 @@ interface Card<K extends ProposalKind> {
   decided: (d: Extract<Proposal, { kind: K }>, cat: (code: string) => string) => string;
   title?: (n: NowOf<K>) => string;
   body: (n: NowOf<K>, c: CardContext) => Child;
-  button: string | ((n: NowOf<K>) => string);
+  button: Label | ((n: NowOf<K>) => Label);
 }
 
-const named = (kind: ProposalKind) => PROPOSAL_KINDS[kind].name;
+const kindName = (kind: ProposalKind) => say(PROPOSAL_KINDS[kind].name);
 
 /** 完成, 改回未完成, 延期, 改類別: the 提醒事項 as it is now, and what confirming would do to it (or why nothing). */
 const REMINDER_CHANGE_CARD: Card<ReminderChangeKind> = {
-  decided: (d) => (d.kind === "reminder_category" ? `${named(d.kind)}「${d.title}」→ ${reminderCategory(d.category ?? "")}` : `${named(d.kind)}「${d.title}」`),
+  decided: (d) => (d.kind === "reminder_category" ? say("{kind}「{name}」→ {to}", { kind: kindName(d.kind), name: d.title, to: reminderCategory(d.category ?? "") }) : say("{kind}「{name}」", { kind: kindName(d.kind), name: d.title })),
   body: ({ data: r, deadline, would }, { id }) => (
     <>
       {deadline ? <ReminderNow d={deadline} /> : <div class="small muted" style="margin-bottom:8px">{r.title}</div>}
       <Would would={would} />
       {r.kind === "reminder_category" && (
-        <Field label="改成" id={`${id}-category`}>
-          <select id={`${id}-category`} name={CARD_FIELDS.category}>{DEADLINE_CATEGORIES.map((k) => <option value={k} selected={k === r.category}>{CATEGORY_LABEL[k]}</option>)}</select>
+        <Field label={say("改成")} id={`${id}-category`}>
+          <select id={`${id}-category`} name={CARD_FIELDS.category}>{DEADLINE_CATEGORIES.map((k) => <option value={k} selected={k === r.category}>{reminderCategory(k)}</option>)}</select>
         </Field>
       )}
     </>
@@ -190,11 +190,11 @@ const REMINDER_CHANGE_CARD: Card<ReminderChangeKind> = {
 
 /** 啟用 or 停用: the 規則 as it is now, and what confirming would do to it (or why nothing). */
 const RULE_SWITCH_CARD: Card<RuleSwitchKind> = {
-  decided: (d) => `${named(d.kind)}「${d.was}」`,
+  decided: (d) => say("{kind}「{name}」", { kind: kindName(d.kind), name: d.was }),
   body: ({ data: r, rule, current, would }) => (
     <>
       <div class="small" style="margin-bottom:8px">
-        {rule ? <><a href={`/rules#rule-${rule.id}`}>規則</a> {current}{rule.active ? " · 啟用中" : " · 停用中"}</> : <span class="muted">{r.was}</span>}
+        {rule && current ? rich("<a>規則</a> 目前：{rule}", { a: (x) => <a href={`/rules#rule-${rule.id}`}>{x}</a>, rule: facts(current, rule.active ? say("啟用中") : say("停用中")) }) : <span class="muted">{r.was}</span>}
       </div>
       <Would would={would} />
     </>
@@ -204,23 +204,23 @@ const RULE_SWITCH_CARD: Card<RuleSwitchKind> = {
 
 /** 確認, 修改 or 請 AI 重新分類 a 交易: the 交易 as it is now, and what confirming would do to it (or why nothing). */
 const TXN_CHANGE_CARD: Card<TxnChangeKind> = {
-  decided: (d) => `${named(d.kind)} ${d.was}`,
+  decided: (d) => `${kindName(d.kind)} ${d.was}`,
   body: ({ data: x, txn, would }, { id, cat }) => (
     <>
       <TxnNow txn={txn} was={x.was}>
-        <div class="muted">目前：{txn && cat(txn.effective_category_code)} · {txn && txnState(txn)}{txn?.note && ` · 備註：${txn.note}`}</div>
-        {x.kind !== "txn_edit" && txn?.ai_reason && <div class="muted">AI：{txn.ai_reason}</div>}
+        {txn && <div class="muted">{say("目前：{value}", { value: facts(cat(txn.effective_category_code), txnState(txn), txn.note && say("{name}：{value}", { name: TXN_FIELDS.note.label, value: txn.note })) })}</div>}
+        {x.kind !== "txn_edit" && txn?.ai_reason && <div class="muted">{reasonInWords(txn)}</div>}
       </TxnNow>
       <Would would={would} />
       {x.kind === "txn_edit" && (
-        <Field label={TXN_FIELDS.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} {...TXN_FIELDS.note.input} /></Field>
+        <Field label={say(TXN_FIELDS.note.label)} id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} {...TXN_FIELDS.note.input} /></Field>
       )}
       {x.kind === "txn_reclassify" && (
-        <Field label="給 AI 的補充說明（選填）" id={`${id}-hint`}><input id={`${id}-hint`} type="text" name={CARD_FIELDS.hint} value={x.hint ?? ""} maxlength={HINT_MAX} /></Field>
+        <Field label={say("給 AI 的補充說明（選填）")} id={`${id}-hint`}><input id={`${id}-hint`} type="text" name={CARD_FIELDS.hint} value={x.hint ?? ""} maxlength={HINT_MAX} /></Field>
       )}
     </>
   ),
-  button: ({ kind }) => ({ txn_confirm: "確認", txn_edit: "確認修改", txn_reclassify: "請 AI 重新分類" })[kind],
+  button: ({ kind }) => ({ txn_confirm: "確認", txn_edit: "確認修改", txn_reclassify: "請 AI 重新分類" } as const)[kind],
 };
 
 /** The kinds that share one card: the 提醒事項 changes, 啟用 and 停用, the 交易 changes. */
@@ -229,22 +229,22 @@ type Family<K extends ProposalKind> = K extends ReminderChangeKind ? ReminderCha
 /** Each kind's card (or its family's), every kind by type. */
 const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
   owner_paid: {
-    decided: (d) => `${named(d.kind)} ${d.payee} $${fmtDollars(d.amount_cents)}`,
-    title: () => `新增${named("owner_paid")}`,
+    decided: (d) => `${kindName(d.kind)} ${d.payee} $${fmtDollars(d.amount_cents)}`,
+    title: () => say("新增股東代墊"),
     // As the 新增交易 form takes a 手動交易 (`manualTxnFromForm`), on the 股東代墊 account
     body: ({ data: o, file }, { id, cats }) => (
       <>
         <div class="row">
-          <Field label={TXN_FIELDS.txn_date.label} id={`${id}-txn_date`}><input id={`${id}-txn_date`} type="date" name="txn_date" value={o.txn_date} required /></Field>
-          <Field label={`${TXN_FIELDS.amount.label}（美元）`} id={`${id}-amount`}><input id={`${id}-amount`} type="text" name="amount" inputmode="decimal" value={fmtDollars(o.amount_cents)} required size={10} /></Field>
-          <div class="grow"><Field label={TXN_FIELDS.payee.label} id={`${id}-payee`}><input id={`${id}-payee`} type="text" name="payee" value={o.payee} {...TXN_FIELDS.payee.input} /></Field></div>
+          <Field label={say(TXN_FIELDS.txn_date.label)} id={`${id}-txn_date`}><input id={`${id}-txn_date`} type="date" name="txn_date" value={o.txn_date} required /></Field>
+          <Field label={say("{label}（美元）", { label: TXN_FIELDS.amount.label })} id={`${id}-amount`}><input id={`${id}-amount`} type="text" name="amount" inputmode="decimal" value={fmtDollars(o.amount_cents)} required size={10} /></Field>
+          <div class="grow"><Field label={say(TXN_FIELDS.payee.label)} id={`${id}-payee`}><input id={`${id}-payee`} type="text" name="payee" value={o.payee} {...TXN_FIELDS.payee.input} /></Field></div>
         </div>
-        <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats.filter((c) => c.kind === "expense" || c.kind === "asset")} value={o.category_code} /></Field>
-        <Field label={TXN_FIELDS.description.label} id={`${id}-description`}><input id={`${id}-description`} type="text" name="description" value={o.description ?? ""} {...TXN_FIELDS.description.input} /></Field>
+        <Field label={say("分類")} id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats.filter((c) => c.kind === "expense" || c.kind === "asset")} value={o.category_code} /></Field>
+        <Field label={say(TXN_FIELDS.description.label)} id={`${id}-description`}><input id={`${id}-description`} type="text" name="description" value={o.description ?? ""} {...TXN_FIELDS.description.input} /></Field>
         {file && (
           <label class="small row" style="gap:6px">
             <input type="checkbox" name={CARD_FIELDS.attach} value="1" checked />
-            把檔案 {file.index}「{file.name}」存成收據
+            {say("把檔案 {n}「{file}」存成收據", { n: file.index, file: file.name })}
           </label>
         )}
       </>
@@ -252,14 +252,14 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     button: "確認記帳",
   },
   category: {
-    decided: (d, cat) => `${named(d.kind)} → ${cat(d.category_code)}`,
+    decided: (d, cat) => `${kindName(d.kind)} → ${cat(d.category_code)}`,
     // The confirmation corrects the 分類 as the 交易 is then, so the card follows the 交易 as it is now: its month, and
     // its 分類 after any 調整 made since
     body: ({ data: c, txn, adjust }, { id, cats, cat }) => (
       <>
-        <TxnNow txn={txn}><div class="muted">目前：{txn && cat(txn.effective_category_code)}</div></TxnNow>
-        <Field label="改成" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} name={CARD_FIELDS.category_code} cats={cats} value={c.category_code} /></Field>
-        <Field label={adjust ? `${TXN_FIELDS.reason.label}（${adjust}）` : "原因"} id={`${id}-reason`}>
+        <TxnNow txn={txn}>{txn && <div class="muted">{say("目前：{value}", { value: cat(txn.effective_category_code) })}</div>}</TxnNow>
+        <Field label={say("改成")} id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} name={CARD_FIELDS.category_code} cats={cats} value={c.category_code} /></Field>
+        <Field label={adjust ? say("{name}（{note}）", { name: TXN_FIELDS.reason.label, note: adjust }) : say("原因")} id={`${id}-reason`}>
           <input id={`${id}-reason`} type="text" name={CARD_FIELDS.reason} value={c.reason} {...TXN_FIELDS.reason.input} required={!!adjust} />
         </Field>
       </>
@@ -267,14 +267,17 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     button: "確認修改",
   },
   reminder_add: {
-    decided: (d) => `${named(d.kind)}「${d.title}」`,
+    decided: (d) => say("{kind}「{name}」", { kind: kindName(d.kind), name: d.title }),
     // As the 提醒事項 page's 新增 dialog takes one; one 偵測續約 found says where it came from
     body: ({ data: r }, { id }) => (
       <>
         <ReminderFields id={id} r={r} />
         {r.payee_norm && (
           <div class="small muted">
-            偵測續約：{r.payee_norm}{r.reason && `（AI：${r.reason}）`}。到期日和說明是系統從扣款紀錄算的；按「不要」之後，偵測續約不會再提這個對象。
+            {sentences(
+              r.reason ? say("偵測續約：{payee}（AI：{reason}）。", { payee: r.payee_norm, reason: r.reason }) : say("偵測續約：{payee}。", { payee: r.payee_norm }),
+              say("到期日和說明是系統從扣款紀錄算的；按「不要」之後，偵測續約不會再提這個對象。"),
+            )}
           </div>
         )}
       </>
@@ -286,7 +289,7 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
   reminder_extend: REMINDER_CHANGE_CARD,
   reminder_category: REMINDER_CHANGE_CARD,
   coa_add: {
-    decided: (d) => `${named(d.kind)} ${d.code} ${d.name}`,
+    decided: (d) => `${kindName(d.kind)} ${d.code} ${d.name}`,
     // A new 會計科目, as the 會計科目 page's 新增科目 dialog takes it
     body: ({ data: k }, { id }) => (
       <>
@@ -297,14 +300,14 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     button: "確認新增",
   },
   coa_edit: {
-    decided: (d) => `${named(d.kind)} ${d.code} ${d.name_was}`,
-    title: ({ data: k }) => `${named(k.kind)} ${k.code}`,
+    decided: (d) => `${kindName(d.kind)} ${d.code} ${d.name_was}`,
+    title: ({ data: k }) => `${kindName(k.kind)} ${k.code}`,
     // A change to a 會計科目: its edit form, starting from it as it is now, with the proposed changes
     body: ({ data: k, category, edit, would }, { id }) => (
       <>
         <div class="small" style="margin-bottom:8px">
           {category ? <a href={`/categories/${k.code}`}>{k.code}</a> : k.code}
-          <span class="muted"> 目前：{category?.name ?? k.name_was}{category && (category.active ? " · 啟用中" : " · 停用中")}</span>
+          <span class="muted"> {say("目前：{value}", { value: facts(category?.name ?? k.name_was, category && (category.active ? say("啟用中") : say("停用中"))) })}</span>
         </div>
         <Would would={would} />
         {edit && <CoaFields id={id} e={edit} active={{ locked: !!category?.active && !!deactivationBlocker(category) }} />}
@@ -313,30 +316,30 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     button: "確認修改",
   },
   rule_add: {
-    decided: (d, cat) => `${named(d.kind)}「${describeRule(d.rule)}」→ ${cat(d.rule.category_code)}`,
+    decided: (d, cat) => say("{kind}「{name}」→ {to}", { kind: kindName(d.kind), name: describeRule(d.rule), to: cat(d.rule.category_code) }),
     // A new 規則, in the 規則 page's own form
     body: (now, { id, cats }) => (
       <>
-        <div class="small" style="margin-bottom:8px">提案：{now.words}</div>
+        <div class="small" style="margin-bottom:8px">{say("提案：{rule}", { rule: now.words })}</div>
         <RuleFields cats={cats} opts={now.choices} r={now.data.rule} id={`${id}-rule`} />
-        <p class="small muted">{REAPPLIES}</p>
+        <p class="small muted">{say(REAPPLIES)}</p>
       </>
     ),
     button: "確認新增",
   },
   rule_edit: {
-    decided: (d) => `${named(d.kind)}「${d.was}」`,
+    decided: (d) => say("{kind}「{name}」", { kind: kindName(d.kind), name: d.was }),
     // A change to a 規則: the 規則 page's edit form, starting from the 規則 as it is now, with the proposed changes
     body: ({ data: r, choices, current, edit, would }, { id, cats }) => (
       <>
         <div class="small" style="margin-bottom:8px">
-          {current ? <><a href={`/rules#rule-${r.rule_id}`}>規則</a> 目前：{current}</> : <span class="muted">{r.was}</span>}
+          {current ? rich("<a>規則</a> 目前：{rule}", { a: (x) => <a href={`/rules#rule-${r.rule_id}`}>{x}</a>, rule: current }) : <span class="muted">{r.was}</span>}
         </div>
         <Would would={would} />
         {edit && (
           <>
             <RuleFields cats={cats} opts={choices} r={edit} id={`${id}-rule`} />
-            <p class="small muted">{REAPPLIES}</p>
+            <p class="small muted">{say(REAPPLIES)}</p>
           </>
         )}
       </>
@@ -346,23 +349,23 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
   rule_enable: RULE_SWITCH_CARD,
   rule_disable: RULE_SWITCH_CARD,
   rule_gl: {
-    decided: (d, cat) => `${named(d.kind)}「${d.gl_code}」→ ${d.category_code ? cat(d.category_code) : "不對照"}`,
+    decided: (d, cat) => say("{kind}「{name}」→ {to}", { kind: kindName(d.kind), name: d.gl_code, to: d.category_code ? cat(d.category_code) : msg("不對照") }),
     // A GL code 對照, as the 規則 page's table sets it: one 會計科目, or 不對照. The proposed 會計科目 stays a choice even
     // when it was turned off since, so the card sends it and confirming fails as the card warns; without it the browser
     // would send the first option, 不對照, and end a 對照 in place
     body: ({ data: g, txns, mapped, would }, { id, cats }) => (
       <>
-        <div class="small" style="margin-bottom:8px">GL code「{g.gl_code}」 · 帳上 {txns} 筆 · 目前：{mapped ? `對照到 ${mapped}` : "不對照"}</div>
+        <div class="small" style="margin-bottom:8px">{facts(say("GL code「{gl}」", { gl: g.gl_code }), say("帳上 {n} 筆", { n: txns }), say("目前：{value}", { value: mapped ? msg("對照到 {category}", { category: mapped }) : msg("不對照") }))}</div>
         <Would would={would} />
-        <Field label="對照到" id={`${id}-category_code`}>
+        <Field label={say("對照到")} id={`${id}-category_code`}>
           <select id={`${id}-category_code`} name={CARD_FIELDS.category_code}>
-            <option value="">不對照</option>
+            <option value="">{say("不對照")}</option>
             {cats
               .filter((k) => (k.active && k.code !== UNCATEGORIZED) || k.code === g.category_code)
               .map((k) => <option value={k.code} selected={k.code === g.category_code}>{k.code} {k.name}</option>)}
           </select>
         </Field>
-        <p class="small muted">GL code 對照命中後標成自動，不直接確認。{REAPPLIES}</p>
+        <p class="small muted">{sentences(say("GL code 對照命中後標成自動，不直接確認。"), say(REAPPLIES))}</p>
       </>
     ),
     button: "確認",
@@ -371,15 +374,20 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
   txn_edit: TXN_CHANGE_CARD,
   txn_reclassify: TXN_CHANGE_CARD,
   receipt: {
-    decided: (d) => `${named(d.kind)} 檔案 ${d.file} → ${d.was}`,
+    decided: (d) => say("{kind} 檔案 {n} → {txn}", { kind: kindName(d.kind), n: d.file, txn: d.was }),
     // A file of the conversation stored as a 交易's 收據: the 交易 as it is now with its 收據, beside the file, so the
     // owner sees where an invoice goes whatever its text asked for
     body: ({ data: r, txn, file, receipts, would }, { cat }) => (
       <>
         <TxnNow txn={txn} was={r.was}>
-          <div class="muted">
-            分類：{txn && cat(txn.effective_category_code)} · 收據：{receipts.length ? `已有 ${receipts.length} 個（${receipts.map((x) => x.filename).join("、")}）` : "還沒有"}
-          </div>
+          {txn && (
+            <div class="muted">
+              {facts(
+                say("{name}：{value}", { name: msg("分類"), value: cat(txn.effective_category_code) }),
+                say("{name}：{value}", { name: msg("收據"), value: receipts.length ? msg("已有 {n} 個（{files}）", { n: receipts.length, files: listOf(receipts.map((x) => x.filename)) }) : msg("還沒有") }),
+              )}
+            </div>
+          )}
         </TxnNow>
         {file && <Files files={[file]} />}
         <Would would={would} />
@@ -411,19 +419,19 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
           <Status p={p} />
         </div>
         {href && <div class="small"><a href={href}>{text}</a></div>}
-        {p.status === "dismissed" && p.data.kind === "reminder_add" && p.data.payee_norm && <div class="small muted">偵測續約不會再提這個對象（{p.data.payee_norm}）。</div>}
+        {p.status === "dismissed" && p.data.kind === "reminder_add" && p.data.payee_norm && <div class="small muted">{say("偵測續約不會再提這個對象（{payee}）。", { payee: p.data.payee_norm })}</div>}
       </div>
     );
   }
   const card = cardOf(now.kind);
   return (
     <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`} shown={now.shown} also={also}>
-      <div class="hd"><span>{p.label} · {card.title?.(now) ?? PROPOSAL_KINDS[now.kind].name}</span><Status p={p} /></div>
+      <div class="hd"><span>{p.label} · {card.title?.(now) ?? kindName(now.kind)}</span><Status p={p} /></div>
       {card.body(now, { id, cats, cat })}
       <Warnings warnings={now.warnings} />
       <div class="row" style="margin-top:8px">
-        <button type="submit">{typeof card.button === "string" ? card.button : card.button(now)}</button>
-        <SendButton to={`/command/proposals/${p.id}/dismiss`} class="ghost">不要</SendButton>
+        <button type="submit">{say(typeof card.button === "string" ? card.button : card.button(now))}</button>
+        <SendButton to={`/command/proposals/${p.id}/dismiss`} class="ghost">{say("不要")}</SendButton>
       </div>
     </Send>
   );
@@ -442,30 +450,30 @@ export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
     return (
       <div class="msg msg-ai thinking" id={id} hx-get={`/command/turns/${turn.id}`} hx-trigger="load delay:1500ms, every 10s" hx-swap="outerHTML" aria-live="polite">
         <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="muted small">{turn.progress ? `AI 正在處理：${turn.progress}` : "AI 正在思考…"}（可以離開這一頁，回來再看）</span>
+        <span class="muted small">{say("{name}（{note}）", { name: turn.progress ? msg("AI 正在處理：{steps}", { steps: turn.progress }) : msg("AI 正在思考…"), note: msg("可以離開這一頁，回來再看") })}</span>
       </div>
     );
   }
   if (turn.status === "failed") {
     return (
       <div class="msg msg-ai" id={id}>
-        <span class="chip err">失敗</span> <span class="small">{turn.error ?? "AI 沒有回覆"}</span>
+        <span class="chip err">{say("失敗")}</span> <span class="small">{turn.error ?? say("AI 沒有回覆")}</span>
         {last && (
-          <Send to={`/command/turns/${turn.id}/retry`} replace={`#${id}`} style="margin-top:6px"><button type="submit" class="ghost">重試</button></Send>
+          <Send to={`/command/turns/${turn.id}/retry`} replace={`#${id}`} style="margin-top:6px"><button type="submit" class="ghost">{say("重試")}</button></Send>
         )}
       </div>
     );
   }
   return (
     <div class="msg msg-ai" id={id}>
-      <div class="md">{raw(renderMarkdown(turn.answer))}</div>
+      {turn.answer ? <div class="md">{raw(renderMarkdown(turn.answer))}</div> : <div class="muted">{say("（AI 沒有回覆文字）")}</div>}
       {turn.proposals.map((p) => <ProposalCard p={p} now={now.get(p.id)} cats={cats} />)}
     </div>
   );
 };
 
 /** What takes the place of a reply still awaited when its conversation is gone: it reads itself again no more. */
-const NoReply: FC = () => <div class="msg msg-ai muted small">這個對話已經刪除或過期，不會再有回答。</div>;
+const NoReply: FC = () => <div class="msg msg-ai muted small">{say("這個對話已經刪除或過期，不會再有回答。")}</div>;
 
 export const TurnView: FC<TurnProps> = (props) => (
   <>
@@ -482,8 +490,8 @@ export const TurnView: FC<TurnProps> = (props) => (
  * not send it (public/app.js), so the owner can attach invoices or add details first.
  */
 const Presets: FC = () => (
-  <section class="presets" aria-label="常用指令">
-    {PRESETS.map((p) => <button type="button" class="ghost" data-prompt={p.prompt}>{p.name}</button>)}
+  <section class="presets" aria-label={say("常用指令")}>
+    {PRESETS.map((p) => <button type="button" class="ghost" data-prompt={say(p.prompt)}>{say(p.name)}</button>)}
   </section>
 );
 
@@ -494,21 +502,21 @@ const Presets: FC = () => (
 export const Composer: FC<{ conversationId?: string; text?: string }> = ({ conversationId, text }) => {
   const action = conversationId ? `/command/${conversationId}` : "/command";
   return (
-    <Send class="composer" to={action} append="#chat" files data-wait="AI 正在查資料…">
+    <Send class="composer" to={action} append="#chat" files data-wait={say("AI 正在查資料…")}>
       <Reason />
       {/* One box, as a chat's: the text on top, 附檔案 and 送出 along its foot */}
       <div class="composer-box">
-        <textarea name="text" rows={2} maxlength={MAX_COMMAND_TEXT} placeholder={conversationId ? "接著問，或請 AI 再記一筆…" : "問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？"} aria-label="訊息" autofocus={!conversationId}>{text ?? ""}</textarea>
+        <textarea name="text" rows={2} maxlength={MAX_COMMAND_TEXT} placeholder={conversationId ? say("接著問，或請 AI 再記一筆…") : say("問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？")} aria-label={say("訊息")} autofocus={!conversationId}>{text ?? ""}</textarea>
         <div class="composer-bar">
-          <label class="btn ghost" title={`附發票、收據的照片或 PDF（最多 ${MAX_COMMAND_FILES} 個）`}>
-            ＋ 附檔案
+          <label class="btn ghost" title={say("附發票、收據的照片或 PDF（最多 {n} 個）", { n: MAX_COMMAND_FILES })}>
+            {say("＋ 附檔案")}
             <input type="file" name="file" multiple accept={UPLOAD_ACCEPT} hidden />
           </label>
-          <span class="small muted composer-files"></span>
+          <span class="small muted composer-files" data-between={say("、")}></span>
           <span class="grow"></span>
-          <span class="small muted composer-hint">Enter 送出，Shift+Enter 換行</span>
+          <span class="small muted composer-hint">{say("Enter 送出，Shift+Enter 換行")}</span>
           {/* The arrow is drawn; the button's name is 送出 */}
-          <button type="submit" class="send" aria-label="送出" title="送出">
+          <button type="submit" class="send" aria-label={say("送出")} title={say("送出")}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
           </button>
         </div>
@@ -550,8 +558,8 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
           <ChatList items={list} current={id} today={today} />
           <div class="chat-main">
             <PageHead title={conv.conversation.title}>
-              <span class="chip" title="這個對話用的 AI">{PRIMARY_AIS[conv.conversation.provider as AiProvider]?.name ?? conv.conversation.provider}</span>
-              <Send to={`/command/${id}/delete`}><button type="submit" class="ghost">刪除這個對話</button></Send>
+              <span class="chip" title={say("這個對話用的 AI")}>{PRIMARY_AIS[conv.conversation.provider as AiProvider]?.name ?? conv.conversation.provider}</span>
+              <Send to={`/command/${id}/delete`}><button type="submit" class="ghost">{say("刪除這個對話")}</button></Send>
             </PageHead>
             <div id="chat" class="chat" data-files={String(conv.files.all.length)}>
               {turns.map((t, i) => <TurnView turn={t} cats={cats} now={now} last={i === turns.length - 1} />)}
@@ -563,8 +571,8 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
           // A new conversation: the start page. #chat is where its first message shows until its own page loads
           <div class="chat-main chat-new">
             <div class="chat-hero">
-              <h1>今天要處理哪一筆帳？</h1>
-              <div class="ph-sub">用中文問帳，或叫 AI 幫忙記股東代墊、標股東提領。AI 只會提案，你按確認才會寫入。</div>
+              <h1>{say("今天要處理哪一筆帳？")}</h1>
+              <div class="ph-sub">{say("用中文問帳，或叫 AI 幫忙記股東代墊、標股東提領。AI 只會提案，你按確認才會寫入。")}</div>
             </div>
             <div id="chat" class="chat" data-files="0"></div>
             <Composer text={text} />
@@ -604,7 +612,8 @@ async function cardsBeside(db: D1Database, id: string): Promise<Map<string, { p:
 const commandPage = async (c: C, id?: string, preset?: string) => {
   const p = await loadCommand(c.env.DB, id);
   if (!p) return c.redirect("/command", 302);
-  return page(c, p.conv ? p.conv.conversation.title : "AI 指令", <CommandView {...p} text={presetById(preset)?.prompt} />);
+  const asked = presetById(preset);
+  return page(c, p.conv ? p.conv.conversation.title : say("AI 指令"), <CommandView {...p} text={asked ? say(asked.prompt) : undefined} />);
 };
 
 // Sending a message: it is stored and handed to the background to answer, and the request answers at once. A new

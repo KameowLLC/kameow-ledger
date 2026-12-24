@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { say } from "../src/i18n";
 import { checkUploads, fileKind, MAX_UPLOAD_BYTES, storedUpload, UPLOAD_ACCEPT, UPLOAD_EXTENSIONS, UPLOAD_HINT } from "../src/lib/upload";
 
 const text = (s: string) => new TextEncoder().encode(s);
@@ -30,7 +31,7 @@ describe("the accepted file types, and what each allows", () => {
     expect(fileKind(kind.type)).toEqual(kind);
     expect(UPLOAD_ACCEPT.split(",")).toContain(kind.type);
     expect(UPLOAD_EXTENSIONS).toContain(kind.ext);
-    expect(UPLOAD_HINT).toContain(kind.label);
+    expect(say(UPLOAD_HINT)).toContain(kind.label);
   });
 
   const refused = [
@@ -48,7 +49,7 @@ describe("the accepted file types, and what each allows", () => {
   it("the browser is offered the accepted types and nothing else", () => {
     expect(UPLOAD_ACCEPT.split(",").sort()).toEqual(accepted.slice(0, 5).map((a) => a.kind.type).sort());
     expect([...UPLOAD_EXTENSIONS].sort()).toEqual(accepted.slice(0, 5).map((a) => a.kind.ext).sort());
-    expect(UPLOAD_HINT).toBe("JPEG、PNG、WebP、HEIC 或 PDF，每個檔案最大 10 MB");
+    expect(say(UPLOAD_HINT)).toBe("JPEG、PNG、WebP、HEIC 或 PDF，每個檔案最大 10 MB");
   });
 
   it("a type that is not accepted allows nothing", () => {

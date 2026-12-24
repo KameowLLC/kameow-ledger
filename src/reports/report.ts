@@ -2,7 +2,10 @@
 // now (src/ledger/readings.ts).
 import { OWNER_5472 } from "../category-roles";
 import type { Category } from "../categories";
+import { said } from "../i18n";
+import { rowInWords } from "../ledger/query";
 import { asBooked, countedNow } from "../ledger/readings";
+import type { Txn } from "../ledger/write";
 
 export interface ReportLine {
   code: string;
@@ -17,9 +20,9 @@ export interface Report {
   income: ReportLine[];
   expenses: ReportLine[];
   totals: { income_cents: number; expense_cents: number; net_cents: number };
-  /** 資本支出（asset 類），不計入費用 */
+  /** 資本支出 (the asset kind): not an expense */
   capex_cents: number;
-  /** 內部轉帳的加總。同一期間內轉出轉入都入帳時是 0；跨期間的轉帳會暫時不是 0 */
+  /** The 內部轉帳 added up: 0 when both sides fall in the period; not 0 for a while when a transfer crosses its end */
   transfer_cents: number;
   uncategorized: { count: number; cents: number };
   needs_review: number;
@@ -42,15 +45,15 @@ export async function buildReport(db: D1Database, from: string, to: string): Pro
     totals: { income_cents: 0, expense_cents: 0, net_cents: 0 },
     capex_cents: 0, transfer_cents: 0, uncategorized: { count: 0, cents: 0 }, needs_review: 0,
   };
-  for (const row of results) {
+  for (const { name, ...row } of results) {
     r.needs_review += row.review;
     if (row.kind === "income") {
-      // 退款（4100）是負數，會自動抵減收入
-      r.income.push({ code: row.code, name: row.name, cents: row.cents, count: row.count });
+      // Refunds (4100) are negative, so they reduce the income by themselves
+      r.income.push({ code: row.code, name: said(name), cents: row.cents, count: row.count });
       r.totals.income_cents += row.cents;
     } else if (row.kind === "expense") {
-      // 支出是負數，取負號後呈現；廠商退款是正數，會自動抵減
-      r.expenses.push({ code: row.code, name: row.name, cents: -row.cents, count: row.count });
+      // Money out is negative and shown as positive; a supplier's refund is positive and reduces the expense by itself
+      r.expenses.push({ code: row.code, name: said(name), cents: -row.cents, count: row.count });
       r.totals.expense_cents += -row.cents;
     } else if (row.kind === "asset") r.capex_cents += -row.cents;
     else if (row.kind === "transfer") r.transfer_cents += row.cents;
@@ -64,6 +67,7 @@ export async function buildReport(db: D1Database, from: string, to: string): Pro
 export interface OwnerDetail {
   id: string;
   txn_date: string;
+  source: Txn["source"];
   payee_raw: string | null;
   description: string | null;
   category_code: string;
@@ -111,14 +115,14 @@ export const ownerCorrected = (d: Pick<OwnerDetail, "category_code" | "booked_ca
 export async function buildOwner5472(db: D1Database, from: string, to: string): Promise<Owner5472> {
   const { results } = await db
     .prepare(
-      `SELECT t.id, t.txn_date, t.payee_raw, t.description, t.category_code, t.booked_category_code, t.amount_cents, a.name AS account_name, (a.kind = 'owner') AS owner_paid
+      `SELECT t.id, t.txn_date, t.source, t.payee_raw, t.description, t.category_code, t.booked_category_code, t.amount_cents, a.name AS account_name, (a.kind = 'owner') AS owner_paid
        FROM ${countedNow("t")} JOIN money_accounts a ON a.id = t.account_id JOIN categories c ON c.code = t.category_code
        WHERE t.txn_date BETWEEN ? AND ? AND (c.is_5472 = 1 OR a.kind = 'owner')
        ORDER BY t.txn_date, t.id`,
     )
     .bind(from, to)
     .all<OwnerDetail>();
-  const o: Owner5472 = { from, to, contribution_cents: 0, distribution_cents: 0, loan_in_cents: 0, loan_out_cents: 0, owner_paid_cents: 0, reimbursement_cents: 0, details: results };
+  const o: Owner5472 = { from, to, contribution_cents: 0, distribution_cents: 0, loan_in_cents: 0, loan_out_cents: 0, owner_paid_cents: 0, reimbursement_cents: 0, details: results.map(rowInWords) };
   for (const d of results) {
     const line = ownerLine(d);
     if (line) o[`${line}_cents`] += OWNER_LINE_IN.includes(line) ? d.amount_cents : -d.amount_cents;

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { commandTools } from "../src/command/tools";
+import { inLang, say } from "../src/i18n";
 import { upsertSourceTxn } from "../src/ledger/write";
 import type { Form } from "../src/lib/form";
 import {
@@ -98,7 +99,7 @@ describe("規則的條件", () => {
     expect(columns.sort()).toEqual(Object.keys(NO_CONDITIONS).sort());
     for (const k of columns) expect(CONDITION_COLUMN_LABEL[k as keyof RuleConditions], k).toBeTruthy();
     expect(Object.keys(CONDITION_COLUMN_LABEL).sort()).toEqual(columns.sort());
-    expect([CONDITION_COLUMN_LABEL.amount_min_cents, CONDITION_COLUMN_LABEL.amount_max_cents]).toEqual(["金額下限", "金額上限"]);
+    expect([CONDITION_COLUMN_LABEL.amount_min_cents, CONDITION_COLUMN_LABEL.amount_max_cents].map((l) => say(l))).toEqual(["金額下限", "金額上限"]);
   });
 
   it("a 規則 reads whole, 方向 and 金額範圍 included", () => {
@@ -108,10 +109,18 @@ describe("規則的條件", () => {
     expect(onlyCondition(r)).toBeNull();
   });
 
+  it("in English a 規則 is one sentence, with one capital at its start", () => {
+    const [desc, card] = [{ desc_type: "contains" as const, desc_value: "PLAN" }, { card_id: "c-1111" }];
+    const english = (r: Partial<RuleConditions>) => inLang("en", () => describeRule({ ...NO_CONDITIONS, ...r }));
+    expect(english({ payee_type: "equals", payee_value: "GITHUB", ...desc, ...card, direction: "out" })).toBe("Payee equals “GITHUB” and description contains “PLAN” and card is “Card …1111” and direction is money out");
+    expect(english({ ...desc, gl_code: "6200" })).toBe("Description contains “PLAN” and GL code is “6200”");
+    expect(english({ txn_kind: "outgoingPayment", ...card })).toBe("Transaction type is “outgoingPayment” and card is “Card …1111”");
+  });
+
   it("a 規則 needs a condition that picks transactions out: 方向 and 金額範圍 alone match nothing and are not saved", () => {
     const narrow = { ...NO_CONDITIONS, direction: "out" as const, amount_max_cents: 5000 };
     expect(conditionsMatch(narrow, txn(), facts())).toBe(false);
-    expect(conditionsProblem(narrow)?.message).toBe("至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品");
+    expect(conditionsProblem(narrow)?.message).toBe("至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或 Stripe 商品");
     expect(conditionsProblem({ ...narrow, payee_type: "contains", payee_value: "GIT", amount_min_cents: 6000 })?.message).toBe("金額下限不能大於上限");
     expect(conditionsProblem({ ...narrow, payee_type: "contains", payee_value: "GIT" })).toBeNull();
   });
@@ -137,7 +146,7 @@ describe("規則的條件", () => {
 describe("規則的條件, as the AI 指令 gives and sees them", () => {
   const TODAY = "2026-03-20";
   const ROWS = Object.entries(CASES) as [ConditionKey, (typeof CASES)[ConditionKey]][];
-  const labels = (offered: boolean) => ROWS.filter(([, c]) => !!c.given === offered).map(([k]) => RULE_CONDITIONS[k].label);
+  const labels = (offered: boolean) => ROWS.filter(([, c]) => !!c.given === offered).map(([k]) => say(RULE_CONDITIONS[k].label));
   const aiPart = (key: ConditionKey) => (RULE_CONDITIONS[key] as Condition).ai;
   /** The rest of the 規則, given in the same fields by the form and by the AI: another condition, since 方向 and 金額範圍 only narrow. */
   const rest = (key: ConditionKey) => ({ ...(key === "desc" ? { payee_value: "example" } : { desc_value: "example" }), category_code: "6200" });
@@ -207,7 +216,7 @@ describe("規則的條件, as the AI 指令 gives and sees them", () => {
       expect(proposals).toEqual([{ kind: "rule_add", label: "P1", rule: without }]);
       expect(await call("propose_rule_edit", { id: await saveRule(db(), without), ...tried })).toEqual({ error: "沒有要改的欄位" });
 
-      const { label } = RULE_CONDITIONS[key];
+      const label = say(RULE_CONDITIONS[key].label);
       const { promptLine, description } = tool("propose_rule");
       expect(promptLine).not.toContain(label);
       expect(description.split("。").filter((s) => s.includes(label))).toEqual([expect.stringMatching(/條件你不能設，負責人可以在卡片上選$/)]);

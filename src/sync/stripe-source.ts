@@ -9,8 +9,11 @@
 //
 // A key never leaves this file's callers: it is not written to D1, logs, 警示 or errors (ADR 0011 §3).
 
+import { msg, type Label, type Message } from "../i18n";
 import type { SourceTxn } from "../ledger/write";
+import { Failure } from "../lib/errors";
 import { bizDate } from "../lib/util";
+import { STRIPE_DESCRIPTION } from "./stripe-facts";
 
 export const STRIPE_API = "https://api.stripe.com/v1";
 
@@ -31,26 +34,26 @@ export interface StripeAccountConfig {
  * value that does not read gives no account at all and a problem that says what is wrong and where, never a value from
  * it (it holds keys).
  */
-export function stripeAccounts(raw: string | undefined): { accounts: StripeAccountConfig[]; problem: string | null } {
+export function stripeAccounts(raw: string | undefined): { accounts: StripeAccountConfig[]; problem: Message | null } {
   if (!raw?.trim()) return { accounts: [], problem: null };
-  const bad = (problem: string) => ({ accounts: [], problem: `STRIPE_ACCOUNTS 設定有誤：${problem}。在修正之前，Stripe 帳戶都不會同步。` });
+  const bad = (problem: Message) => ({ accounts: [], problem: msg("STRIPE_ACCOUNTS 設定有誤：{problem}。在修正之前，Stripe 帳戶都不會同步。", { problem }) });
   let list: unknown;
   try {
     list = JSON.parse(raw);
   } catch {
-    return bad("不是 JSON");
+    return bad(msg("不是 JSON"));
   }
-  if (!Array.isArray(list)) return bad("要是一個清單（[ { \"name\": …, \"key\": … } ]）");
+  if (!Array.isArray(list)) return bad(msg("要是一個清單（{shape}）", { shape: '[ { "name": …, "key": … } ]' }));
   const accounts: StripeAccountConfig[] = [];
   for (const [i, item] of list.entries()) {
-    const which = `第 ${i + 1} 個帳戶`;
-    if (!item || typeof item !== "object" || Array.isArray(item)) return bad(`${which}不是 { name, key } 的物件`);
+    const wrong = (what: Label) => bad(msg("第 {n} 個帳戶{what}", { n: i + 1, what: msg(what) }));
+    if (!item || typeof item !== "object" || Array.isArray(item)) return bad(msg("第 {n} 個帳戶不是 {shape} 的物件", { n: i + 1, shape: "{ name, key }" }));
     const { name, key, webhookSecret } = item as Record<string, unknown>;
-    if (typeof name !== "string" || !name.trim()) return bad(`${which}少了 name`);
-    if (typeof key !== "string" || !key.trim()) return bad(`${which}少了 key`);
+    if (typeof name !== "string" || !name.trim()) return wrong("少了 name");
+    if (typeof key !== "string" || !key.trim()) return wrong("少了 key");
     // Only a restricted key: a secret key (sk_) can write, and the ledger only reads
-    if (!/^rk_(live|test)_\S+$/.test(key.trim())) return bad(`${which}的 key 不是限制金鑰（要是 rk_ 開頭的唯讀金鑰）`);
-    if (webhookSecret !== undefined && (typeof webhookSecret !== "string" || !webhookSecret.trim())) return bad(`${which}的 webhookSecret 要是文字`);
+    if (!/^rk_(live|test)_\S+$/.test(key.trim())) return wrong("的 key 不是限制金鑰（要是 rk_ 開頭的唯讀金鑰）");
+    if (webhookSecret !== undefined && (typeof webhookSecret !== "string" || !webhookSecret.trim())) return wrong("的 webhookSecret 要是文字");
     accounts.push({ name: name.trim(), key: key.trim(), ...(webhookSecret ? { webhookSecret: (webhookSecret as string).trim() } : {}) });
   }
   return { accounts, problem: null };
@@ -289,17 +292,6 @@ export const isPayout = (b: Pick<StripeBalanceTxnRecord, "reporting_category">) 
 /** The external ids the ledger records a balance transaction under: the 交易 of its amount, and of its fee when split. */
 export const stripeExternalIds = (b: StripeBalanceTxnRecord): string[] => (isSplit(b) && b.fee !== 0 ? [b.id, `${b.id}:fee`] : [b.id]);
 
-/** The description of a 交易 that is not a payment's own (a payment's is its product names). */
-const DESCRIPTION: Readonly<Record<string, string>> = {
-  fee: "Stripe 手續費",
-  refund: "Stripe 退款",
-  refund_failure: "Stripe 退款失敗",
-  dispute: "Stripe 爭議款",
-  dispute_reversal: "Stripe 爭議款退回",
-  payout: "Stripe 撥款",
-  payout_reversal: "Stripe 撥款退回",
-};
-
 /**
  * A balance transaction as the ledger records it (ADR 0011 §4): a payment or a dispute as its gross amount and, when the
  * fee is not 0, minus its fee (`…:fee`); anything else as one 交易 of its net. Dated by `created`, in Wyoming time.
@@ -320,9 +312,9 @@ export function stripeSourceTxns(
   const txn = (external_id: string, amount_cents: number, description: string | null, part: "gross" | "fee" | "net"): Omit<SourceTxn, "account_id"> => ({
     source: "stripe", external_id, status: "posted", date: bizDate(ts), source_ts: ts, amount_cents, payee_raw: "Stripe", description, raw_json: raw(part),
   });
-  if (!isSplit(b)) return [txn(b.id, b.net, DESCRIPTION[b.reporting_category] ?? `Stripe ${b.reporting_category}`, "net")];
-  const gross = isPayment(b) ? more.payment?.products.map((p) => p.name).join("、") || null : DESCRIPTION.dispute;
-  return [txn(b.id, b.amount, gross, "gross"), ...(b.fee !== 0 ? [txn(`${b.id}:fee`, -b.fee, DESCRIPTION.fee, "fee")] : [])];
+  if (!isSplit(b)) return [txn(b.id, b.net, (STRIPE_DESCRIPTION as Record<string, string>)[b.reporting_category] ?? `Stripe ${b.reporting_category}`, "net")];
+  const gross = isPayment(b) ? more.payment?.products.map((p) => p.name).join(", ") || null : STRIPE_DESCRIPTION.dispute;
+  return [txn(b.id, b.amount, gross, "gross"), ...(b.fee !== 0 ? [txn(`${b.id}:fee`, -b.fee, STRIPE_DESCRIPTION.fee, "fee")] : [])];
 }
 
 // ---- The HTTP adapter ----
@@ -339,12 +331,12 @@ export function httpStripe(key: string, f: typeof fetch = fetch): StripeSource {
     const qs = q.toString();
     const res = await f(`${STRIPE_API}${path}${qs ? `?${qs}` : ""}`, { headers: { Authorization: `Bearer ${key}`, Accept: "application/json" } });
     if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`Stripe API 回應 ${res.status}`);
+    if (!res.ok) throw new Failure(msg("{name} API 回應 {status}", { name: "Stripe", status: res.status }));
     return (await res.json()) as T;
   }
   const must = async <T>(path: string): Promise<T> => {
     const r = await get<T>(path);
-    if (!r) throw new Error("Stripe API 回應 404");
+    if (!r) throw new Failure(msg("{name} API 回應 {status}", { name: "Stripe", status: 404 }));
     return r;
   };
   return {
@@ -444,7 +436,7 @@ export function memoryStripes(byKey: Record<string, StripeRecords>): StripeConne
     const r = byKey[a.key];
     if (r) return memoryStripe(r);
     const refused = async (): Promise<never> => {
-      throw new Error("Stripe API 回應 401");
+      throw new Failure(msg("{name} API 回應 {status}", { name: "Stripe", status: 401 }));
     };
     return { account: refused, balance: refused, page: refused, payment: refused, payout: refused, event: refused, balanceTxn: refused };
   };

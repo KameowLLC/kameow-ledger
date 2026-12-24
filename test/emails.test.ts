@@ -6,6 +6,7 @@ import { memoryMercury } from "../src/sync/mercury-source";
 import { upsertSourceTxn } from "../src/ledger/write";
 import { isLocked } from "../src/ledger/periods";
 import { alertTarget, conditionHolds } from "../src/alerts";
+import { msg, said } from "../src/i18n";
 
 import { addDays } from "../src/lib/util";
 import { addCustomDeadline, checkDeadlines, completeDeadline, extendDeadline } from "../src/deadlines";
@@ -206,9 +207,9 @@ describe("關帳封存信", () => {
     const { sent, E } = mailer();
     await seed();
     await post("/periods/2026-03/lock", {}, { env: E });
-    const all = async (sql: string) => (await db().prepare(sql).all()).results;
-    const openAlerts = () => all("SELECT message, severity FROM alerts WHERE kind = 'job_failed' AND ref = 'archive_email' AND resolved_at IS NULL");
-    const runs = () => all("SELECT status, error FROM sync_runs WHERE job = 'archive_email' ORDER BY rowid");
+    const all = async <T = unknown>(sql: string) => (await db().prepare(sql).all<T>()).results;
+    const openAlerts = async () => (await all<{ message: string; severity: string }>("SELECT message, severity FROM alerts WHERE kind = 'job_failed' AND ref = 'archive_email' AND resolved_at IS NULL")).map((a) => ({ ...a, message: said(a.message) }));
+    const runs = () => all<{ status: string; error: string | null }>("SELECT status, error FROM sync_runs WHERE job = 'archive_email' ORDER BY rowid");
 
     expect(await (await post("/periods/2026-03/archive-email", {}, { env: envWith(brokenMail) })).text()).toBe('<span class="neg">寄信失敗：E_SENDER_NOT_VERIFIED</span>');
     expect(await runs()).toEqual([{ status: "ok", error: null }, { status: "failed", error: "E_SENDER_NOT_VERIFIED" }]);
@@ -311,7 +312,7 @@ describe("關帳封存信", () => {
   /** The request that closed the month ended a while ago */
   const minutesLater = () => db().prepare("UPDATE alerts SET created_at = ? WHERE kind = 'archive_not_stored'").bind(new Date(Date.now() - 2 * 60_000).toISOString()).run();
   const openArchiveAlerts = async () =>
-    (await db().prepare("SELECT kind, ref, severity, message FROM alerts WHERE resolved_at IS NULL ORDER BY ref").all()).results;
+    (await db().prepare("SELECT kind, ref, severity, message FROM alerts WHERE resolved_at IS NULL ORDER BY ref").all<{ kind: string; ref: string; message: string }>()).results.map((a) => ({ ...a, message: said(a.message) }));
 
   it("when R2 refuses the write, then the month stays closed, the email still goes and an alert names the month to close again", async () => {
     const { sent, E } = mailer();
@@ -322,7 +323,7 @@ describe("關帳封存信", () => {
     expect(await openArchiveAlerts()).toEqual([
       { kind: "archive_not_stored", ref: "2026-03", severity: "warning", message: "2026-03 的關帳封存檔沒有存進 R2（R2 is unavailable）。解除這個月再關一次就會重存。" },
     ]);
-    expect(alertTarget({ kind: "archive_not_stored", ref: "2026-03" })).toEqual({ href: "/periods", label: "去關帳" });
+    expect(alertTarget({ kind: "archive_not_stored", ref: "2026-03" })).toEqual({ href: "/periods", label: msg("去關帳") });
     expect(await one("SELECT status, json_extract(stats_json, '$.failed') AS failed FROM sync_runs WHERE job = 'archive_files'")).toEqual({ status: "ok", failed: 1 });
   });
 

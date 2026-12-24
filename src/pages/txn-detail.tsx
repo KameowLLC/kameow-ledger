@@ -3,11 +3,12 @@
 // its 修改紀錄; and the routes of those forms.
 // For the owner only: no AI reads this loader (the AI 指令's get_txn is shaped in src/ai-view.ts).
 import type { FC } from "hono/jsx";
+import { dots, msg, named, say } from "../i18n";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
-import { provenanceLabel } from "../ledger/provenance";
+import { provenanceLabel, reasonInWords } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
 import { TXN_FIELDS as F, correctCategory, noteBlocker, txnShown, updateTxnNote, voidManualTxn } from "../ledger/write";
-import { ACTION_LABEL, ACTOR_LABEL, changeLines, label, shownBy } from "../lib/audit";
+import { ACTOR_LABEL, actionInWords, changeLines, shownBy } from "../lib/audit";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT, UPLOAD_HINT } from "../lib/upload";
@@ -52,24 +53,26 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
   const { t, cats, cat, can, bankRows, relatedMercury: relTxns, related, receipts, history } = d;
   const id = t.id;
   const lockedPosted = !!t.locked && t.status === "posted";
+  /** Why its 分類 is corrected with a 調整 and not edited */
+  const adjustOnly = lockedPosted ? msg("這個月已關帳") : msg("這筆交易已經用調整改過分類");
   return (
     <>
-      <PageHead back={["/transactions", "交易"]} title={<>{t.payee_raw || "（無對象）"} <Money cents={t.amount_cents} signed /></>} sub={`${t.txn_date}・${t.account_name}`} />
+      <PageHead back={["/transactions", say("交易")]} title={<>{t.payee_raw || say("（無對象）")} <Money cents={t.amount_cents} signed /></>} sub={dots(t.txn_date, t.account_name)} />
       <div class="panel">
         <dl class="kv">
-          <dt>狀態</dt><dd><StatusChips t={t} />{lockedPosted && <span class="chip">已關帳</span>}</dd>
-          <dt>記帳日</dt><dd>{t.txn_date}{t.source_date !== t.txn_date && <span class="muted">（來源日期 {t.source_date}）</span>}</dd>
-          <dt>帳戶</dt><dd>{t.account_name}<span class="muted small">（{d.accountType}）</span></dd>
-          <dt>描述</dt><dd>{t.description || "—"}</dd>
-          <dt>分類</dt><dd>{t.category_code} {cat?.name}{d.adjustedTo && <span class="muted">（已調整為 {d.adjustedTo.code} {d.adjustedTo.name}）</span>}</dd>
-          <dt>分類來源</dt><dd>{provenanceLabel(t.classified_by)}{t.ai_confidence != null && `（信心度 ${t.ai_confidence.toFixed(2)}）`}</dd>
-          {t.ai_reason && (<><dt>AI 的理由</dt><dd>{t.ai_reason}</dd></>)}
-          <dt>備註</dt><dd>{t.note || "—"}</dd>
-          <dt>來源</dt><dd>{t.source}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>
+          <dt>{say("狀態")}</dt><dd><StatusChips t={t} />{lockedPosted && <span class="chip">{say("已關帳")}</span>}</dd>
+          <dt>{say("記帳日")}</dt><dd>{t.txn_date}{t.source_date !== t.txn_date && <span class="muted">{say("（來源日期 {date}）", { date: t.source_date })}</span>}</dd>
+          <dt>{say("帳戶##一個")}</dt><dd>{t.account_name}<span class="muted small">{say("（{note}）", { note: d.accountType })}</span></dd>
+          <dt>{say("描述")}</dt><dd>{t.description || "—"}</dd>
+          <dt>{say("分類")}</dt><dd>{t.category_code} {cat?.name}{d.adjustedTo && <span class="muted">{say("（已調整為 {code} {name}）", { code: d.adjustedTo.code, name: d.adjustedTo.name })}</span>}</dd>
+          <dt>{say("分類來源")}</dt><dd>{provenanceLabel(t.classified_by)}{t.ai_confidence != null && say("（信心度 {n}）", { n: t.ai_confidence.toFixed(2) })}</dd>
+          {t.ai_reason && (<><dt>{say("原因")}</dt><dd>{reasonInWords(t)}</dd></>)}
+          <dt>{say("備註")}</dt><dd>{t.note || "—"}</dd>
+          <dt>{say("來源")}</dt><dd>{t.source}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>
         </dl>
         {can.reclassify && (
           <div class="row" style="margin-top:12px">
-            <OpenDialog target={`ai-${t.id}`} ghost>請 AI 重新分類</OpenDialog>
+            <OpenDialog target={`ai-${t.id}`} ghost>{say("請 AI 重新分類")}</OpenDialog>
             <ReclassifyDialog t={t} />
           </div>
         )}
@@ -77,15 +80,15 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
 
       {bankRows.length > 0 && (
         <div class="panel">
-          <strong>{t.source === "stripe" ? "Stripe 資料" : "銀行資料"}</strong>
+          <strong>{t.source === "stripe" ? say("Stripe 資料") : say("銀行資料")}</strong>
           <dl class="kv" style="margin-top:8px">
             {bankRows.map((r) => (
               <>
                 <dt>{r.label}</dt>
                 <dd>
                   {r.href ? <a href={r.href} target="_blank" rel="noopener noreferrer">{r.value} ↗</a> : r.value}
-                  {r.ai && <span class="chip" style="margin-left:6px" title="AI 分類時也會看到這個欄位">AI</span>}
-                  {r.label === "相關交易" && relTxns.length > 0 && (
+                  {r.ai && <span class="chip" style="margin-left:6px" title={say("AI 分類時也會看到這個欄位")}>AI</span>}
+                  {r.label === say("相關交易") && relTxns.length > 0 && (
                     <div class="small">
                       {relTxns.map((x) => <div><a href={`/transactions/${x.id}`}>{x.txn_date} {x.payee_raw ?? ""} {fmtMoney(x.amount_cents)}</a> <span class="muted">{x.kind}</span></div>)}
                     </div>
@@ -99,16 +102,16 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
 
       {related.length > 0 && (
         <div class="panel">
-          <strong>相關交易</strong>
+          <strong>{say("相關交易")}</strong>
           {related.map((r) => (
-            <div class="small"><a href={`/transactions/${r.id}`}>{r.txn_date} {fmtMoney(r.amount_cents)} {r.category_code}</a> <span class="muted">{r.id === t.linked_txn_id ? "轉帳的另一邊" : r.id === t.adjusts_txn_id ? "被調整的原交易" : r.description}</span></div>
+            <div class="small"><a href={`/transactions/${r.id}`}>{r.txn_date} {fmtMoney(r.amount_cents)} {r.category_code}</a> <span class="muted">{r.id === t.linked_txn_id ? say("轉帳的另一邊") : r.id === t.adjusts_txn_id ? say("被調整的原交易") : r.description}</span></div>
           ))}
         </div>
       )}
 
       <div class="panel" id="receipts">
-        <strong>收據</strong>
-        {receipts.length === 0 && <p class="small muted">還沒有收據。</p>}
+        <strong>{say("收據")}</strong>
+        {receipts.length === 0 && <p class="small muted">{say("還沒有收據。")}</p>}
         <div class="receipts">
           {receipts.map((r) => (
             <div class="receipt">
@@ -118,67 +121,67 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
                 <a class="file" href={`/receipts/${r.id}`} target="_blank" rel="noopener">{fileKind(r.content_type).label}</a>
               )}
               <div class="small"><a href={`/receipts/${r.id}`} target="_blank" rel="noopener">{r.filename}</a></div>
-              <div class="small muted">{(r.size_bytes / 1024).toFixed(0)} KB・{bizDate(r.uploaded_at)}</div>
-              <Send to={`/receipts/${r.id}/delete`}><button class="ghost" type="submit">刪除</button></Send>
+              <div class="small muted">{dots(`${(r.size_bytes / 1024).toFixed(0)} KB`, bizDate(r.uploaded_at))}</div>
+              <Send to={`/receipts/${r.id}/delete`}><button class="ghost" type="submit">{say("刪除")}</button></Send>
             </div>
           ))}
         </div>
         <Send to={`/transactions/${id}/receipts`} files style="margin-top:10px">
           <div class="row">
             <input type="file" name="file" accept={UPLOAD_ACCEPT} multiple required />
-            <button type="submit">上傳</button>
-            <span class="small muted">{UPLOAD_HINT}</span>
+            <button type="submit">{say("上傳")}</button>
+            <span class="small muted">{say(UPLOAD_HINT)}</span>
           </div>
         </Send>
       </div>
 
       {can.edit && (
         <Send class="panel" to={`/transactions/${id}/edit`} shown={{ ...txnShown(t), note: t.note }} style="max-width:520px">
-          <Field label="分類" id="txn-edit-category_code"><CategorySelect id="txn-edit-category_code" cats={cats} value={t.category_code} /></Field>
-          <Field label={F.note.label} id="txn-edit-note"><input id="txn-edit-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
-          <div class="field"><label><input type="checkbox" name="make_rule" value="1" /> 之後同一個對象（{t.payee_norm || "—"}）都用這個分類</label></div>
+          <Field label={say("分類")} id="txn-edit-category_code"><CategorySelect id="txn-edit-category_code" cats={cats} value={t.category_code} /></Field>
+          <Field label={say(F.note.label)} id="txn-edit-note"><input id="txn-edit-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
+          <div class="field"><label><input type="checkbox" name="make_rule" value="1" /> {say("之後同一個對象（{payee}）都用這個分類", { payee: t.payee_norm || "—" })}</label></div>
           <div class="row">
-            <button type="submit">儲存並確認</button>
-            {can.void && <SendButton to={`/transactions/${id}/void`} class="danger">作廢</SendButton>}
+            <button type="submit">{say("儲存並確認")}</button>
+            {can.void && <SendButton to={`/transactions/${id}/void`} class="danger">{say("作廢")}</SendButton>}
           </div>
         </Send>
       )}
       {!can.edit && !noteBlocker(t) && (
         // The 分類 is corrected by 調整 here, but the 備註 is commentary: it changes alone, and nothing else does
         <Send class="panel" to={`/transactions/${id}/note`} shown={{ note: t.note }} style="max-width:520px">
-          <p class="small muted">{lockedPosted ? "這個月已關帳" : "這筆交易已經用調整改過分類"}，這裡只改備註：分類和確認狀態都不會變。</p>
-          <Field label={F.note.label} id="txn-note"><input id="txn-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
-          <button type="submit">儲存備註</button>
+          <p class="small muted">{say("{why}，這裡只改備註：分類和確認狀態都不會變。", { why: adjustOnly })}</p>
+          <Field label={say(F.note.label)} id="txn-note"><input id="txn-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
+          <button type="submit">{say("儲存備註")}</button>
         </Send>
       )}
       {can.adjust && d.stripeProposal && (
         // Confirming the proposal is the page's own 調整, with the 分類 and the reason filled in
         <Send class="panel" to={`/transactions/${id}/adjust`} shown={txnShown(t)} style="max-width:520px">
-          <strong>建議調整為 {d.stripeProposal.code} 內部轉帳</strong>
-          <p class="small muted">這筆是 Stripe 撥款到 Mercury：收入已經記在 Stripe 帳戶，記成 {t.effective_category_code} 會算兩次。{lockedPosted ? "這個月已關帳" : "這筆交易已經調整過"}，原交易不會被修改；確認後系統在今天記一對金額相反的調整，帳戶餘額不變。要維持原本的分類，就把這筆交易的警示標成已處理。</p>
+          <strong>{say("建議調整為 {code} 內部轉帳", { code: d.stripeProposal.code })}</strong>
+          <p class="small muted">{say("這筆是 Stripe 撥款到 Mercury：收入已經記在 Stripe 帳戶，記成 {code} 會算兩次。{why}，原交易不會被修改；確認後系統在今天記一對金額相反的調整，帳戶餘額不變。要維持原本的分類，就把這筆交易的警示標成已處理。", { code: t.effective_category_code, why: adjustOnly })}</p>
           <input type="hidden" name="category_code" value={d.stripeProposal.code} />
-          <Field label={F.reason.label} id="txn-stripe-reason"><input id="txn-stripe-reason" type="text" name="reason" value={d.stripeProposal.reason} {...F.reason.input} /></Field>
-          <button type="submit">確認調整為 {d.stripeProposal.code}</button>
+          <Field label={say(F.reason.label)} id="txn-stripe-reason"><input id="txn-stripe-reason" type="text" name="reason" value={d.stripeProposal.reason} {...F.reason.input} /></Field>
+          <button type="submit">{say("確認調整為 {code}", { code: d.stripeProposal.code })}</button>
         </Send>
       )}
       {can.adjust && (
         <Send class="panel" to={`/transactions/${id}/adjust`} shown={txnShown(t)} style="max-width:520px">
-          <strong>調整分類</strong>
-          <p class="small muted">{lockedPosted ? "這個月已關帳，" : "這筆交易已經調整過，"}原交易不會被修改。系統會在今天記一對金額相反的調整：一筆沖回目前的分類，一筆記到新分類，帳戶餘額不變。</p>
-          <Field label="新分類" id="txn-adjust-category_code"><CategorySelect id="txn-adjust-category_code" cats={cats} value={t.effective_category_code} /></Field>
-          <Field label={F.reason.label} id="txn-adjust-reason"><input id="txn-adjust-reason" type="text" name="reason" {...F.reason.input} /></Field>
-          <button type="submit">新增調整</button>
+          <strong>{say("調整分類")}</strong>
+          <p class="small muted">{say("{why}，原交易不會被修改。系統會在今天記一對金額相反的調整：一筆沖回目前的分類，一筆記到新分類，帳戶餘額不變。", { why: adjustOnly })}</p>
+          <Field label={say("新分類")} id="txn-adjust-category_code"><CategorySelect id="txn-adjust-category_code" cats={cats} value={t.effective_category_code} /></Field>
+          <Field label={say(F.reason.label)} id="txn-adjust-reason"><input id="txn-adjust-reason" type="text" name="reason" {...F.reason.input} /></Field>
+          <button type="submit">{say("新增調整")}</button>
         </Send>
       )}
 
-      <h2>修改紀錄</h2>
+      <h2>{say("修改紀錄")}</h2>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>時間（MT）</th><th>誰</th><th>動作</th><th>內容</th></tr></thead>
+          <thead><tr><th>{say("時間（MT）")}</th><th>{say("誰")}</th><th>{say("動作")}</th><th>{say("內容")}</th></tr></thead>
           <tbody>
-            {history.length === 0 && <tr><td colspan={4} class="muted">沒有修改紀錄。</td></tr>}
+            {history.length === 0 && <tr><td colspan={4} class="muted">{say("沒有修改紀錄。")}</td></tr>}
             {history.map((a) => (
-              <tr><td class="small">{bizDate(a.at)}</td><td>{label(ACTOR_LABEL, a.actor)}</td><td>{label(ACTION_LABEL, a.action)}</td><td class="small muted">{changeLines(a).map((x) => <div>{x}</div>)}</td></tr>
+              <tr><td class="small">{bizDate(a.at)}</td><td>{named(ACTOR_LABEL, a.actor)}</td><td>{actionInWords(a.action)}</td><td class="small muted">{changeLines(a).map((x) => <div>{x}</div>)}</td></tr>
             ))}
           </tbody>
         </table>
@@ -191,8 +194,8 @@ export const txnDetailRoutes = pageRoutes();
 
 txnDetailRoutes.get("/transactions/:id", async (c) => {
   const d = await loadTxnDetail(c.env.DB, c.req.param("id"));
-  if (!d) return c.text("找不到這筆交易", 404);
-  return page(c, "交易明細", <TxnDetailView {...d} />);
+  if (!d) return c.text(say("找不到這筆交易"), 404);
+  return page(c, say("交易明細"), <TxnDetailView {...d} />);
 });
 
 txnDetailRoutes.post("/transactions/:id/edit", async (c) => {

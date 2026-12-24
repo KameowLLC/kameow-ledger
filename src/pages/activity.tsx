@@ -1,8 +1,9 @@
 // The 紀錄 page: scheduled jobs (sync_runs), Mercury webhooks (webhook_events) and the audit log (audit_log) in one
 // timeline. How an operation's change reads is the audit module's (changeLines in src/lib/audit.ts).
 import type { FC } from "hono/jsx";
+import { labels, named, said, say, type Label } from "../i18n";
 import { jobLabel, seenRun, statsSummary, type JobRun } from "../job-runs";
-import { ACTION_LABEL, ACTOR_LABEL, ENTITY_LABEL, changeLines, label } from "../lib/audit";
+import { ACTOR_LABEL, actionInWords, changeLines } from "../lib/audit";
 import { fmtDateTime } from "../lib/util";
 import { PageHead, Tabs } from "../views/ui";
 import { eventTxns, type EventTxn, type WebhookOutcome } from "../webhook-delivery";
@@ -13,7 +14,7 @@ export const ACTIVITY_TABS = [
   ["jobs", "排程與同步"],
   ["webhook", "Webhook"],
   ["ops", "操作"],
-] as const;
+] as const satisfies readonly (readonly [string, Label])[];
 export type ActivityTab = (typeof ACTIVITY_TABS)[number][0];
 export const PAGE_SIZE = 100;
 
@@ -56,9 +57,12 @@ export async function loadActivity(db: D1Database, tab: ActivityTab, page: numbe
   return { tab, page, rows, hasNext: results.length > PAGE_SIZE, txnsOf: new Map(hooks.map((r, i) => [r.id, txns[i]])) };
 }
 
-const WEBHOOK_LABEL: Record<string, string> = { verify: "驗證請求", no_secret: "還沒設密鑰（沒處理）", rejected: "被拒絕" };
+/** A request not processed, by its kind: it has no event */
+const WEBHOOK_LABEL = labels({ verify: "驗證請求", no_secret: "還沒設密鑰（沒處理）", rejected: "被拒絕" });
+/** The answer such a request was given, as it is noted (noteUnprocessed): its status, then its words */
+const answerGiven = (outcome: string) => outcome.replace(/^(\d{3} )?(.*)$/s, (_, status = "", words) => status + said(words));
 /** What became of an event's 交易, and whether it is one to look at. */
-const OUTCOME: Record<WebhookOutcome, { label: string; kind: "ok" | "warn" | "" }> = {
+const OUTCOME: Record<WebhookOutcome, { label: Label; kind: "ok" | "warn" | "" }> = {
   ingested: { label: "已寫入", kind: "ok" },
   unchanged: { label: "沒有變更", kind: "ok" },
   blocked: { label: "月份已關帳，沒寫入", kind: "warn" },
@@ -69,7 +73,7 @@ const OUTCOME: Record<WebhookOutcome, { label: string; kind: "ok" | "warn" | "" 
   bad_date: { label: "日期看不懂，沒寫入", kind: "warn" },
 };
 const short = (v: unknown, max = 60): string => {
-  if (v == null) return "（空）";
+  if (v == null) return say("（空）");
   const s = typeof v === "string" ? v : JSON.stringify(v);
   return s.length > max ? s.slice(0, max) + "…" : s;
 };
@@ -90,9 +94,9 @@ const Chip = ({ kind, children }: { kind: "ok" | "err" | "warn" | ""; children: 
 export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: Map<string, EventTxn[]> }) => (
   <div class="tablewrap">
     <table class="cards activity">
-      <thead><tr><th>時間</th><th>類型</th><th>內容</th><th>結果</th></tr></thead>
+      <thead><tr><th>{say("時間")}</th><th>{say("類型")}</th><th>{say("內容")}</th><th>{say("結果")}</th></tr></thead>
       <tbody>
-        {rows.length === 0 && <tr><td colspan={4} class="muted">還沒有紀錄。</td></tr>}
+        {rows.length === 0 && <tr><td colspan={4} class="muted">{say("還沒有紀錄。")}</td></tr>}
         {rows.map((r) => {
           const when = <td style="white-space:nowrap" class="small">{fmtDateTime(r.at) ?? r.at}</td>;
           if (r.src === "job") {
@@ -101,50 +105,51 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
             return (
               <tr>
                 {when}
-                <td><span class="chip">排程與同步</span></td>
+                <td><span class="chip">{say("排程與同步")}</span></td>
                 <td>
                   {jobLabel(r.a)}
                   {/* A run that failed in part has both: what went wrong, and what it did */}
                   {error && <div class="small" style="color:var(--err)">{short(error, 200)}</div>}
                   <div class="small muted">{statsSummary(r.d)}</div>
                 </td>
-                <td>{status === "ok" ? <Chip kind="ok">成功</Chip> : status === "failed" ? <Chip kind="err">失敗</Chip> : <Chip kind="warn">執行中</Chip>}{secs != null && <div class="small muted">{secs} 秒</div>}</td>
+                <td>{status === "ok" ? <Chip kind="ok">{say("成功")}</Chip> : status === "failed" ? <Chip kind="err">{say("失敗")}</Chip> : <Chip kind="warn">{say("執行中")}</Chip>}{secs != null && <div class="small muted">{say("{n} 秒", { n: secs })}</div>}</td>
               </tr>
             );
           }
           if (r.src === "webhook") {
-            const local = WEBHOOK_LABEL[r.a];
+            const event = !Object.hasOwn(WEBHOOK_LABEL, r.a);
+            const what = named(WEBHOOK_LABEL, r.a);
             const stripe = r.d === "stripe";
             // A request not processed keeps the answer it was given ("401 …"); an event, what became of its 交易
-            const outcome = local ? undefined : OUTCOME[r.b as WebhookOutcome];
+            const outcome = event ? OUTCOME[r.b as WebhookOutcome] : undefined;
             const kind = r.a === "rejected" ? "err" : (outcome?.kind ?? (r.a === "verify" ? "ok" : "warn"));
             return (
               <tr>
                 {when}
                 <td><span class="chip">Webhook</span></td>
                 <td>
-                  {stripe ? `Stripe ${local ?? r.a}` : (local ?? r.a)}
+                  {stripe ? `Stripe ${what}` : what}
                   {(txnsOf.get(r.id) ?? []).map(({ id, txn }) => (
-                    <div class="small muted">{txn ? <a href={`/transactions/${txn}`}>查看交易</a> : `${stripe ? "Stripe 餘額異動" : "Mercury 交易"} ${id}`}</div>
+                    <div class="small muted">{txn ? <a href={`/transactions/${txn}`}>{say("查看交易")}</a> : `${stripe ? say("Stripe 餘額異動") : say("Mercury 交易")} ${id}`}</div>
                   ))}
                 </td>
-                <td><Chip kind={kind}>{outcome?.label ?? short(r.b, 40)}</Chip></td>
+                <td><Chip kind={kind}>{outcome ? say(outcome.label) : short(r.b && answerGiven(r.b), 100)}</Chip></td>
               </tr>
             );
           }
           const entity = r.b ?? "";
           const link = auditLink(entity, r.c ?? "");
-          const what = `${label(ACTION_LABEL, r.a)}${label(ENTITY_LABEL, entity)}`;
+          const what = actionInWords(r.a, entity);
           const diff = changeLines({ entity, before_json: r.d, after_json: r.e }, { short: true }).slice(0, MAX_LINES);
           return (
             <tr>
               {when}
-              <td><span class="chip">操作</span></td>
+              <td><span class="chip">{say("操作##一個")}</span></td>
               <td>
                 {link ? <a href={link}>{what}</a> : what}
                 {diff.length > 0 && <div class="small muted">{diff.map((x) => <div>{x}</div>)}</div>}
               </td>
-              <td class="small">{label(ACTOR_LABEL, r.f)}</td>
+              <td class="small">{named(ACTOR_LABEL, r.f)}</td>
             </tr>
           );
         })}
@@ -158,16 +163,16 @@ const href = (t: string, p = 1) => `/activity?${new URLSearchParams({ ...(t !== 
 
 export const ActivityView: FC<ActivityPage> = ({ tab, page: pageNo, rows, hasNext, txnsOf }) => (
   <>
-    <PageHead title="紀錄" sub="每日同步和其他排程工作、Mercury 和 Stripe 的 webhook、你在網站上的操作，新的在前。" />
+    <PageHead title={say("紀錄")} sub={say("每日同步和其他排程工作、Mercury 和 Stripe 的 webhook、你在網站上的操作，新的在前。")} />
     <div class="toolbar">
-      <Tabs label="紀錄的種類" items={ACTIVITY_TABS.map(([k, label]): [string, string, boolean] => [href(k), label, k === tab])} />
-      <span class="small muted">webhook 紀錄保留 30 天，其他紀錄一直保留。</span>
+      <Tabs label={say("紀錄的種類")} items={ACTIVITY_TABS.map(([k, label]): [string, string, boolean] => [href(k), say(label), k === tab])} />
+      <span class="small muted">{say("webhook 紀錄保留 30 天，其他紀錄一直保留。")}</span>
     </div>
     <ActivityTable rows={rows} txnsOf={txnsOf} />
     <div class="pager">
-      {pageNo > 1 && <a href={href(tab, pageNo - 1)}>← 較新</a>}
-      <span class="muted small">第 {pageNo} 頁</span>
-      {hasNext && <a href={href(tab, pageNo + 1)}>較舊 →</a>}
+      {pageNo > 1 && <a href={href(tab, pageNo - 1)}>{say("← 較新")}</a>}
+      <span class="muted small">{say("第 {n} 頁", { n: pageNo })}</span>
+      {hasNext && <a href={href(tab, pageNo + 1)}>{say("較舊 →")}</a>}
     </div>
   </>
 );
@@ -178,5 +183,5 @@ activityRoutes.get("/activity", async (c) => {
   const q = c.req.query();
   const tab = (ACTIVITY_TABS.find(([k]) => k === q.tab)?.[0] ?? "all") as ActivityTab;
   const pageNo = Math.max(1, Math.min(1000, Number(q.page) || 1));
-  return page(c, "紀錄", <ActivityView {...await loadActivity(c.env.DB, tab, pageNo)} />);
+  return page(c, say("紀錄"), <ActivityView {...await loadActivity(c.env.DB, tab, pageNo)} />);
 });

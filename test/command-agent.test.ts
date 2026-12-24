@@ -14,7 +14,7 @@ type Item = { from: "owner" | "ai" | "tool"; text: string };
 type Answer = { text: string; calls: { name: string; input: unknown }[] };
 
 const ECHO = z.object({ say: z.string() });
-const echo: CommandTool<typeof ECHO> = { name: "echo", step: "回聲", promptLine: "x", description: "x", input: ECHO, run: async ({ say }) => `echo:${say}` };
+const echo: CommandTool<typeof ECHO> = { name: "echo", step: "查交易", promptLine: "x", description: "x", input: ECHO, run: async ({ say }) => `echo:${say}` };
 
 /** A format that answers with `answers` in turn and records each request. */
 function fake(answers: (Answer | (() => Promise<Answer>))[]) {
@@ -63,9 +63,9 @@ describe("the AI 指令's tool loop", () => {
     expect(asked.map((a) => a.request)).toEqual([{ effort: "medium", timeoutMs: 90_000 }, { effort: "medium", timeoutMs: 90_000 }]);
   });
 
-  it("an answer with no text says so", async () => {
+  it("an answer with no text is empty, for the page to say so", async () => {
     const { format } = fake([{ text: " \n ", calls: [] }]);
-    expect((await runToolLoop(format, { history: [], message: owner, tools: [] })).answer).toBe("（AI 沒有回覆文字）");
+    expect((await runToolLoop(format, { history: [], message: owner, tools: [] })).answer).toBe("");
   });
 
   it("stops after 10 requests still calling tools", async () => {

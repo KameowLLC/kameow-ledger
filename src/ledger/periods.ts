@@ -3,6 +3,7 @@
 // board, closeBoard), closing and reopening, and the
 // period_unclosed 警示 for a month that should be closed by now. Once a month is closed its 已入帳 交易 do not change;
 // a correction is an adjustment.
+import { msg, say, toSay, type Said } from "../i18n";
 import { CHANGED_SQL, auditEntry } from "../lib/audit";
 import { conditionEnded, conditionHoldsOnlyFor } from "../alerts";
 import { UNCATEGORIZED } from "../category-roles";
@@ -40,17 +41,19 @@ export function monthsBetween(from: string, to: string): string[] {
 /** 範圍內還沒關帳的月份。空的就表示整段都關了，數字不會再變。 */
 export const openMonthsIn = (locked: Set<string>, from: string, to: string) => monthsBetween(from, to).filter((p) => !locked.has(p));
 
-/** 已關帳的錯誤訊息：「2026-03 已關帳，」加上不能做什麼。 */
-/** A refusal because a month is closed: the one the owner can lift, by reopening the month on the 關帳 page. */
+/**
+ * A refusal because a month is closed: the one the owner can lift, by reopening the month on the 關帳 page. `what` is a
+ * sentence on what cannot be done (不能修改).
+ */
 export class ClosedMonthError extends LedgerError {
-  constructor(public period: string, what: string) {
-    super(`${period} 已關帳，${what}`, 409);
+  constructor(public period: string, what: Said) {
+    super(msg("{period} 已關帳，{what}", { period, what: toSay(what) }), 409);
   }
 }
-export const lockedError = (period: string, what: string): LedgerError => new ClosedMonthError(period, what);
+export const lockedError = (period: string, what: Said): LedgerError => new ClosedMonthError(period, what);
 
-/** date 所在的月份已關帳就丟 409。what 說明不能做什麼，例如「不能修改」。 */
-export async function assertOpen(db: D1Database, date: string, what: string): Promise<void> {
+/** Refused (409) when the month `date` is in is closed. */
+export async function assertOpen(db: D1Database, date: string, what: Said): Promise<void> {
   const p = periodOf(date);
   if (await isLocked(db, p)) throw lockedError(p, what);
 }
@@ -103,7 +106,7 @@ export async function checkUnclosedPeriods(db: D1Database, today: string): Promi
   const lastMonth = shiftPeriod(periodOf(today), -1);
   const through = Number(today.slice(8, 10)) >= CLOSE_REMIND_DAY ? lastMonth : shiftPeriod(lastMonth, -1);
   const months = await unclosedPeriods(db, { to: through });
-  await conditionHoldsOnlyFor(db, "period_unclosed", new Map(months.map((p) => [p, `${p} 還沒關帳。關帳後數字才不會再變，報稅前要把整年關完。`])));
+  await conditionHoldsOnlyFor(db, "period_unclosed", new Map(months.map((period) => [period, msg("{period} 還沒關帳。關帳後數字才不會再變，報稅前要把整年關完。", { period })])));
   return months.length;
 }
 
@@ -129,11 +132,11 @@ export async function listPeriods(db: D1Database): Promise<PeriodRow[]> {
 
 /** A month key is a real YYYY-MM */
 const isPeriod = (period: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
-const MALFORMED_PERIOD = "月份格式不對";
+const MALFORMED_PERIOD = msg("月份格式不對");
 
 export interface CloseCheck {
   ok: boolean;
-  /** Every reason the month cannot be closed: its own, then the accounts'. What a refused 關帳 lists. */
+  /** Every reason the month cannot be closed, in the language of now: its own, then the accounts'. What a refused 關帳 lists. */
   problems: string[];
   /** The month's own: 待確認, 待分類, 這個月還沒結束, a balance from before it was over, 月份格式不對 */
   month: string[];
@@ -151,12 +154,12 @@ export interface CloseCheck {
  */
 function monthProblems(period: string, items: { review: number; uncategorized: number } | null | undefined, balances: BalanceRow[], today: string): string[] {
   const month: string[] = [];
-  if (items?.review) month.push(`還有 ${items.review} 筆待確認的交易`);
-  if (items?.uncategorized) month.push(`還有 ${items.uncategorized} 筆待分類的交易`);
-  if (!periodEnded(period, today)) return [...month, "這個月還沒結束"];
+  if (items?.review) month.push(say("還有 {n} 筆待確認的交易", { n: items.review }));
+  if (items?.uncategorized) month.push(say("還有 {n} 筆待分類的交易", { n: items.uncategorized }));
+  if (!periodEnded(period, today)) return [...month, say("這個月還沒結束")];
   for (const b of balances) {
     const reported = b.source_balance_at && bizDate(b.source_balance_at);
-    if (b.result === "matched" && reported && !periodEnded(period, reported)) month.push(`${b.name} 的銀行餘額是 ${reported} 的，這個月結束後還沒同步過`);
+    if (b.result === "matched" && reported && !periodEnded(period, reported)) month.push(say("{account} 的銀行餘額是 {date} 的，這個月結束後還沒同步過", { account: b.name, date: reported }));
   }
   return month;
 }
@@ -169,10 +172,14 @@ function monthProblems(period: string, items: { review: number; uncategorized: n
 function accountProblems(balances: BalanceRow[]): string[] {
   const accounts: string[] = [];
   for (const b of balances) {
-    if (b.result === "no_balance") accounts.push(`${b.name} 還沒有銀行餘額`);
-    if (b.result === "unread") accounts.push(`${b.name} 的交易還沒讀完，餘額還不能核對`);
-    if (b.result === "mismatched")
-      accounts.push(`${b.name} 的帳上餘額和銀行不一致：帳上 ${fmtMoney(b.book_cents)}，銀行 ${fmtMoney(b.source_cents!)}${b.source_balance_at ? `（銀行餘額時間 ${bizDate(b.source_balance_at)}）` : ""}`);
+    if (b.result === "no_balance") accounts.push(say("{account} 還沒有銀行餘額", { account: b.name }));
+    if (b.result === "unread") accounts.push(say("{account} 的交易還沒讀完，餘額還不能核對", { account: b.name }));
+    if (b.result === "mismatched") {
+      const says = { account: b.name, book: fmtMoney(b.book_cents), bank: fmtMoney(b.source_cents!) };
+      accounts.push(b.source_balance_at
+        ? say("{account} 的帳上餘額和銀行不一致：帳上 {book}，銀行 {bank}（銀行餘額時間 {date}）", { ...says, date: bizDate(b.source_balance_at) })
+        : say("{account} 的帳上餘額和銀行不一致：帳上 {book}，銀行 {bank}", says));
+    }
   }
   return accounts;
 }
@@ -182,7 +189,7 @@ function closeCheck(month: string[], accounts: string[]): CloseCheck {
   return { ok: problems.length === 0, problems, month, accounts };
 }
 
-const malformedCheck = (): CloseCheck => ({ ok: false, problems: [MALFORMED_PERIOD], month: [MALFORMED_PERIOD], accounts: [] });
+const malformedCheck = (): CloseCheck => closeCheck([say(MALFORMED_PERIOD)], []);
 
 /**
  * Can this month be closed on this day, and if not, why. It can when none of its 已入帳 交易 is 待確認 or 待分類, every

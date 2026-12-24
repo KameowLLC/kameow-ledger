@@ -2,6 +2,7 @@
 // with how many each tab holds, the totals of what the filter finds, changing a row's 分類 in place, the CSV export and the 新增交易 dialog.
 import type { FC } from "hono/jsx";
 import { FORM_DEFAULT } from "../category-roles";
+import { dots, listOf, msg, say } from "../i18n";
 import { acceptsManualTxns, listAccounts } from "../ledger/accounts";
 import { countTxns, exportTxns, getTxnRow, listTxns, type TxnFilter } from "../ledger/query";
 import { TXN_FIELDS as F, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
@@ -30,18 +31,18 @@ export async function loadNewTxnDialog(db: D1Database): Promise<NewTxnChoices> {
 
 /** The 新增交易 dialog (here and on 總覽). It only records in an account like 股東代墊. */
 export const NewTxnDialog: FC<NewTxnChoices & { open?: boolean }> = ({ cats, accounts, open = false }) => (
-  <Dialog id="dlg-txn" title="新增交易" action="/transactions" open={open}>
-    <p class="small muted" style="margin-top:0">用來記股東代墊（你用個人的錢替公司付的費用）。銀行帳戶的交易由同步寫入，不在這裡新增。</p>
-    <Field label={F.account_id.label} id="txn-new-account_id"><select id="txn-new-account_id" name="account_id">{accounts.map((a) => <option value={a.id}>{a.name}</option>)}</select></Field>
-    <Field label={F.txn_date.label} id="txn-new-txn_date"><input id="txn-new-txn_date" type="date" name="txn_date" value={bizDate()} required /></Field>
+  <Dialog id="dlg-txn" title={say("新增交易")} action="/transactions" open={open}>
+    <p class="small muted" style="margin-top:0">{say("用來記股東代墊（你用個人的錢替公司付的費用）。銀行帳戶的交易由同步寫入，不在這裡新增。")}</p>
+    <Field label={say(F.account_id.label)} id="txn-new-account_id"><select id="txn-new-account_id" name="account_id">{accounts.map((a) => <option value={a.id}>{a.name}</option>)}</select></Field>
+    <Field label={say(F.txn_date.label)} id="txn-new-txn_date"><input id="txn-new-txn_date" type="date" name="txn_date" value={bizDate()} required /></Field>
     <div class="row">
-      <Field label={`${F.amount.label}（美元）`} id="txn-new-amount"><input id="txn-new-amount" type="text" name="amount" inputmode="decimal" placeholder="49.00" required /></Field>
-      <Field label="方向" id="txn-new-direction"><select id="txn-new-direction" name="direction"><option value="out">支出</option><option value="in">收入／退款</option></select></Field>
+      <Field label={say("{label}（美元）", { label: F.amount.label })} id="txn-new-amount"><input id="txn-new-amount" type="text" name="amount" inputmode="decimal" placeholder="49.00" required /></Field>
+      <Field label={say("方向")} id="txn-new-direction"><select id="txn-new-direction" name="direction"><option value="out">{say("支出")}</option><option value="in">{say("收入／退款")}</option></select></Field>
     </div>
-    <Field label={F.payee.label} id="txn-new-payee"><input id="txn-new-payee" type="text" name="payee" {...F.payee.input} /></Field>
-    <Field label={F.description.label} id="txn-new-description"><input id="txn-new-description" type="text" name="description" {...F.description.input} /></Field>
-    <Field label={F.category_code.label} id="txn-new-category_code"><CategorySelect id="txn-new-category_code" cats={cats.filter((k) => k.kind === "expense" || k.kind === "asset")} value={FORM_DEFAULT} /></Field>
-    <Field label={F.note.label} id="txn-new-note"><input id="txn-new-note" type="text" name="note" {...F.note.input} /></Field>
+    <Field label={say(F.payee.label)} id="txn-new-payee"><input id="txn-new-payee" type="text" name="payee" {...F.payee.input} /></Field>
+    <Field label={say(F.description.label)} id="txn-new-description"><input id="txn-new-description" type="text" name="description" {...F.description.input} /></Field>
+    <Field label={say(F.category_code.label)} id="txn-new-category_code"><CategorySelect id="txn-new-category_code" cats={cats.filter((k) => k.kind === "expense" || k.kind === "asset")} value={FORM_DEFAULT} /></Field>
+    <Field label={say(F.note.label)} id="txn-new-note"><input id="txn-new-note" type="text" name="note" {...F.note.input} /></Field>
   </Dialog>
 );
 
@@ -97,66 +98,74 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
   const month = q.from && q.to && monthRange(q.from.slice(0, 7))?.join() === `${q.from},${q.to}` ? q.from.slice(0, 7) : "";
   return (
     <>
-      <PageHead title="交易" sub={`共 ${totals.n} 筆・已入帳流入 ${fmtMoney(totals.inflow)}、流出 ${fmtMoney(totals.outflow)}、${totals.adjustments ? `調整 ${fmtMoney(totals.adjustments)}、` : ""}淨額 ${fmtMoney(totals.inflow + totals.outflow + totals.adjustments)}`}>
-        <a class="btn ghost" href={`/transactions/export.csv?${qs({})}`}>匯出 CSV</a>
-        <OpenDialog target="dlg-txn">＋ 新增交易</OpenDialog>
+      <PageHead title={say("交易")} sub={dots(
+        say("共 {n} 筆", { n: totals.n }),
+        say("已入帳{amounts}", { amounts: listOf([
+          msg("流入 {amount}", { amount: fmtMoney(totals.inflow) }),
+          msg("流出 {amount}", { amount: fmtMoney(totals.outflow) }),
+          ...(totals.adjustments ? [msg("調整 {amount}", { amount: fmtMoney(totals.adjustments) })] : []),
+          msg("淨額 {amount}", { amount: fmtMoney(totals.inflow + totals.outflow + totals.adjustments) }),
+        ]) }),
+      )}>
+        <a class="btn ghost" href={`/transactions/export.csv?${qs({})}`}>{say("匯出 CSV")}</a>
+        <OpenDialog target="dlg-txn">{say("＋ 新增交易")}</OpenDialog>
       </PageHead>
       <NewTxnDialog {...newTxn} open={openNew} />
-      <Tabs label="交易的範圍" items={[tabLink("all", "全部"), tabLink("review", "待確認"), tabLink("noReceipt", "沒有收據")]} />
+      <Tabs label={say("交易的範圍")} items={[tabLink("all", say("全部")), tabLink("review", say("待確認##狀態")), tabLink("noReceipt", say("沒有收據"))]} />
       <div class="toolbar">
         {/* One month in one step: the same as that month's 從 and 到 in 篩選 */}
         <form method="get" class="month-pick">
           {Object.entries(q).filter(([k, v]) => v && !["from", "to", "page"].includes(k)).map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-          <input type="month" name="month" value={month} aria-label="月份" data-autosubmit />
+          <input type="month" name="month" value={month} aria-label={say("月份")} data-autosubmit />
         </form>
         <details class="pop" open={filtered > 0}>
-          <summary class="btn ghost">篩選{filtered > 0 && `（${filtered}）`}</summary>
+          <summary class="btn ghost">{filtered > 0 ? say("篩選（{n}）", { n: filtered }) : say("篩選")}</summary>
           {/* Labels tied by id, not wrapping their control as Field does: a wrapped select's option text would become
               part of its label's text, and the row keeps its layout. */}
           <form class="filters" method="get">
-            <div><label for="filter-from">從</label><input type="date" id="filter-from" name="from" value={q.from ?? ""} /></div>
-            <div><label for="filter-to">到</label><input type="date" id="filter-to" name="to" value={q.to ?? ""} /></div>
-            <div><label for="filter-category">分類</label>
-              <select id="filter-category" name="category"><option value="">全部</option>{cats.map((k) => <option value={k.code} selected={q.category === k.code}>{k.code} {k.name}</option>)}</select>
+            <div><label for="filter-from">{say("從")}</label><input type="date" id="filter-from" name="from" value={q.from ?? ""} /></div>
+            <div><label for="filter-to">{say("到")}</label><input type="date" id="filter-to" name="to" value={q.to ?? ""} /></div>
+            <div><label for="filter-category">{say("分類")}</label>
+              <select id="filter-category" name="category"><option value="">{say("全部")}</option>{cats.map((k) => <option value={k.code} selected={q.category === k.code}>{k.code} {k.name}</option>)}</select>
             </div>
-            <div><label for="filter-account">帳戶</label>
-              <select id="filter-account" name="account"><option value="">全部</option>{accounts.map((a) => <option value={a.id} selected={q.account === a.id}>{a.name}</option>)}</select>
+            <div><label for="filter-account">{say("帳戶##一個")}</label>
+              <select id="filter-account" name="account"><option value="">{say("全部")}</option>{accounts.map((a) => <option value={a.id} selected={q.account === a.id}>{a.name}</option>)}</select>
             </div>
-            <div><label for="filter-direction">方向</label>
-              <select id="filter-direction" name="direction"><option value="">全部</option><option value="in" selected={q.direction === "in"}>流入</option><option value="out" selected={q.direction === "out"}>流出</option></select>
+            <div><label for="filter-direction">{say("方向")}</label>
+              <select id="filter-direction" name="direction"><option value="">{say("全部")}</option><option value="in" selected={q.direction === "in"}>{say("流入")}</option><option value="out" selected={q.direction === "out"}>{say("流出")}</option></select>
             </div>
-            <div><label for="filter-review">確認狀態</label>
-              <select id="filter-review" name="review"><option value="">全部</option><option value="needs_review" selected={q.review === "needs_review"}>待確認</option><option value="auto" selected={q.review === "auto"}>自動</option><option value="confirmed" selected={q.review === "confirmed"}>已確認</option></select>
+            <div><label for="filter-review">{say("確認狀態")}</label>
+              <select id="filter-review" name="review"><option value="">{say("全部")}</option><option value="needs_review" selected={q.review === "needs_review"}>{say("待確認##狀態")}</option><option value="auto" selected={q.review === "auto"}>{say("自動")}</option><option value="confirmed" selected={q.review === "confirmed"}>{say("已確認")}</option></select>
             </div>
-            <div><label for="filter-status">交易狀態</label>
-              <select id="filter-status" name="status"><option value="">不含作廢</option>{Object.entries(STATUS_LABEL).map(([v, name]) => <option value={v} selected={q.status === v}>{name}</option>)}<option value="all" selected={q.status === "all"}>全部</option></select>
+            <div><label for="filter-status">{say("交易狀態")}</label>
+              <select id="filter-status" name="status"><option value="">{say("不含作廢")}</option>{Object.entries(STATUS_LABEL).map(([v, name]) => <option value={v} selected={q.status === v}>{say(name)}</option>)}<option value="all" selected={q.status === "all"}>{say("全部")}</option></select>
             </div>
-            <div><label for="filter-receipt">收據</label>
-              <select id="filter-receipt" name="receipt"><option value="">全部</option><option value="missing" selected={q.receipt === "missing"}>沒有收據</option><option value="has" selected={q.receipt === "has"}>有收據</option></select>
+            <div><label for="filter-receipt">{say("收據")}</label>
+              <select id="filter-receipt" name="receipt"><option value="">{say("全部")}</option><option value="missing" selected={q.receipt === "missing"}>{say("沒有收據")}</option><option value="has" selected={q.receipt === "has"}>{say("有收據")}</option></select>
             </div>
-            <div><label for="filter-q">關鍵字</label><input type="text" id="filter-q" name="q" value={q.q ?? ""} placeholder="對象、描述、備註" /></div>
-            <button type="submit">套用</button>
-            {filtered > 0 && <a class="btn ghost" href="/transactions">清除</a>}
+            <div><label for="filter-q">{say("關鍵字")}</label><input type="text" id="filter-q" name="q" size={24} value={q.q ?? ""} placeholder={say("對象、描述、備註")} /></div>
+            <button type="submit">{say("套用")}</button>
+            {filtered > 0 && <a class="btn ghost" href="/transactions">{say("清除")}</a>}
           </form>
         </details>
         <form method="get" class="row" style="gap:6px">
           {Object.entries(q).filter(([k, v]) => v && k !== "q" && k !== "page").map(([k, v]) => <input type="hidden" name={k} value={v} />)}
-          <input type="text" name="q" value={q.q ?? ""} placeholder="搜尋對象、描述、備註" aria-label="搜尋" />
+          <input type="text" name="q" size={31} value={q.q ?? ""} placeholder={say("搜尋對象、描述、備註")} aria-label={say("搜尋")} />
         </form>
       </div>
       <div class="tablewrap">
         <table class="cards">
-          <thead><tr><th>日期</th><th>對象</th><th>分類</th><th>狀態</th><th class="num">金額</th></tr></thead>
+          <thead><tr><th>{say("日期")}</th><th>{say("對象")}</th><th>{say("分類")}</th><th>{say("狀態")}</th><th class="num">{say("金額")}</th></tr></thead>
           <tbody>
-            {rows.length === 0 && <tr><td colspan={5} class="muted">沒有符合的交易。</td></tr>}
+            {rows.length === 0 && <tr><td colspan={5} class="muted">{say("沒有符合的交易。")}</td></tr>}
             {rows.map((t) => <TxnRow t={t} cats={cats} />)}
           </tbody>
         </table>
       </div>
       <div class="pager">
-        {pageNo > 1 && <a href={`?${qs({ page: String(pageNo - 1) })}`}>← 上一頁</a>}
-        <span class="muted small">第 {pageNo} 頁{!hasNext && pageNo === 1 && "，共 1 頁"}</span>
-        {hasNext && <a href={`?${qs({ page: String(pageNo + 1) })}`}>下一頁 →</a>}
+        {pageNo > 1 && <a href={`?${qs({ page: String(pageNo - 1) })}`}>{say("← 上一頁")}</a>}
+        <span class="muted small">{!hasNext && pageNo === 1 ? say("第 1 頁，共 1 頁") : say("第 {n} 頁", { n: pageNo })}</span>
+        {hasNext && <a href={`?${qs({ page: String(pageNo + 1) })}`}>{say("下一頁 →")}</a>}
       </div>
     </>
   );
@@ -169,7 +178,7 @@ transactionsRoutes.get("/transactions", async (c) => {
   const openNew = open === "1";
   const q = withMonth(asked);
   const pageNo = Math.max(1, Number(q.page) || 1);
-  return page(c, "交易", <TransactionsView {...await loadTransactions(c.env.DB, q, pageNo)} openNew={openNew} />);
+  return page(c, say("交易"), <TransactionsView {...await loadTransactions(c.env.DB, q, pageNo)} openNew={openNew} />);
 });
 
 transactionsRoutes.get("/transactions/export.csv", async (c) => {

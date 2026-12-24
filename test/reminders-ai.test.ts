@@ -93,14 +93,14 @@ describe("網頁", () => {
 
     // Each button, and a new 類別, leads back to the tab it was pressed on
     const d = (await one<Deadline>("SELECT * FROM deadlines WHERE title = '網域續約'"))!;
-    const on = "https://ledger.example.com/deadlines?category=renewal";
+    const on = "http://localhost/deadlines?category=renewal";
     const sent = (action: string, headers: Record<string, string>, form = {}) => post(`/deadlines/${d.id}/${action}`, form, { headers });
     expect((await sent("done", { "HX-Request": "true", "HX-Current-URL": on })).headers.get("HX-Redirect")).toBe("/deadlines?category=renewal");
     expect((await sent("reopen", { Referer: on })).headers.get("Location")).toBe("/deadlines?category=renewal");
     expect((await sent("category", { Referer: on }, { category: "other" })).headers.get("Location")).toBe("/deadlines?category=renewal");
     expect(await count("deadlines WHERE id = ? AND category = 'other'", d.id)).toBe(1);
-    // An address that is not this page's is not gone to
-    for (const Referer of ["https://ledger.example.com/", "https://evil.example.com/x", "nonsense"]) expect((await sent("done", { Referer })).headers.get("Location"), Referer).toBe("/deadlines");
+    // An address that is not this page's, or not this site's, is not gone to
+    for (const Referer of ["http://localhost/", "https://evil.example.com/deadlines?category=tax", "nonsense"]) expect((await sent("done", { Referer })).headers.get("Location"), Referer).toBe("/deadlines");
     await sent("reopen", {});
 
     // 訂閱分頁籤：從交易算出來，沒有「完成」按鈕，也沒有提醒事項

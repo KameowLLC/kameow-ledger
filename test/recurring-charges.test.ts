@@ -169,6 +169,6 @@ describe("週期性扣款檢查: in the AI 指令", () => {
 
   it("週期性扣款檢查 is a 常用指令, in place of 檢查訂閱扣款", () => {
     expect(PRESETS.find((p) => p.id === "recurring-charges")).toMatchObject({ name: "週期性扣款檢查" });
-    expect(PRESETS.some((p) => p.name === "檢查訂閱扣款")).toBe(false);
+    expect(PRESETS.map((p) => p.name)).not.toContain("檢查訂閱扣款");
   });
 });

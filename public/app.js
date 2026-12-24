@@ -94,7 +94,8 @@ document.addEventListener("change", function (e) {
   var input = e.target.closest && e.target.closest("form.composer input[type=file]");
   if (!input) return;
   var names = Array.prototype.map.call(input.files, function (f) { return f.name; });
-  input.form.querySelector(".composer-files").textContent = names.join("、");
+  var shown = input.form.querySelector(".composer-files");
+  shown.textContent = names.join(shown.getAttribute("data-between"));
 });
 document.addEventListener("htmx:beforeRequest", function (e) {
   var form = e.detail.elt;

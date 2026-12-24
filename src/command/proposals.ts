@@ -13,10 +13,12 @@
 //   對照), which runs the checks the rest of the site runs, with the 提案's claim in the same batch.
 // A 提案 is stored as the JSON of what was proposed; this module reads and writes the command_proposals rows. The table
 // takes any kind PROPOSAL_KINDS names (migration 0021), so a new kind needs no migration.
+// What only the AI reads (a tool's description, why it made no 提案) is in Chinese; what the owner reads, on a card or as a
+// refusal, is said in the language of now (src/i18n.ts). What a 提案 keeps in words (`was`) stays as it was written.
 import { z } from "zod";
 import {
-  COA_FIELDS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
-  newCategoryProblem, updateCategory, type Category, type CategoryEdit, type NewKind,
+  COA_FIELDS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, categoryShown, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
+  newCategoryProblem, updateCategory, type Category, type CategoryEdit, type CategoryForm, type NewKind,
 } from "../categories";
 import { OWNER_5472, UNCATEGORIZED } from "../category-roles";
 import { reclassifyWithAI, type AiClassifier } from "../classify/engine";
@@ -33,7 +35,8 @@ import {
   type ManualTxnInput, type TxnState,
 } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
-import { CHANGED_SQL, changedSince, label as named, shownBy, type GuardedEntity } from "../lib/audit";
+import { listOf, msg, named, say, type Label, type Message } from "../i18n";
+import { CHANGED_SQL, changedSince, shownBy, type GuardedEntity } from "../lib/audit";
 import { LedgerError, allOf } from "../lib/errors";
 import { ClosedMonthError } from "../ledger/periods";
 import { DAY, readForm, str, type Form } from "../lib/form";
@@ -136,8 +139,11 @@ export interface CoaEditProposal {
   code: string;
   /** Its name when the 提案 was made, for the card once decided */
   name_was: string;
-  /** Only the fields it changes, as they would be saved; the card starts from the 會計科目 as it is now, with these */
-  changes: Partial<CategoryEdit>;
+  /**
+   * Only the fields it changes, as they would be saved; the card starts from the 會計科目 as it is now, with these. When
+   * it is confirmed: every field, from the card's form
+   */
+  changes: Partial<CategoryForm>;
 }
 
 /** 新增規則: a 規則 as the 規則 page adds one. */
@@ -236,32 +242,33 @@ export interface ProposalRow {
 }
 
 /** What confirming a 提案 makes or changes, by kind (`PROPOSAL_KINDS`' result; result_id is one of these). */
-export type ProposalResult = "交易" | "提醒事項" | "會計科目" | "規則" | "GL code 對照";
+export type ProposalResult = "transaction" | "deadline" | "category" | "rule" | "gl_mapping";
 
+const kind = (name: Label, confirmed: Label, result: ProposalResult): { name: Message; confirmed: Message; result: ProposalResult } => ({ name: msg(name), confirmed: msg(confirmed), result });
 /**
  * How the owner and the AI call each kind, what its card says once confirmed, and what confirming it made or changed
  * (result_id is the id of one of these). The one list of kinds: command_proposals takes any kind named here.
  */
 export const PROPOSAL_KINDS = {
-  owner_paid: { name: "股東代墊", confirmed: "已記帳", result: "交易" },
-  category: { name: "改分類", confirmed: "已修改", result: "交易" },
-  reminder_add: { name: "新增提醒事項", confirmed: "已新增", result: "提醒事項" },
-  reminder_complete: { name: "完成提醒事項", confirmed: "已完成", result: "提醒事項" },
-  reminder_reopen: { name: "提醒事項改回未完成", confirmed: "已改回未完成", result: "提醒事項" },
-  reminder_extend: { name: "提醒事項延期", confirmed: "已延期", result: "提醒事項" },
-  reminder_category: { name: "提醒事項改類別", confirmed: "已改類別", result: "提醒事項" },
-  coa_add: { name: "新增會計科目", confirmed: "已新增", result: "會計科目" },
-  coa_edit: { name: "修改會計科目", confirmed: "已修改", result: "會計科目" },
-  rule_add: { name: "新增規則", confirmed: "已新增", result: "規則" },
-  rule_edit: { name: "修改規則", confirmed: "已修改", result: "規則" },
-  rule_enable: { name: "啟用規則", confirmed: "已啟用", result: "規則" },
-  rule_disable: { name: "停用規則", confirmed: "已停用", result: "規則" },
-  rule_gl: { name: "GL code 對照", confirmed: "已設定", result: "GL code 對照" },
-  txn_confirm: { name: "確認交易", confirmed: "已確認", result: "交易" },
-  txn_edit: { name: "修改交易備註", confirmed: "已修改", result: "交易" },
-  txn_reclassify: { name: "請 AI 重新分類", confirmed: "已重新分類", result: "交易" },
-  receipt: { name: "附收據", confirmed: "已附上", result: "交易" },
-} as const satisfies Record<ProposalKind, { name: string; confirmed: string; result: ProposalResult }>;
+  owner_paid: kind("股東代墊##一筆", "已記帳", "transaction"),
+  category: kind("改分類", "已修改", "transaction"),
+  reminder_add: kind("新增提醒事項", "已新增", "deadline"),
+  reminder_complete: kind("完成提醒事項", "已完成", "deadline"),
+  reminder_reopen: kind("提醒事項改回未完成", "已改回未完成", "deadline"),
+  reminder_extend: kind("提醒事項延期", "已延期", "deadline"),
+  reminder_category: kind("提醒事項改類別", "已改類別", "deadline"),
+  coa_add: kind("新增會計科目", "已新增", "category"),
+  coa_edit: kind("修改會計科目", "已修改", "category"),
+  rule_add: kind("新增規則", "已新增", "rule"),
+  rule_edit: kind("修改規則", "已修改", "rule"),
+  rule_enable: kind("啟用規則", "已啟用", "rule"),
+  rule_disable: kind("停用規則", "已停用", "rule"),
+  rule_gl: kind("GL code 對照", "已設定", "gl_mapping"),
+  txn_confirm: kind("確認交易", "已確認", "transaction"),
+  txn_edit: kind("修改交易備註", "已修改", "transaction"),
+  txn_reclassify: kind("請 AI 重新分類", "已重新分類", "transaction"),
+  receipt: kind("附收據", "已附上", "transaction"),
+} satisfies Record<ProposalKind, ReturnType<typeof kind>>;
 
 /**
  * A 提案 as its card shows it while open: what it proposes and what confirming it would do now. `shown`: what of the thing
@@ -451,7 +458,7 @@ interface KindState<C extends object> {
    * (`ClosedMonthError`) is one the owner can reopen first.
    */
   problems: LedgerError[];
-  /** Confirming it would change nothing: it is so already, in words (「已經是這樣了」); null when it would change something */
+  /** Confirming it would change nothing: that it is so already, as a sentence (「這條規則已經是這樣了」); null when it would change something */
   already?: string | null;
   /** What else to look at before confirming (a possible duplicate…) */
   notes?: string[];
@@ -469,15 +476,13 @@ interface KindState<C extends object> {
 /**
  * A kind: the tools that propose it, its state now (what its tools, its card and its confirmation all read), and its
  * confirmation, which answers the result_id. `asConfirmed`: the 提案 as the card's fields leave it, for a kind whose
- * card can be edited (the stale card is judged on what is sent, not on what was proposed). `subject`: how the refusal
- * of a stale card names the thing (「規則」已經是這樣了). `dismissed`: what else 不要 writes, in the batch that marks the
- * 提案 dismissed.
+ * card can be edited (the stale card is judged on what is sent, not on what was proposed). `dismissed`: what else 不要
+ * writes, in the batch that marks the 提案 dismissed.
  */
 interface Kind<P extends Proposal, C extends object = object> {
   tools: readonly ProposeTool[];
   state: (db: D1Database, d: Unlabelled<P>, ctx: NowContext) => Promise<KindState<C>>;
   asConfirmed?: (d: P, b: Form) => Proposal;
-  subject?: string;
   confirm(c: Confirming<C>, d: P): Promise<string>;
   dismissed?: (db: D1Database, d: P) => D1PreparedStatement[];
 }
@@ -495,8 +500,8 @@ function proposeRefusal(s: KindState<object>): string | null {
 
 /** The card's warnings: each problem (a closed month is reopened first), or that it is so already; then the notes. */
 function cardWarnings(s: KindState<object>): string[] {
-  const fails = s.problems.map((e) => `${e.message}，確認時會失敗${closedMonth(e) ? "；要先解除關帳" : ""}`);
-  const already = !fails.length && s.already ? [`${s.already}，確認不會有變更`] : [];
+  const fails = s.problems.map((e) => (closedMonth(e) ? say("{problem}，確認時會失敗；要先解除關帳", { problem: e.said }) : say("{problem}，確認時會失敗", { problem: e.said })));
+  const already = !fails.length && s.already ? [say("{already}，確認不會有變更", { already: s.already })] : [];
   return [...fails, ...already, ...(s.notes ?? [])];
 }
 
@@ -504,8 +509,8 @@ function cardWarnings(s: KindState<object>): string[] {
  * A card gone stale, refused before its write: it is so already, or what it decides on is not what the card `b` was sent
  * from showed. A problem is the write's to refuse, with its own words.
  */
-function staleRefusal(k: Kind<Proposal>, s: KindState<object>, b: Form): LedgerError | null {
-  if (!s.problems.length && s.already) return new LedgerError(`${k.subject ?? ""}${s.already}，沒有變更`, 409);
+function staleRefusal(s: KindState<object>, b: Form): LedgerError | null {
+  if (!s.problems.length && s.already) return new LedgerError(msg("{already}，沒有變更", { already: s.already }), 409);
   return s.on ? changedSince(s.on.entity, shownBy(b), s.on.fields) : null;
 }
 
@@ -559,7 +564,7 @@ const OWNER_PAID = {
       manualTxnProblems(db, asManualTxn(d), ctx.today),
       listTxns(db, { account: d.account_id, from: d.txn_date, to: d.txn_date }, 1, 50),
     ]);
-    const notes = sameDay.rows.some((t) => t.amount_cents === -d.amount_cents) ? ["同一天已經有一筆同金額的股東代墊，可能重複"] : [];
+    const notes = sameDay.rows.some((t) => t.amount_cents === -d.amount_cents) ? [say("同一天已經有一筆同金額的股東代墊，可能重複")] : [];
     return { problems, notes, card: { file: d.file ? ctx.files.at(d.file) : null } };
   },
 
@@ -570,7 +575,7 @@ const OWNER_PAID = {
    */
   async confirm({ db, bucket, p, b, today, claim }, d) {
     const form = manualTxnFromForm({ ...b, account_id: d.account_id, direction: "out" });
-    const input = { ...form, note: [form.note, `由 AI 指令提案（${p.label}）`].filter(Boolean).join("；") };
+    const input = { ...form, note: say(listOf([...(form.note ? [form.note] : []), msg("由 AI 指令提案（{label}）", { label: p.label })], "；")) };
     const problem = allOf(await manualTxnProblems(db, input, today));
     if (problem) throw problem;
     const txnId = ulid();
@@ -590,18 +595,18 @@ const OWNER_PAID = {
 
 // ---- 改分類 ----
 
-/** Why a correction of this 交易 is a 調整, in the words the AI's note and the card use. */
-const ADJUST_BECAUSE = {
+/** Why a correction of this 交易 is a 調整: what the AI is told, and what the card says. */
+const ADJUST_BECAUSE: Record<"locked" | "adjusted", { note: string; card: Label }> = {
   locked: { note: "月份已關帳，確認時會用調整分錄。", card: "月份已關帳，會在今天記一對調整" },
   adjusted: { note: "這筆交易已經用調整改過分類，確認時會再記一對調整。", card: "這筆交易已經用調整改過分類，會在今天再記一對調整" },
-} as const;
+};
 
 const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
 /** What the owner decides on when they correct a 交易's 分類: whether its month is closed too, as that makes it a 調整. */
 const correctedOn = (t: TxnRowData) => ({ ...txnShown(t), locked: t.locked });
 
-const THERE_ALREADY = "已經是這個分類了";
+const THERE_ALREADY: Label = "已經是這個分類了";
 
 const CATEGORY = {
   tools: [
@@ -644,11 +649,11 @@ const CATEGORY = {
     const waits = correctionFor(txn) === "edit" && txn.review_status !== "confirmed";
     return {
       problems: how instanceof LedgerError ? [how] : [],
-      already: how === "unchanged" && !waits ? THERE_ALREADY : null,
-      notes: how === "unchanged" && waits ? [`${THERE_ALREADY}，確認後只標成已確認`] : [],
+      already: how === "unchanged" && !waits ? say(THERE_ALREADY) : null,
+      notes: how === "unchanged" && waits ? [say("已經是這個分類了，確認後只標成已確認")] : [],
       on: { entity: "transaction", fields: correctedOn(txn) },
       // Said whatever the 會計科目 proposed: the owner may pick another on the card, and a 調整 needs its reason
-      card: { txn, adjust: correctionFor(txn) === "adjust" ? adjustBecause(txn).card : null },
+      card: { txn, adjust: correctionFor(txn) === "adjust" ? say(adjustBecause(txn).card) : null },
     };
   },
 
@@ -677,10 +682,10 @@ async function reminderAddWarnings(db: D1Database, d: Pick<ReminderAddProposal, 
   const same = open.find((x) => x.title === d.title);
   const ofPayee = d.payee_norm ? open.find((x) => x.payee_norm === d.payee_norm && x.title !== d.title) : undefined;
   return [
-    ...(same ? [`已經有一個還沒完成的「${d.title}」（到期日 ${same.due_date}），可能重複`] : []),
-    ...(ofPayee ? [`已經有「${ofPayee.title}」在提醒這個對象（到期日 ${ofPayee.due_date}），可能重複`] : []),
-    ...(d.payee_norm && skips?.get(d.payee_norm) === "turned_down" ? ["負責人之前對這個對象按過「不要」"] : []),
-    ...(d.due_date < today ? [`到期日 ${d.due_date} 已經過了，加入後會顯示逾期`] : []),
+    ...(same ? [say("已經有一個還沒完成的「{title}」（到期日 {date}），可能重複", { title: d.title, date: same.due_date })] : []),
+    ...(ofPayee ? [say("已經有「{title}」在提醒這個對象（到期日 {date}），可能重複", { title: ofPayee.title, date: ofPayee.due_date })] : []),
+    ...(d.payee_norm && skips?.get(d.payee_norm) === "turned_down" ? [say("負責人之前對這個對象按過「不要」")] : []),
+    ...(d.due_date < today ? [say("到期日 {date} 已經過了，加入後會顯示逾期", { date: d.due_date })] : []),
   ];
 }
 
@@ -711,10 +716,10 @@ const REMINDER_ADD = {
       promptLine: "偵測續約找到的續約或規費，提案新增提醒事項（到期日和說明由系統從扣款紀錄算）。",
       description:
         "把 list_renewal_candidates 裡一個會再發生的對象提案成新增提醒事項。不會寫入，負責人確認後才新增；負責人按「不要」的話，這個對象之後不會再出現。" +
-        "payee 照 list_renewal_candidates 的 payee 原樣填。title 用繁體中文，短，帶對象名稱，例如「Northwest 註冊代理人續約」。" +
+        "payee 照 list_renewal_candidates 的 payee 原樣填。title 和回答用一樣的語言，短，帶對象名稱，例如「Northwest 註冊代理人續約」。" +
         "category：renewal 續約或年費（例如註冊代理人、網域、商業保險、年繳的軟體）；tax 政府規費或申報（例如州政府年報費）；other 其他定期支出。" +
         "repeat_months 只能是 3 或 12：有多筆時依 median_gap_days 判斷（約 90 天是 3，約 365 天是 12），只有一筆的是 12。" +
-        "到期日和說明不用給：系統從最後一次扣款往後推下一期，說明寫上次扣款和近 13 個月的金額。reason 用一句繁體中文說明依據。",
+        "到期日和說明不用給：系統從最後一次扣款往後推下一期，說明寫上次扣款和近 13 個月的金額。reason 用一句話說明依據，也和回答用一樣的語言。",
       input: z.object({
         payee: z.string().min(1).max(200).describe("list_renewal_candidates 的 payee，照原樣"),
         title: DEADLINE_FIELDS.title.schema.trim().min(1).describe("項目，例如「Northwest 註冊代理人續約」"),
@@ -770,14 +775,14 @@ function wouldDo(d: Deadline, c: DeadlineChange): string {
   switch (c.action) {
     case "complete": {
       const next = nextPeriodDue(d);
-      return `標成完成${next ? `，自動排下一期（${next}）` : ""}`;
+      return next ? say("標成完成，自動排下一期（{date}）", { date: next }) : say("標成完成");
     }
     case "reopen":
-      return "改回未完成";
+      return say("改回未完成");
     case "extend":
-      return `到期日從 ${d.due_date} 改成 ${extendedDueDate(d)}（已送 Form 7004）`;
+      return say("到期日從 {from} 改成 {to}（已送 Form 7004）", { from: d.due_date, to: extendedDueDate(d) });
     case "category":
-      return `類別從「${categoryName(d.category)}」改成「${categoryName(c.category)}」`;
+      return say("類別從「{from}」改成「{to}」", { from: categoryName(d.category), to: categoryName(c.category) });
   }
 }
 
@@ -816,9 +821,10 @@ const REMINDER_CHANGE = {
     const blocker = deadline && changeBlocker(deadline, c);
     return {
       problems: !deadline ? [new LedgerError("找不到這個提醒事項", 404)] : blocker && "refused" in blocker ? [new LedgerError(blocker.refused)] : [],
-      already: blocker && "already" in blocker ? blocker.already : null,
+      already: blocker && "already" in blocker ? say(blocker.already) : null,
       would: deadline && wouldDo(deadline, c),
-      on: deadline && { entity: "deadline", fields: { title: deadline.title, due_date: deadline.due_date, category: deadline.category, repeat_months: deadline.repeat_months } },
+      // Not its title, which nothing changes: a built-in one's is in the language of now
+      on: deadline && { entity: "deadline", fields: { due_date: deadline.due_date, category: deadline.category, repeat_months: deadline.repeat_months } },
       card: { deadline },
     };
   },
@@ -895,15 +901,15 @@ const COA_ADD = {
 
 /** Each field's change in the card's words. */
 const CHANGE_WORDS: { [K in keyof CategoryEdit]-?: (v: CategoryEdit[K]) => string } = {
-  name: (v) => `名稱改成「${v}」`,
-  description: (v) => `說明改成「${v}」`,
-  irs_ref: (v) => (v ? `IRS 對應改成「${v}」` : "清掉 IRS 對應"),
-  always_review: (v) => (v ? "改成一律人工確認" : "不再一律人工確認"),
-  active: (v) => (v ? "啟用" : "停用"),
-  sort_order: (v) => `排序改成 ${v}`,
+  name: (v) => say("名稱改成「{value}」", { value: v }),
+  description: (v) => say("說明改成「{value}」", { value: v }),
+  irs_ref: (v) => (v ? say("IRS 對應改成「{value}」", { value: v }) : say("清掉 IRS 對應")),
+  always_review: (v) => (v ? say("改成一律人工確認") : say("不再一律人工確認")),
+  active: (v) => (v ? say("啟用##確認後") : say("停用##確認後")),
+  sort_order: (v) => say("排序改成 {value}", { value: v }),
 };
 const describeChanges = (changes: Partial<CategoryEdit>) =>
-  (Object.keys(changes) as (keyof CategoryEdit)[]).map((k) => (CHANGE_WORDS[k] as (v: unknown) => string)(changes[k])).join("、");
+  say(listOf((Object.keys(changes) as (keyof CategoryEdit)[]).map((k) => (CHANGE_WORDS[k] as (v: unknown) => string)(changes[k]))));
 
 const COA_EDIT = {
   tools: [
@@ -944,16 +950,15 @@ const COA_EDIT = {
     const [problem, changes] = [await categoryEditProblem(db, category, edit), categoryChanges(category, edit)];
     return {
       problems: problem ? [problem] : [],
-      already: Object.keys(changes).length ? null : "已經是這樣了",
+      already: Object.keys(changes).length ? null : say("這個會計科目已經是這樣了"),
       would: describeChanges(changes),
-      on: { entity: "category", fields: { ...editOf(category) } },
+      on: { entity: "category", fields: categoryShown(category) },
       card: { category, edit },
     };
   },
 
   /** With the card's fields, as the 會計科目 page's form reads them (`categoryFromForm`). */
   asConfirmed: (d, b) => ({ ...d, changes: categoryFromForm(b) }),
-  subject: "會計科目",
 
   /**
    * Saved with the card's fields, through the 會計科目 page's form (`categoryFromForm`) and `updateCategory`.
@@ -1008,18 +1013,23 @@ type RuleContext = Awaited<ReturnType<typeof ruleContext>>;
 
 /** The 規則 other than `except` whose conditions are r's, in a warning each: they pick out the same 交易. */
 const sameRuleWarnings = async (db: D1Database, r: RuleInput, ctx: RuleContext, except?: string) =>
-  (await sameRules(db, r, except)).map((x) => `已經有一條條件一樣的規則（分到 ${ctx.cat(x.category_code)}，優先順序 ${x.priority}${x.active ? "" : "，停用中"}），可能重複`);
+  (await sameRules(db, r, except)).map((x) => {
+    const says = { category: ctx.cat(x.category_code), priority: x.priority };
+    return x.active
+      ? say("已經有一條條件一樣的規則（分到 {category}，優先順序 {priority}），可能重複", says)
+      : say("已經有一條條件一樣的規則（分到 {category}，優先順序 {priority}，停用中），可能重複", says);
+  });
 
 const conditionChanged = (changes: Partial<RuleInput>) => Object.keys(changes).some((k) => Object.hasOwn(NO_CONDITIONS, k));
 
 /** What saving `changes` over 規則 `before` changes, in the card's words. */
 function ruleChangeWords(before: RuleInput, changes: Partial<RuleInput>, ctx: RuleContext): string {
   const words: string[] = [];
-  if (conditionChanged(changes)) words.push(`條件改成「${describeRule({ ...before, ...changes }, ctx.choices)}」`);
-  if (changes.category_code !== undefined) words.push(`分類改成 ${ctx.cat(changes.category_code)}`);
-  if (changes.priority !== undefined) words.push(`優先順序改成 ${changes.priority}`);
-  if (changes.auto_confirm !== undefined) words.push(changes.auto_confirm ? "改成命中後直接確認" : "改成命中後標成自動，不直接確認");
-  return words.join("、");
+  if (conditionChanged(changes)) words.push(say("條件改成「{conditions}」", { conditions: describeRule({ ...before, ...changes }, ctx.choices) }));
+  if (changes.category_code !== undefined) words.push(say("分類改成 {category}", { category: ctx.cat(changes.category_code) }));
+  if (changes.priority !== undefined) words.push(say("優先順序改成 {value}", { value: changes.priority }));
+  if (changes.auto_confirm !== undefined) words.push(changes.auto_confirm ? say("改成命中後直接確認") : say("改成命中後標成自動，不直接確認"));
+  return say(listOf(words));
 }
 
 const RULE_ADD = {
@@ -1097,7 +1107,7 @@ const RULE_EDIT = {
     const same = !Object.keys(changes).length;
     return {
       problems: problem ? [problem] : [],
-      already: same ? "已經是這樣了" : null,
+      already: same ? say("這條規則已經是這樣了") : null,
       notes: !problem && conditionChanged(changes) ? await sameRuleWarnings(db, edit, ctx, rule.id) : [],
       would: ruleChangeWords(rule, changes, ctx),
       on: { entity: "rule", fields: ruleShown(rule) },
@@ -1107,7 +1117,6 @@ const RULE_EDIT = {
 
   /** With the card's fields, as the 規則 page's form reads them (`ruleFromForm`). */
   asConfirmed: (d, b) => ({ ...d, changes: ruleFromForm(b) }),
-  subject: "規則",
 
   /**
    * Saved with the card's fields, through the 規則 page's form and `saveRule`, which re-applies it.
@@ -1119,8 +1128,8 @@ const RULE_EDIT = {
 } satisfies Kind<RuleEditProposal, CardOf<"rule_edit">>;
 
 /** What turning 規則 `words` on or off does, in the card's words. */
-const switchWords = (on: boolean, words: string) => (on ? `啟用「${words}」，並重新套用到還沒確認的交易` : `停用「${words}」；已經分好的交易不會變`);
-const alreadySwitched = (on: boolean) => (on ? "已經啟用了" : "已經停用了");
+const switchWords = (on: boolean, rule: string) => (on ? say("啟用「{rule}」，並重新套用到還沒確認的交易", { rule }) : say("停用「{rule}」；已經分好的交易不會變", { rule }));
+const alreadySwitched = (on: boolean) => (on ? say("這條規則已經啟用了") : say("這條規則已經停用了"));
 
 const RULE_SWITCH = {
   tools: [
@@ -1153,7 +1162,6 @@ const RULE_SWITCH = {
       card: { rule, current },
     };
   },
-  subject: "規則",
 
   /** Through `setRuleActive`, which re-applies a 規則 turned on. */
   async confirm({ db, claim }, d) {
@@ -1171,16 +1179,15 @@ async function glMappingState(db: D1Database, gl: string, code: string | null) {
   const [problem, cur, ctx] = await Promise.all([glMappingProblem(db, gl, code), glMappingOf(db, gl), ruleContext(db)]);
   const seen = ctx.choices.gl_code.find((c) => sameValue(c.value, gl.trim()));
   const spelled = seen?.value ?? cur?.gl_code ?? gl.trim();
-  const named = `GL code「${spelled}」`;
   const would =
     problem || (cur?.category_code ?? null) === code ? null
-    : !code ? `${named}不再對照（停用那條規則；已經分好的交易不會變）`
-    : cur ? `${named}從對照到 ${ctx.cat(cur.category_code)}改成對照到 ${ctx.cat(code)}`
-    : `${named}對照到 ${ctx.cat(code)}`;
+    : !code ? say("GL code「{gl}」不再對照（停用那條規則；已經分好的交易不會變）", { gl: spelled })
+    : cur ? say("GL code「{gl}」從對照到 {from}改成對照到 {to}", { gl: spelled, from: ctx.cat(cur.category_code), to: ctx.cat(code) })
+    : say("GL code「{gl}」對照到 {to}", { gl: spelled, to: ctx.cat(code) });
   return { problem, spelled, txns: seen?.n ?? 0, mapped: cur?.category_code ?? null, mappedName: cur ? ctx.cat(cur.category_code) : null, would };
 }
 
-const NO_GL_TXNS = "帳上還沒有交易帶這個 GL code";
+const NO_GL_TXNS: Label = "帳上還沒有交易帶這個 GL code";
 
 const RULE_GL = {
   tools: [
@@ -1209,8 +1216,8 @@ const RULE_GL = {
     const s = await glMappingState(db, d.gl_code, d.category_code);
     return {
       problems: s.problem ? [s.problem] : [],
-      already: s.problem || s.would ? null : "已經是這樣了",
-      notes: s.problem || !s.would || s.txns ? [] : [NO_GL_TXNS],
+      already: s.problem || s.would ? null : say("GL code 對照已經是這樣了"),
+      notes: s.problem || !s.would || s.txns ? [] : [say(NO_GL_TXNS)],
       would: s.would,
       on: { entity: "rule", fields: { category_code: s.mapped } },
       card: { txns: s.txns, mapped: s.mappedName },
@@ -1219,7 +1226,6 @@ const RULE_GL = {
 
   /** With the card's 會計科目 (none: 不對照). */
   asConfirmed: (d, b) => ({ ...d, category_code: str(b[CARD_FIELDS.category_code]) || null }),
-  subject: "GL code 對照",
 
   /** Set with the card's 會計科目 (none: 不對照), through `mapGlCode`, which re-applies it. */
   async confirm({ db, b, claim }, d) {
@@ -1232,7 +1238,7 @@ const RULE_GL = {
 // ---- 交易: 確認, 修改 (its 備註), 請 AI 重新分類 ----
 
 /** A 交易 in words, as a decided card keeps it: 「2026-03-10 Example Host -$24.00」. */
-const txnWords = (t: TxnRowData) => `${t.txn_date} ${t.payee_raw || "（無對象）"} ${fmtMoney(t.amount_cents)}`;
+const txnWords = (t: TxnRowData) => `${t.txn_date} ${t.payee_raw || say("（無對象）")} ${fmtMoney(t.amount_cents)}`;
 
 /**
  * A 交易 change as the 交易 is now: why confirming it would fail (the checks its write and its page make), or why it
@@ -1242,9 +1248,9 @@ function txnChangeState(t: TxnRowData, d: Pick<TxnChangeProposal, "kind" | "note
   switch (d.kind) {
     case "txn_confirm":
       // As the write checks it (`txnBlockers`' confirm), once it is not confirmed already
-      return t.review_status === "confirmed" ? { problem: null, same: `這筆交易已經確認過了（分類 ${t.effective_category_code}）` } : { problem: txnBlockers(t).confirm, same: null };
+      return t.review_status === "confirmed" ? { problem: null, same: say("這筆交易已經確認過了（分類 {code}）", { code: t.effective_category_code }) } : { problem: txnBlockers(t).confirm, same: null };
     case "txn_edit":
-      return { problem: noteBlocker(t), same: (d.note ?? "") === (t.note ?? "") ? "備註已經是這樣了" : null };
+      return { problem: noteBlocker(t), same: (d.note ?? "") === (t.note ?? "") ? say("備註已經是這樣了") : null };
     case "txn_reclassify":
       // Checked again before the AI is asked (`reclassifyWithAI`)
       return { problem: txnBlockers(t).reclassify, same: null };
@@ -1255,15 +1261,17 @@ function txnChangeState(t: TxnRowData, d: Pick<TxnChangeProposal, "kind" | "note
 function txnChangeWords(t: TxnRowData, d: Pick<TxnChangeProposal, "kind" | "note">, cat: (code: string) => string): string {
   switch (d.kind) {
     case "txn_confirm":
-      return `確認分類 ${cat(t.category_code)}${t.review_status === "needs_review" ? "，從待確認移走" : ""}`;
+      return t.review_status === "needs_review"
+        ? say("確認分類 {category}，從待確認移走", { category: cat(t.category_code) })
+        : say("確認分類 {category}", { category: cat(t.category_code) });
     case "txn_edit": {
       const [was, note] = [t.note ?? "", d.note ?? ""];
-      const change = !was ? `備註改成「${note}」` : !note ? `清掉備註「${was}」` : `備註從「${was}」改成「${note}」`;
+      const change = !was ? msg("備註改成「{to}」", { to: note }) : !note ? msg("清掉備註「{from}」", { from: was }) : msg("備註從「{from}」改成「{to}」", { from: was, to: note });
       // A closed month allows the 備註 alone (ADR 0003): said, so the owner need not wonder what else confirming does
-      return `${change}${t.locked ? "（月份已關帳：只改備註，分類和確認狀態不變）" : ""}`;
+      return t.locked ? say("{change}（月份已關帳：只改備註，分類和確認狀態不變）", { change }) : say(change);
     }
     case "txn_reclassify":
-      return "請 AI 重新分類（確認時才呼叫 AI）；AI 的分類留在待確認，等你確認";
+      return say("請 AI 重新分類（確認時才呼叫 AI）；AI 的分類留在待確認，等你確認");
   }
 }
 
@@ -1347,7 +1355,7 @@ async function receiptState(db: D1Database, txnId: string, f: StoredFile) {
   return {
     receipts,
     problem: tooManyReceipts(receipts.length, 1),
-    same: same ? `這筆交易已經有這個檔案了（收據「${same.filename}」）` : null,
+    same: same ? say("這筆交易已經有這個檔案了（收據「{file}」）", { file: same.filename }) : null,
   };
 }
 
@@ -1381,14 +1389,14 @@ const RECEIPT = {
   async state(db, d, ctx) {
     const [txn, file] = [await getTxnRow(db, d.txn_id), ctx.files.at(d.file)];
     if (!txn || !file) {
-      const why = !txn ? new LedgerError("找不到這筆交易", 404) : new LedgerError(`這個對話沒有檔案 ${d.file}`, 404);
+      const why = !txn ? new LedgerError("找不到這筆交易", 404) : new LedgerError(msg("這個對話沒有檔案 {n}", { n: d.file }), 404);
       return { problems: [why], would: null, card: { txn, file, receipts: txn ? await listReceipts(db, txn.id) : [] } };
     }
     const s = await receiptState(db, txn.id, file);
     // Whether the invoice is this payment's is a matter of its day, amount and payee, not of its 分類
     const { txn_date, amount_cents, payee } = txnShown(txn);
     const on = { entity: "transaction" as const, fields: { txn_date, amount_cents, payee } };
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, on, card: { txn, file, receipts: s.receipts } };
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: say("把檔案 {n}「{file}」存成這筆交易的收據", { n: file.index, file: file.name }), on, card: { txn, file, receipts: s.receipts } };
   },
 
   /**
@@ -1530,11 +1538,14 @@ export async function proposalsNow(db: D1Database, ps: ProposalRow[], ctx: NowCo
   return new Map(now.filter((e): e is readonly [string, ProposalNow] => e[1] !== null));
 }
 
+/** How the AI is told what a 提案 made or changed */
+const RESULT_FOR_AI: Record<ProposalResult, string> = { transaction: "交易", deadline: "提醒事項", category: "會計科目", rule: "規則", gl_mapping: "GL code 對照" };
+
 /** A 提案's line for the AI, sent with each message so it knows which are done: 「P1（股東代墊）：已確認，交易 01J…」. */
 export function proposalLine(p: ProposalRow): string {
   const k = PROPOSAL_KINDS[p.kind];
-  const state = p.status === "confirmed" ? `已確認，${k.result} ${p.result_id}` : p.status === "dismissed" ? "負責人不要" : "還沒確認";
-  return `${p.label}（${k.name}）：${state}`;
+  const state = p.status === "confirmed" ? `已確認，${RESULT_FOR_AI[k.result]} ${p.result_id}` : p.status === "dismissed" ? "負責人不要" : "還沒確認";
+  return `${p.label}（${say(k.name)}）：${state}`;
 }
 
 // ---- Deciding ----
@@ -1579,7 +1590,7 @@ export async function confirmProposal(db: D1Database, bucket: R2Bucket, id: stri
       throw (await k.state(db, p.data, ctx)).problems.find((x) => x.status === 404) ?? unread;
     }
     const state = await k.state(db, sent, ctx);
-    const stale = staleRefusal(k, state, b);
+    const stale = staleRefusal(state, b);
     if (stale) throw stale;
     // A write given the claim and not changing its row is refused (commitChange, src/lib/audit.ts): one that returns
     // landed the claim

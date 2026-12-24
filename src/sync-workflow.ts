@@ -5,9 +5,12 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { backgroundRun, STEP, type Attempt, type RunColumns } from "./background-run";
 import { AI_MAX_ATTEMPTS } from "./classify/engine";
 import type { Env } from "./env";
+import { dots, kept, msg, said, say, sentences, stored, type Value } from "./i18n";
 import { runSync, type Deps } from "./jobs";
 import { recordAudit, type Actor } from "./lib/audit";
+import { saidBy } from "./lib/errors";
 import { ulid } from "./lib/util";
+import { inOwnersLang } from "./settings";
 
 /** At most this many rounds. A few are usually enough; past this the daily schedule carries on. */
 export const MAX_ROUNDS = 40;
@@ -55,7 +58,7 @@ export async function startSync(env: Env, actor: Actor = "user", now = Date.now(
     // The Workflow instance id is the attempt.
     await env.SYNC.create({ id: attempt, params: { id } });
   } catch (e) {
-    await finish(env.DB, { id, attempt }, now, "failed", `沒辦法開始背景同步：${e instanceof Error ? e.message : String(e)}`);
+    await finish(env.DB, { id, attempt }, now, "failed", msg("沒辦法開始背景同步：{error}", { error: saidBy(e) }));
   }
   return { req: (await getSyncRequest(env.DB, id))!, started: true };
 }
@@ -66,30 +69,30 @@ export async function activeSync(db: D1Database, now: number): Promise<SyncProgr
   return r && SYNC_RUN.live(r, now) ? syncProgress(r, now) : null;
 }
 
-const finish = (db: D1Database, run: Attempt, now: number, status: "done" | "failed", error: string | null = null) => SYNC_RUN.finish(db, run, now, { status, error });
+const finish = (db: D1Database, run: Attempt, now: number, status: "done" | "failed", error: Value | null = null) => SYNC_RUN.finish(db, run, now, { status, error });
 
 /**
  * Runs one round and adds its figures to the row. Returns whether to run another: not once the work is done, and not
  * when the row is no longer this attempt's (it failed, went quiet or was replaced), whose figures are then dropped.
  */
 export async function runSyncRound(env: Env, run: Attempt, deps: Deps = {}, clock: () => number = Date.now): Promise<boolean> {
-  const r = await runSync(env, deps);
+  const r = await inOwnersLang(env.DB, () => runSync(env, deps));
   // What every source did together (src/sync/round.ts): the progress shows the accounts, 交易 and failures of all
   const s = r.round;
   const classified = r.ai.stats?.classified ?? 0;
   // The AI that did not answer, or a job that failed around it
-  const aiError = r.ai.ok ? (r.ai.stats?.error ?? null) : (r.ai.error ?? "失敗");
+  const aiError = r.ai.ok ? (r.ai.stats?.error ?? null) : (r.ai.error ?? msg("失敗"));
   const progressed = s.inserted + s.updated > 0 || classified > 0;
   // Another round when this one got somewhere and something is left (history still importing, or 交易 to classify)
   const again = progressed && (r.more || (!aiError && r.ai_remaining > 0));
   const counted = await SYNC_RUN.report(env.DB, run, clock(), {
     set: `round = round + 1, inserted = inserted + ?, updated = updated + ?, classified = classified + ?, paired = paired + ?,
           accounts = ?, pending_accounts = ?, ai_remaining = ?, sync_error = ?, ai_error = ?`,
-    binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error, aiError],
+    binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error && stored(s.error), aiError && stored(aiError)],
   });
   if (!counted) return false;
-  const givenUp = r.ai.stats?.given_up;
-  if (!again) await finish(env.DB, run, clock(), "done", givenUp ? `有 ${givenUp} 筆 AI 試了 ${AI_MAX_ATTEMPTS} 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次` : null);
+  const n = r.ai.stats?.given_up;
+  if (!again) await finish(env.DB, run, clock(), "done", n ? msg("有 {n} 筆 AI 試了 {tries} 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次", { n, tries: AI_MAX_ATTEMPTS }) : null);
   return again;
 }
 
@@ -108,21 +111,22 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
 }
 
 /**
- * 一條進度：完成幾個、總共幾個、一句說明；失敗時 error, the whole sentence shown (「Stripe 同步失敗：…」). A round where one
- * source failed and another read its accounts has both: the figures, and the error under them.
+ * One line of the progress: how many are done, of how many, and a sentence on it; or, when it failed, `error`, the whole
+ * sentence shown (「Stripe 同步失敗：…」). A round where one source failed and another read its accounts has both: the
+ * figures, and the error under them.
  */
 export type ProgressLine = { error: string } | { done: number; total: number; text: string; error?: string };
 
-/** 網頁上顯示的同步進度，全部算好了，頁面只負責排版。 */
+/** The progress of a sync as a page shows it, all worked out and in the language of now: the page only lays it out. */
 export interface SyncProgress {
   id: string;
   running: boolean;
-  /** 已經跑完幾輪 */
+  /** How many rounds have ended */
   round: number;
-  /** Every source of the round together (src/sync/round.ts); 跑完至少一輪才有 */
+  /** Every source of the round together (src/sync/round.ts); null until one has ended */
   sync: ProgressLine | null;
   ai: ProgressLine | null;
-  /** 整個背景同步失敗的原因 */
+  /** Why the whole run failed */
   failed: string | null;
   /** What is said when it ends: 「配對轉帳 2 對。全部完成（3 輪）。」, or that some of it is left for the next sync, or for the owner */
   finished: string | null;
@@ -137,25 +141,33 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
   // The lines above the sentence say what: a source or the AI that failed, an account not read to the end, 交易 the AI
   // has yet to file. Not an AI that failed on its last try: what that leaves is the owner's (`error`)
   const leftOver = !!r.sync_error || r.pending_accounts > 0 || r.ai_remaining > 0 || (!!r.ai_error && !r.error);
+  const syncError = r.sync_error && said(r.sync_error);
   return {
     id: r.id,
     running: r.status === "running",
     round: r.round,
-    sync: !started ? null : r.sync_error && !r.accounts ? { error: r.sync_error } : {
+    sync: !started ? null : syncError && !r.accounts ? { error: syncError } : {
       done: accountsDone, total: r.accounts,
-      text: `${r.pending_accounts ? `匯入中，${accountsDone} / ${r.accounts} 個帳戶完成` : "完成"}・新增 ${r.inserted} 筆、更新 ${r.updated} 筆`,
-      ...(r.sync_error ? { error: r.sync_error } : {}),
+      text: dots(
+        r.pending_accounts ? say("匯入中，{done} / {total} 個帳戶完成", { done: accountsDone, total: r.accounts }) : say("完成"),
+        say("新增 {inserted} 筆、更新 {updated} 筆", { inserted: r.inserted, updated: r.updated }),
+      ),
+      ...(syncError ? { error: syncError } : {}),
     },
-    ai: !started ? null : r.ai_error ? { error: `AI 分類失敗：${r.ai_error}` } : {
+    ai: !started ? null : r.ai_error ? { error: say("AI 分類失敗：{error}", { error: kept(r.ai_error) }) } : {
       done: r.classified, total: aiTotal,
-      text: aiTotal ? `${r.classified} / ${aiTotal} 筆${r.ai_remaining ? "" : "，完成"}` : "沒有要分類的交易",
+      text: !aiTotal
+        ? say("沒有要分類的交易")
+        : r.ai_remaining
+          ? say("{done} / {total} 筆", { done: r.classified, total: aiTotal })
+          : say("{done} / {total} 筆，完成", { done: r.classified, total: aiTotal }),
     },
     failed: r.status === "failed" ? r.error ?? "" : null,
     // The `error` of a run that is done is what is left to the owner
-    finished: r.status !== "done" ? null : [
-      r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : "",
-      leftOver ? `跑了 ${r.round} 輪，還有沒完成的部分，下次同步會再試。` : r.error ? "" : `全部完成（${r.round} 輪）。`,
-      r.error ? `${r.error}。` : "",
-    ].join(""),
+    finished: r.status !== "done" ? null : sentences(
+      r.paired > 0 && say("配對轉帳 {n} 對。", { n: r.paired }),
+      leftOver ? say("跑了 {n} 輪，還有沒完成的部分，下次同步會再試。", { n: r.round }) : !r.error && say("全部完成（{n} 輪）。", { n: r.round }),
+      r.error && say("{error}。", { error: r.error }),
+    ),
   };
 }

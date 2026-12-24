@@ -12,12 +12,14 @@
 // - requests not processed (verify, no secret, refused) are noted for the 紀錄 page, at most MAX_UNPROCESSED_PER_DAY of
 //   each kind a day for both senders together: these routes skip sign-in, and must not let anyone fill the database;
 // - the log line of a failed ingest says which event failed and where in the code, never what it was about.
+import type { Label } from "./i18n";
 import type { Txn } from "./ledger/write";
 import { sourceTxnsByExternalId } from "./ledger/write";
 import { forLog } from "./lib/errors";
 import { nowIso, ulid } from "./lib/util";
+import { inOwnersLang } from "./settings";
 
-/** 簽章時間和現在差超過這麼多秒就拒絕，防止重放 */
+/** A signature this many seconds away from now is refused, so that an old delivery cannot be sent again */
 export const MAX_SKEW_SECONDS = 300;
 
 const enc = new TextEncoder();
@@ -57,11 +59,12 @@ export async function verifySignature(secret: string, header: string | null | un
   const t = Number(parts.get("t")?.[0]);
   if (!Number.isInteger(t) || Math.abs(nowSec - t) > MAX_SKEW_SECONDS) return false;
   const expected = await hmacHex(secret, `${t}.${body}`);
-  // 換密鑰期間可能同時帶多個 v1，任一個對就算通過
+  // While a secret is being changed there can be several v1: any one of them will do
   return (parts.get("v1") ?? []).some((v) => timingSafeEqualHex(v.toLowerCase(), expected));
 }
 
-export type WebhookResult = { status: 200 | 400 | 401 | 404 | 500; message: string };
+/** What a delivery is answered with. Its message is for the 紀錄 page too, which reads it in the language of the day */
+export type WebhookResult = { status: 200 | 400 | 401 | 404 | 500; message: Label | WebhookOutcome };
 export type WebhookSource = "mercury" | "stripe";
 
 /**
@@ -112,7 +115,7 @@ export interface Sender<K, E extends { id: string }> {
   /** Each secret that may have signed a delivery, with what it is the secret of; none: no secret is set */
   secrets: { secret: string; key: K }[];
   /** The answer while no secret is set */
-  noSecret: string;
+  noSecret: Label;
   /** After the signature, before the body is read: a refusal (noted), or null to go on */
   admit?: (key: K) => Promise<WebhookResult | null>;
   /** The event a verified body is about; null when it is not one (answered, not recorded) */
@@ -145,7 +148,7 @@ export async function receive<K, E extends { id: string }>(db: D1Database, s: Se
 
   let r: Ingested | { refused: WebhookResult };
   try {
-    r = await s.ingest(key, ev);
+    r = await inOwnersLang(db, () => s.ingest(key, ev));
   } catch (e) {
     console.error(`${s.failure(key, ev)} failed: ${forLog(e)}`);
     return { status: 500, message: "處理失敗，請重送" };

@@ -170,7 +170,7 @@ describe("Mercury 的資料換成帳上的樣子（兩個 adapter 共用）", ()
 
   it("信用卡消費是正數（第一個正負號假設）：讀到就丟錯，不交給帳本；退款和作廢的不算", async () => {
     const bad = mtx("c1", { accountId: "C1", kind: "creditCardTransaction", amount: 49 });
-    await expect(memoryMercury({ txns: [bad] }).page(C1, startAt("2026-03-01"))).rejects.toThrow("一筆信用卡消費（GitHub，$49.00，2026-03-10）是正數，和預期的正負號相反");
+    await expect(memoryMercury({ txns: [bad] }).page(C1, startAt("2026-03-01"))).rejects.toThrow("一筆信用卡消費（GitHub、$49.00、2026-03-10）是正數，和預期的正負號相反");
     await expect(memoryMercury({ txns: [bad] }).page(C1, startAt("2026-03-01"))).rejects.not.toThrow("c1");
     await expect(memoryMercury({ txns: [bad] }).txn("c1")).rejects.toThrow("正負號");
     const m = api(() => ({ transactions: [bad] }));

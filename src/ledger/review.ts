@@ -8,7 +8,7 @@ import { upsertPayeeRule } from "../rules";
 import type { Settings } from "../settings";
 import { mercuryFacts } from "../sync/mercury-facts";
 import { isAi, isAiSql } from "./provenance";
-import { NEEDS_REVIEW, ROW_COLS, ROW_FROM, confirmedOfPayee, type TxnRowData } from "./query";
+import { NEEDS_REVIEW, ROW_COLS, ROW_FROM, confirmedOfPayee, rowInWords, type TxnRowData } from "./query";
 import { correctCategory, getTxn, txnShown, type Txn } from "./write";
 
 /** The 設定 that shape the 待確認 page. */
@@ -50,7 +50,7 @@ const REVIEW_SQL = `SELECT ${ROW_COLS},
   (SELECT COUNT(*) FROM ${confirmedOfPayee("h", "t.payee_norm", "t.id")} AND h.category_code = t.category_code) AS payee_confirmed
   ${ROW_FROM}`;
 
-const reviewRow = ({ ai_unsure: _sorted, payee_confirmed, ...t }: ReviewRowData, s: ReviewSettings): ReviewRow => ({ ...t, ...cardPolicy(t, payee_confirmed, s) });
+const reviewRow = ({ ai_unsure: _sorted, payee_confirmed, ...t }: ReviewRowData, s: ReviewSettings): ReviewRow => ({ ...rowInWords(t), ...cardPolicy(t, payee_confirmed, s) });
 
 /**
  * The 待確認 page's orders. The two date orders list the cards the AI is unsure of first, each part in date order; the

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { classifyQueueWithAI, reclassifyWithAI, type AiClassifier } from "../src/classify/engine";
-import { SYSTEM_ASSIGNED } from "../src/classify/fixed";
+import { SYSTEM_ASSIGNED, stripeFixedCategory } from "../src/classify/fixed";
 import { PAYMENT_FEES } from "../src/category-roles";
 import { runSync } from "../src/jobs";
 import { bookBalances } from "../src/ledger/reconcile";
 import { saveRule } from "../src/rules";
 import { syncStripe } from "../src/sync/stripe";
+import { STRIPE_DESCRIPTION } from "../src/sync/stripe-facts";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripeRecords } from "../src/sync/stripe-source";
 import { memoryMercury } from "../src/sync/mercury-source";
 import { envWith, oneStripe, STRIPE } from "./env";
@@ -93,6 +94,11 @@ describe("Stripe balance transactions", () => {
   it("6020 is filed by the system, so it cannot be deactivated", () => {
     expect(PAYMENT_FEES).toBe("6020");
     expect(SYSTEM_ASSIGNED.has("6020")).toBe(true);
+  });
+
+  it("a 交易 whose 描述 is the ledger's own words files itself, so no 規則 has to find it by words that follow the language", () => {
+    const kinds = Object.keys(STRIPE_DESCRIPTION);
+    expect(kinds.filter((k) => !stripeFixedCategory({ part: k === "fee" ? "fee" : "net", reportingCategory: k }))).toEqual([]);
   });
 
   it("a payment with sales tax waits in 待分類 with a 警示: no 規則 files it and it is never sent to the AI", async () => {
