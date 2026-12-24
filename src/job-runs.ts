@@ -37,7 +37,7 @@ export type Job = keyof typeof JOBS;
 export interface JobStats {
   stripe_sync: StripeSyncStats;
   mercury_sync: SyncStats;
-  ai_classify: { classified: number; failed: number; remaining: number };
+  ai_classify: { classified: number; failed: number; remaining: number; error?: string };
   transfer_pairing: { paired: number; unmatched: number };
   reconcile: BalanceRow[];
   deadlines: { open: number; soon: number; overdue: number; unclosed: number };

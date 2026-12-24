@@ -76,13 +76,15 @@ export async function runSyncRound(env: Env, run: Attempt, deps: Deps = {}, cloc
   // What every source did together (src/sync/round.ts): the progress shows the accounts, 交易 and failures of all
   const s = r.round;
   const classified = r.ai.stats?.classified ?? 0;
+  // The AI that did not answer, or a job that failed around it
+  const aiError = r.ai.ok ? (r.ai.stats?.error ?? null) : (r.ai.error ?? "失敗");
   const progressed = s.inserted + s.updated > 0 || classified > 0;
   // Another round when this one got somewhere and something is left (history still importing, or 交易 to classify)
-  const again = progressed && (r.more || (r.ai.ok && r.ai_remaining > 0));
+  const again = progressed && (r.more || (!aiError && r.ai_remaining > 0));
   const counted = await SYNC_RUN.report(env.DB, run, clock(), {
     set: `round = round + 1, inserted = inserted + ?, updated = updated + ?, classified = classified + ?, paired = paired + ?,
           accounts = ?, pending_accounts = ?, ai_remaining = ?, sync_error = ?, ai_error = ?`,
-    binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error, r.ai.ok ? null : (r.ai.error ?? "失敗")],
+    binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error, aiError],
   });
   if (!counted) return false;
   if (!again) await finish(env.DB, run, clock(), "done");
@@ -130,8 +132,9 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
   const started = r.round > 0;
   const accountsDone = r.accounts - r.pending_accounts;
   const aiTotal = r.classified + r.ai_remaining;
-  // The lines above the sentence say what: a source or the AI that failed, an account not read to the end
-  const leftOver = !!r.sync_error || !!r.ai_error || r.pending_accounts > 0;
+  // The lines above the sentence say what: a source or the AI that failed, an account not read to the end, 交易 the AI
+  // has yet to file
+  const leftOver = !!r.sync_error || !!r.ai_error || r.pending_accounts > 0 || r.ai_remaining > 0;
   return {
     id: r.id,
     running: r.status === "running",

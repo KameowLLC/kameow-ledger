@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { AiClassifier } from "../src/classify/engine";
 import { loadStatus, syncSummary } from "../src/status";
 import { runSyncRound, syncProgress, type SyncRequest } from "../src/sync-workflow";
 import { MAX_WRITES_PER_RUN, syncRound, type RoundSource } from "../src/sync/round";
@@ -43,6 +44,23 @@ describe("one sync round, one result for every source", () => {
     const row = (await one<SyncRequest>("SELECT * FROM sync_requests WHERE id = 'q'"))!;
     expect(row.sync_error).toContain("Stripe 同步失敗");
     expect(syncProgress(row, Date.now()).sync).toMatchObject({ error: row.sync_error });
+  });
+
+  it("an AI that failed shows in 立刻同步's progress, which then does not say that all is done", async () => {
+    await syncRequest("q", new Date().toISOString());
+    const at = "2026-03-10T18:00:00Z";
+    const mercury = memoryMercury({
+      accounts: [{ id: "A1", name: "Example Checking", status: "active", type: "mercury", kind: "checking", createdAt: "2026-01-01T12:00:00Z", currentBalance: -49, availableBalance: -49 }],
+      txns: [{ id: "t1", accountId: "A1", amount: -49, status: "sent", kind: "debitCardTransaction", createdAt: at, postedAt: at, counterpartyName: "Example Vendor" }],
+    });
+    const round = (classifier: AiClassifier) => runSyncRound(env, { id: "q", attempt: "q" }, { mercury, ai: fakeAi({ classifier }) });
+    const progress = async () => syncProgress((await one<SyncRequest>("SELECT * FROM sync_requests WHERE id = 'q'"))!, Date.now());
+    await round(async () => { throw new Error("HTTP 529"); });
+    expect(await progress()).toMatchObject({ ai: { error: "AI 分類失敗：HTTP 529" }, finished: "跑了 1 輪，還有沒完成的部分，下次同步會再試。" });
+    // An answer that cannot be used is no failure, but the 交易 is not filed either
+    await db().prepare("UPDATE sync_requests SET status = 'running', finished_at = NULL, round = 0").run();
+    await round(async () => ({ model: "m", results: [] }));
+    expect(await progress()).toMatchObject({ ai: { done: 0, total: 1 }, finished: "跑了 1 輪，還有沒完成的部分，下次同步會再試。" });
   });
 
   it("one source failing does not hide what the other did: the progress shows its figures and the error", async () => {

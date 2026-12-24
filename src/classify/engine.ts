@@ -222,16 +222,16 @@ const BATCH_SIZE = 20;
  * flood the API; first it hands back the 交易 an earlier version held as "fixed" (`releaseHeldAsFixed`). When the AI
  * fails, or its answer for a 交易 is missing or unusable, the 交易 stays on 待分類 and 待確認 and is tried again next
  * time, up to 3 times. An answer for a 交易 that was filed or confirmed, or whose month closed, while the AI was
- * answering is dropped (counted in neither classified nor failed).
+ * answering is dropped (counted in neither classified nor failed). `error`: why the AI did not answer, when it did not.
  */
-export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier, maxBatches = 5): Promise<{ classified: number; failed: number; remaining: number }> {
+export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier, maxBatches = 5): Promise<{ classified: number; failed: number; remaining: number; error?: string }> {
   const ctx = await loadContext(db);
   await releaseHeldAsFixed(db, ctx);
   const activeCats = [...ctx.cats.values()].filter((c) => c.active);
   let classified = 0;
   let failed = 0;
-  /** How the last call to the AI went this round; null when nothing was sent. */
-  let lastCall: "answered" | "failed" | null = null;
+  let answered = false;
+  let error: string | undefined;
   // A Stripe payment with sales tax is never sent (ADR 0011 §11)
   const queueSql = `FROM transactions t WHERE ${autoClassifiableSql("t")} AND t.classified_by IS NULL AND t.category_code = '${UNCATEGORIZED}'
       AND t.ai_attempts < ${AI_MAX_ATTEMPTS} AND NOT ${carriesSalesTaxSql("t")}`;
@@ -253,12 +253,12 @@ export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier
     } catch (e) {
       await bump();
       failed += batch.length;
-      lastCall = "failed";
-      await conditionHolds(db, "ai_failed", null, `AI 分類失敗：${e instanceof Error ? e.message : String(e)}。交易已留在待確認。`);
+      error = e instanceof Error ? e.message : String(e);
+      await conditionHolds(db, "ai_failed", null, `AI 分類失敗：${error}。交易已留在待確認。`);
       break;
     }
     await bump();
-    lastCall = "answered";
+    answered = true;
     const byId = new Map(out.results.map((r) => [r.id, r]));
     for (const t of batch) {
       const r = byId.get(t.id);
@@ -268,7 +268,7 @@ export async function classifyQueueWithAI(db: D1Database, classify: AiClassifier
     }
   }
   // The AI answered again: an earlier failure no longer holds. A round that sent nothing says nothing either way.
-  if (lastCall === "answered") await conditionEnded(db, "ai_failed", null);
+  if (answered && !error) await conditionEnded(db, "ai_failed", null);
   const rem = await db.prepare(`SELECT COUNT(*) AS n ${queueSql}`).first<{ n: number }>();
-  return { classified, failed, remaining: rem?.n ?? 0 };
+  return { classified, failed, remaining: rem?.n ?? 0, ...(error ? { error } : {}) };
 }
