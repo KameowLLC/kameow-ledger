@@ -217,6 +217,12 @@ test("keys go to the Worker, without the empty ones and without being shown", ()
   assert.equal(done("git status --short"), "");
 });
 
+test("git ignores every file that can hold a key or the ledger", () => {
+  for (const name of [".env", ".env.local", ".dev.vars", ".dev.vars.staging", ".secrets.production", "backup.sql", "2026-03-20.sql.gz"])
+    writeFileSync(join(ledger, name), "KEY=made_up\n");
+  assert.equal(done("git status --short"), "");
+});
+
 test("a failed step stops the deployment", () => {
   const { status } = sh("./deploy.sh staging", { FAILS: "d1" });
   assert.equal(status, 3);
