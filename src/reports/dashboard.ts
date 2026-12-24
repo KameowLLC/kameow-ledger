@@ -1,4 +1,6 @@
-// 總覽頁的數字：每月現金流入流出、收入費用，以及由此算出的月均淨流出和可撐月數。
+// The figures of 總覽: each month's cash in and out, its income and expenses, and from them the average monthly net
+// outflow. The cash flow counts money that moved (`countedNow`); income and expenses are the P&L's (`asBooked`).
+import { asBooked, countedNow } from "../ledger/readings";
 import { shiftPeriod } from "../lib/util";
 
 export interface MonthFlow {
@@ -25,24 +27,32 @@ export interface Dashboard {
 export async function buildDashboard(db: D1Database, today: string, count = 6, burnMonths = 3): Promise<Dashboard> {
   const current = today.slice(0, 7);
   const first = shiftPeriod(current, -(count - 1));
-  const { results } = await db
-    .prepare(
-      `SELECT substr(t.txn_date, 1, 7) AS period,
-         SUM(CASE WHEN a.kind = 'bank' AND c.kind != 'transfer' AND t.amount_cents > 0 THEN t.amount_cents ELSE 0 END) AS cash_in_cents,
-         SUM(CASE WHEN a.kind = 'bank' AND c.kind != 'transfer' AND t.amount_cents < 0 THEN -t.amount_cents ELSE 0 END) AS cash_out_cents,
-         SUM(CASE WHEN c.kind = 'income' THEN t.amount_cents ELSE 0 END) AS income_cents,
-         SUM(CASE WHEN c.kind = 'expense' THEN -t.amount_cents ELSE 0 END) AS expense_cents
-       FROM transactions t JOIN money_accounts a ON a.id = t.account_id JOIN categories c ON c.code = t.category_code
-       WHERE t.status = 'posted' AND t.txn_date BETWEEN ? AND ?
-       GROUP BY 1`,
-    )
-    .bind(`${first}-01`, today)
-    .all<MonthFlow>();
-  const byPeriod = new Map(results.map((r) => [r.period, r]));
+  const range = [`${first}-01`, today];
+  const [cash, pnl] = await Promise.all([
+    db
+      .prepare(
+        `SELECT substr(t.txn_date, 1, 7) AS period, SUM(MAX(t.amount_cents, 0)) AS cash_in_cents, SUM(MAX(-t.amount_cents, 0)) AS cash_out_cents
+         FROM ${countedNow("t")} JOIN money_accounts a ON a.id = t.account_id JOIN categories c ON c.code = t.category_code
+         WHERE a.kind = 'bank' AND c.kind != 'transfer' AND t.txn_date BETWEEN ? AND ? GROUP BY 1`,
+      )
+      .bind(...range)
+      .all<Pick<MonthFlow, "period" | "cash_in_cents" | "cash_out_cents">>(),
+    db
+      .prepare(
+        `SELECT substr(t.txn_date, 1, 7) AS period, SUM(CASE WHEN c.kind = 'income' THEN t.amount_cents ELSE 0 END) AS income_cents,
+           SUM(CASE WHEN c.kind = 'expense' THEN -t.amount_cents ELSE 0 END) AS expense_cents
+         FROM ${asBooked("t")} JOIN categories c ON c.code = t.category_code
+         WHERE t.txn_date BETWEEN ? AND ? GROUP BY 1`,
+      )
+      .bind(...range)
+      .all<Pick<MonthFlow, "period" | "income_cents" | "expense_cents">>(),
+  ]);
+  const byPeriod = new Map<string, Partial<MonthFlow>>();
+  for (const r of [...cash.results, ...pnl.results]) byPeriod.set(r.period, { ...byPeriod.get(r.period), ...r });
   const months: MonthFlow[] = [];
   for (let i = count - 1; i >= 0; i--) {
     const period = shiftPeriod(current, -i);
-    months.push(byPeriod.get(period) ?? { period, cash_in_cents: 0, cash_out_cents: 0, income_cents: 0, expense_cents: 0 });
+    months.push({ period, cash_in_cents: 0, cash_out_cents: 0, income_cents: 0, expense_cents: 0, ...byPeriod.get(period) });
   }
   // 月均淨流出只看完整月份，而且從第一個有交易的月份算起，開戶前的空白月份不算
   const full = months.slice(0, -1).slice(-burnMonths);

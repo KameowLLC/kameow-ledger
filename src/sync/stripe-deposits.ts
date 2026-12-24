@@ -15,6 +15,7 @@ import { classifyDeterministic, type ClassifyContext } from "../classify/engine"
 import { awaitsFiling, awaitsFilingSql, isStripeDeposit, maybeStripeDepositSql, payoutsForDeposit } from "../classify/stripe-deposit";
 import { classifiedBy } from "../ledger/provenance";
 import { CHANGED_SQL } from "../lib/audit";
+import { ownTxnSql } from "../ledger/readings";
 import { autoClassifiableSql, correctionFor, returnToReview, txnStateSql, type Txn } from "../ledger/write";
 import { LedgerError } from "../lib/errors";
 import { fmtMoney, nowIso } from "../lib/util";
@@ -62,7 +63,7 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
   const { results } = await db
     .prepare(
       `SELECT t.*, ${txnStateSql("t")} FROM transactions t
-       WHERE ${maybeStripeDepositSql("t")} AND t.status = 'posted' AND t.adjusts_txn_id IS NULL
+       WHERE ${maybeStripeDepositSql("t")} AND t.status = 'posted' AND ${ownTxnSql("t")}
          AND NOT EXISTS (SELECT 1 FROM stripe_deposit_fixes f WHERE f.txn_id = t.id)
        ORDER BY t.txn_date, t.id`,
     )

@@ -7,8 +7,8 @@ import { upsertPayeeRule } from "../rules";
 import type { Settings } from "../settings";
 import { mercuryFacts } from "../sync/mercury-facts";
 import { isAi, isAiSql } from "./provenance";
-import { NEEDS_REVIEW, ROW_COLS, ROW_FROM, payeeHistorySql, type TxnRowData } from "./query";
-import { correctCategory, effectiveCategorySql, type DecidedOn, type Txn } from "./write";
+import { NEEDS_REVIEW, ROW_COLS, ROW_FROM, confirmedOfPayee, type TxnRowData } from "./query";
+import { correctCategory, type DecidedOn, type Txn } from "./write";
 
 /** The 設定 that shape the 待確認 page. */
 export type ReviewSettings = Pick<Settings, "confidence_threshold" | "ai_trust_min_confirmed" | "large_amount_cents">;
@@ -46,7 +46,7 @@ type ReviewRowData = TxnRowData & { ai_unsure: number; payee_confirmed: number }
 /** The row columns, plus `ai_unsure` (1 or 0; binds the 信心度門檻) and how often the payee was confirmed on this 分類. */
 const REVIEW_SQL = `SELECT ${ROW_COLS},
   CASE WHEN ${aiUnsureSql("t")} THEN 1 ELSE 0 END AS ai_unsure,
-  (SELECT COUNT(*) FROM transactions h WHERE ${payeeHistorySql("h", "t.payee_norm", "t.id")} AND ${effectiveCategorySql("h")} = t.category_code) AS payee_confirmed
+  (SELECT COUNT(*) FROM ${confirmedOfPayee("h", "t.payee_norm", "t.id")} AND h.category_code = t.category_code) AS payee_confirmed
   ${ROW_FROM}`;
 
 const reviewRow = ({ ai_unsure: _sorted, payee_confirmed, ...t }: ReviewRowData, s: ReviewSettings): ReviewRow => ({ ...t, ...cardPolicy(t, payee_confirmed, s) });

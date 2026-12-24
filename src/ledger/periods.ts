@@ -8,6 +8,7 @@ import { conditionEnded, conditionHoldsOnlyFor } from "../alerts";
 import { UNCATEGORIZED } from "../category-roles";
 import { LedgerError } from "../lib/errors";
 import { bizDate, fmtMoney, nowIso, periodOf, shiftPeriod } from "../lib/util";
+import { ownTxnSql } from "./readings";
 import { bookBalances, type BalanceRow } from "./reconcile";
 
 /** SQL：日期欄位所屬的月份（YYYY-MM），和 periodOf() 一樣 */
@@ -65,9 +66,12 @@ export interface PeriodRow {
 /** The month has ended on this day, so it can be closed: from the 1st of the next month on. */
 export const periodEnded = (period: string, today: string) => period < periodOf(today);
 
-/** SQL: an open item is a 已入帳 交易 still 待確認 or 待分類. */
+/**
+ * SQL: an open item is a 已入帳 交易 still 待確認 or 待分類. Neither of a 調整's two rows is one, whatever it is filed under:
+ * they are confirmed when written, and only another 調整 of their 交易 changes where it is filed.
+ */
 const NEEDS_REVIEW = "review_status = 'needs_review'";
-const IS_UNCATEGORIZED = `category_code = '${UNCATEGORIZED}'`;
+const IS_UNCATEGORIZED = `(category_code = '${UNCATEGORIZED}' AND ${ownTxnSql("transactions")})`;
 /**
  * SQL: per month (column `period`), its 已入帳 交易 (`n`) and their open items: 待確認 (`review`), 待分類
  * (`uncategorized`) and either (`open`, a 交易 that is both counts once). The one definition of open items.

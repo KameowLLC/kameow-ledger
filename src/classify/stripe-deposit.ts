@@ -7,7 +7,8 @@
 // income a second time. What happens once payouts are recorded is src/sync/stripe-deposits.ts (stripeTxnsRecorded).
 import { INTERNAL_TRANSFER } from "../category-roles";
 import { isAi, isAiSql } from "../ledger/provenance";
-import { effectiveCategorySql, type Txn } from "../ledger/write";
+import { countedNow } from "../ledger/readings";
+import type { Txn } from "../ledger/write";
 import { addDays, bizDate } from "../lib/util";
 import { mercuryFacts, mercurySql } from "../sync/mercury-facts";
 import { stripeFacts } from "../sync/stripe-facts";
@@ -57,16 +58,15 @@ export const nearPayout = (depositDay: string, arrives: string) =>
   arrives >= addDays(depositDay, -PAYOUT_ARRIVAL_DAYS) && arrives <= addDays(depositDay, PAYOUT_ARRIVAL_DAYS);
 
 /**
- * The Stripe payouts a deposit can be the Mercury side of: 已入帳, whose effective 分類 is 8000, not yet paired, of the
- * same amount (the payout's is negative), and nearPayout the deposit's own date (the bank's, kept in source_date when it
- * was recorded late). Their ledger ids, oldest first.
+ * The Stripe payouts a deposit can be the Mercury side of: those that count as 8000 now, not yet paired, of the same
+ * amount (the payout's is negative), and nearPayout the deposit's own date (the bank's, kept in source_date when it was
+ * recorded late). Their ledger ids, oldest first.
  */
 export async function payoutsForDeposit(db: D1Database, t: Pick<Txn, "amount_cents" | "txn_date" | "source_date">): Promise<string[]> {
   const { results } = await db
     .prepare(
-      `SELECT t.id, t.source, t.raw_json FROM transactions t
-       WHERE t.source = 'stripe' AND t.status = 'posted' AND t.amount_cents = ? AND ${effectiveCategorySql("t")} = '${INTERNAL_TRANSFER}'
-         AND t.linked_txn_id IS NULL AND t.adjusts_txn_id IS NULL
+      `SELECT t.id, t.source, t.raw_json FROM ${countedNow("t")}
+       WHERE t.source = 'stripe' AND t.amount_cents = ? AND t.category_code = '${INTERNAL_TRANSFER}' AND t.linked_txn_id IS NULL
        ORDER BY t.txn_date, t.id`,
     )
     .bind(-t.amount_cents)

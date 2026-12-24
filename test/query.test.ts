@@ -60,9 +60,9 @@ describe("交易查詢", () => {
     await add({ date: "2026-01-12", amount_cents: -100 });
     await lock("2026-01");
     const page = await listTxns(db(), { from: "2026-03-01" });
-    expect(page.totals).toEqual({ n: 3, inflow: 10000, outflow: -4900 });
+    expect(page.totals).toEqual({ n: 3, inflow: 10000, outflow: -4900, adjustments: 0 });
     expect(page.hasNext).toBe(false);
-    expect((await listTxns(db(), { from: "2099-01-01" })).totals).toEqual({ n: 0, inflow: 0, outflow: 0 });
+    expect((await listTxns(db(), { from: "2099-01-01" })).totals).toEqual({ n: 0, inflow: 0, outflow: 0, adjustments: 0 });
     const row = await getTxnRow(db(), a);
     expect(row).toMatchObject({ account_name: "Checking", locked: 0, receipts: 0 });
     expect((await listTxns(db(), { to: "2026-01-31" })).rows[0].locked).toBe(1);

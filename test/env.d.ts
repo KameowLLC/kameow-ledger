@@ -7,4 +7,8 @@ declare global {
       TEST_MIGRATIONS: D1Migration[];
     }
   }
+  /** Vite's: the files a pattern finds, read when the tests are built */
+  interface ImportMeta {
+    glob(pattern: string, opts: { query: "?raw"; import: "default"; eager: true }): Record<string, string>;
+  }
 }

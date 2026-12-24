@@ -64,7 +64,8 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
       step: "查交易",
       promptLine: "查帳：找交易（依日期、文字、分類、帳戶等條件），附流入和流出的合計。",
       description:
-        "搜尋帳上的交易。所有條件都可以不給。回傳符合的筆數、已入帳的流入和流出合計（美元，流出是負數）和最多 limit 筆（新的在前）。" +
+        "搜尋帳上的交易。所有條件都可以不給。回傳符合的筆數、已入帳的流入和流出合計（美元，流出是負數）、調整的合計和最多 limit 筆（新的在前）。" +
+        "調整只是把金額移到另一個分類，不是錢的進出，所以不在流入和流出裡，另外列在 adjustments_usd。" +
         "q 會在對象、描述、備註裡找文字。預設不含作廢的交易。",
       input: z.object({
         from: DAY.optional().describe("起日（含）"),
@@ -83,7 +84,7 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
         const name = account?.trim();
         if (name && !(await listAccounts(db)).some((a) => a.name === name)) return JSON.stringify({ error: `沒有叫「${name}」的帳戶；帳戶名稱用 list_accounts 查` });
         const [page, c] = await Promise.all([listTxns(db, { ...filter, account_name: name || undefined }, 1, limit), categories()]);
-        return JSON.stringify({ count: page.totals.n, inflow_usd: usd(page.totals.inflow), outflow_usd: usd(page.totals.outflow), shown: page.rows.length, more: page.hasNext, rows: page.rows.map((t) => commandTxn(t, c)) });
+        return JSON.stringify({ count: page.totals.n, inflow_usd: usd(page.totals.inflow), outflow_usd: usd(page.totals.outflow), adjustments_usd: usd(page.totals.adjustments), shown: page.rows.length, more: page.hasNext, rows: page.rows.map((t) => commandTxn(t, c)) });
       },
     }),
     tool({

@@ -1,8 +1,8 @@
 // The 分類 engine sequences the stages: 固定對應 (src/classify/fixed.ts) → 規則 (src/rules.ts) → AI → the final check.
 import { classifierItem, type ClassifierItem, type ClassifierTxn, type HintBy } from "../ai-view";
 import { INTERNAL_TRANSFER, UNCATEGORIZED } from "../category-roles";
-import { answerDropped, applyClassification, assertTxnAction, autoClassifiableSql, effectiveCategorySql, getTxn, releaseToAiQueue, txnStateSql, type CommitWith, type Txn } from "../ledger/write";
-import { payeeHistorySql } from "../ledger/query";
+import { answerDropped, applyClassification, assertTxnAction, autoClassifiableSql, getTxn, releaseToAiQueue, txnStateSql, type CommitWith, type Txn } from "../ledger/write";
+import { confirmedOfPayee } from "../ledger/query";
 import { classifiedBy, isAi, type ClassifiedBy } from "../ledger/provenance";
 import { isLarge } from "../ledger/review";
 import { getCategories, type Category } from "../categories";
@@ -163,16 +163,12 @@ const ACCOUNT_COLS = `(SELECT name FROM money_accounts WHERE id = t.account_id) 
 
 /**
  * The item sent to the AI for one 交易 (shaped by src/ai-view.ts), with the 會計科目 the owner confirmed for the same
- * payee, most used first (`payeeHistorySql`, which the 待確認 page's 規則 pre-check counts too). Each confirmed 交易
- * counts once, under its effective 分類: one a 調整 moved counts where the owner moved it, and the 調整's own rows do
- * not count.
+ * payee, most used first (`confirmedOfPayee`, which the 待確認 page's 規則 pre-check counts too).
  */
 async function buildAiItem(db: D1Database, t: QueuedTxn, hint = "", hintBy?: HintBy): Promise<ClassifierItem> {
   const { results: hist } = await db
     .prepare(
-      `SELECT code, COUNT(*) AS n FROM (
-         SELECT ${effectiveCategorySql("h")} AS code FROM transactions h WHERE ${payeeHistorySql("h", "?", "?")}
-       )
+      `SELECT code, COUNT(*) AS n FROM (SELECT h.category_code AS code FROM ${confirmedOfPayee("h", "?", "?")})
        GROUP BY code ORDER BY n DESC LIMIT 5`,
     )
     .bind(t.payee_norm, t.id)

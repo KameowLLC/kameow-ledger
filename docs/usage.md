@@ -48,6 +48,10 @@ makes no rules. Cards that changed since the page was opened are skipped.
 - **Closed months do not change.** To correct one, record a 調整: a pair that
   sums to zero, reversing the current category and filing the new one. A second
   調整 starts from where the first left it. A 備註 can still be edited.
+- **A 調整 moves an amount, not money.** Profit and loss shows it in the month you
+  made it. The cash flow does not count it, and 股東往來 counts the corrected 交易
+  once, in the year it happened
+  ([ADR 13](adr/0013-two-readings-of-the-books.md)).
 - **Late transactions are kept.** One dated in a closed month is recorded today,
   with its own date in `source_date`, and raises a 警示.
 - **Refunds are new transactions** on the day they arrive. Filed under the
@@ -216,9 +220,9 @@ Each message sends:
 
 And what its tools read, when it uses them:
 
-- **交易 search**: the number found, money in and out; for each, id, date,
-  account name, payee, description, amount, category (with the original one if
-  adjusted), review state, status, number of receipts, 備註.
+- **交易 search**: the number found, money in and out, what the 調整 add up to;
+  for each, id, date, account name, payee, description, amount, category (with
+  the original one if adjusted), review state, status, number of receipts, 備註.
 - **One 交易**: also its source, account type, the AI's reason and confidence,
   whether its month is closed, what can be done with it, the clues above,
   Mercury's status, times, failure reason, currency conversion and

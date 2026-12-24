@@ -42,6 +42,12 @@ Its two sides are paired by `linked_txn_id`.
 month: a pair of 交易 that sums to zero, reversing the 分類 as it stands and
 filing the new one.
 
+**照記的** (as booked) and **現在算在哪** (as it counts now): the two ways the
+books are read ([ADR 13](adr/0013-two-readings-of-the-books.md)). As booked,
+every row counts in its month, a 調整's two included: the P&L. As it counts now,
+each 交易 counts once, on its own date, under the 會計科目 its 調整 left it in:
+股東往來, the cash flow and the rest.
+
 **股東代墊** (owner-paid expense): a company expense the owner paid personally,
 recorded by hand on the owner account.
 

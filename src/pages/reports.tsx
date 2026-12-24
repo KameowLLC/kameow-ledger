@@ -6,7 +6,7 @@ import { OWNER_5472 } from "../category-roles";
 import { bizDate, fmtMoney } from "../lib/util";
 import { ownerCsvRows, pnlCsvRows } from "../reports/csv";
 import { loadPeriodPicker, presetRange, reportRange, type PeriodPicker } from "../reports/period";
-import { buildOwner5472, buildReport, ownerLine, type Owner5472, type OwnerLine, type Report } from "../reports/report";
+import { buildOwner5472, buildReport, ownerCorrected, ownerLine, type Owner5472, type OwnerLine, type Report } from "../reports/report";
 import { Money, PageHead, Tabs, Tiles } from "../views/ui";
 import { csv, page, pageRoutes } from "./page";
 
@@ -49,6 +49,7 @@ export const ReportsView: FC<ReportsPage> = ({ picker, report: r, owner: o, toda
   // Only the first that matches is marked: on January 1st 今年至今 and 本月 are the same days
   const shown = usual.findIndex((u) => u[2]);
   const ownerCount = (line: OwnerLine) => o.details.filter((d) => ownerLine(d) === line).length;
+  const corrected = o.details.filter(ownerCorrected).length;
   const income = r.totals.income_cents;
   const csvQs = `from=${from}&to=${to}`;
   const link = (code: string) => `/transactions?from=${from}&to=${to}&category=${code}&status=posted`;
@@ -91,7 +92,7 @@ export const ReportsView: FC<ReportsPage> = ({ picker, report: r, owner: o, toda
       </form>
       </div>
       {open.length === 0 ? (
-        <p class="small"><span class="chip ok">已全部關帳</span> 這段期間的數字不會再變。</p>
+        <p class="small"><span class="chip ok">已全部關帳</span> 這段期間的損益不會再變。之後如果用調整更正，股東往來會跟著更正。</p>
       ) : (
         <p class="small muted">這段期間有 {open.length} 個月還沒關帳（{open.length > 3 ? `${open[0]} 到 ${open[open.length - 1]} 之間` : open.join("、")}），數字可能還會變。</p>
       )}
@@ -126,7 +127,7 @@ export const ReportsView: FC<ReportsPage> = ({ picker, report: r, owner: o, toda
           </tbody>
         </table>
       </div>
-      <p class="small muted">共 {o.details.length} 筆明細。系統只列數字，該填在表上的哪一格由會計師判斷。</p>
+      <p class="small muted">共 {o.details.length} 筆明細。{corrected > 0 && `其中 ${corrected} 筆用調整更正過：算在交易原本的日期，照更正後的科目。`}系統只列數字，該填在表上的哪一格由會計師判斷。</p>
     </>
   );
 };

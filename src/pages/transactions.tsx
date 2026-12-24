@@ -87,7 +87,7 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
   const month = q.from && q.to && monthRange(q.from.slice(0, 7))?.join() === `${q.from},${q.to}` ? q.from.slice(0, 7) : "";
   return (
     <>
-      <PageHead title="交易" sub={`共 ${totals.n} 筆・已入帳流入 ${fmtMoney(totals.inflow)}、流出 ${fmtMoney(totals.outflow)}、淨額 ${fmtMoney(totals.inflow + totals.outflow)}`}>
+      <PageHead title="交易" sub={`共 ${totals.n} 筆・已入帳流入 ${fmtMoney(totals.inflow)}、流出 ${fmtMoney(totals.outflow)}、${totals.adjustments ? `調整 ${fmtMoney(totals.adjustments)}、` : ""}淨額 ${fmtMoney(totals.inflow + totals.outflow + totals.adjustments)}`}>
         <a class="btn ghost" href={`/transactions/export.csv?${qs({})}`}>匯出 CSV</a>
         <OpenDialog target="dlg-txn">＋ 新增交易</OpenDialog>
       </PageHead>

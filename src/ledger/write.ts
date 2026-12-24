@@ -6,6 +6,7 @@ import { eventHappened } from "../alerts";
 import { LedgerError, changedMeanwhile } from "../lib/errors";
 import { acceptsManualTxns, getAccount } from "./accounts";
 import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPeriodSql } from "./periods";
+import { effectiveCategorySql, ownTxnSql } from "./readings";
 import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, parseDollars, periodOf, ulid } from "../lib/util";
 import { DAY, optional, str, type Form } from "../lib/form";
 import { z } from "zod";
@@ -168,18 +169,6 @@ export async function upsertSourceTxn(db: D1Database, t: SourceTxn, opts: Upsert
 }
 
 /**
- * SQL: the effective 分類 of the 交易 `t` (the transactions alias), the 會計科目 its amount sits in once its 調整 are
- * counted: its own 分類 until a 調整 moves it, then the latest 調整's. A 調整 reverses the effective 分類 and books the
- * new one, so corrections chain, and over the 交易 and its 調整 the effective 分類 is the one 會計科目 whose amounts do
- * not sum to 0. It is found from those sums, as the P&L adds them, not from the 調整's times, which two 調整 in the same
- * millisecond would share. A $0 交易 has no 調整 (`txnBlockers`), so the sums never have to tell its 會計科目 apart.
- */
-export const effectiveCategorySql = (t: string) =>
-  `COALESCE((SELECT a.category_code FROM transactions a
-     WHERE a.adjusts_txn_id = ${t}.id AND a.status = 'posted' AND a.category_code != ${t}.category_code
-     GROUP BY a.category_code HAVING SUM(a.amount_cents) = ${t}.amount_cents), ${t}.category_code)`;
-
-/**
  * SQL select-list: the columns `TxnState` adds to the transactions row `t`: `locked` (its month is closed) and
  * `effective_category_code`. Every reader of a 交易 the action rules judge selects them with this.
  */
@@ -293,7 +282,7 @@ const NEEDS = {
   unconfirmed: (t: string) => `${t}.review_status != 'confirmed'`,
   notOwnerFiled: (t: string) => `${t}.classified_by IS NOT '${classifiedBy.user}'`,
   uncategorized: (t: string) => `${t}.category_code = '${UNCATEGORIZED}'`,
-  notAdjusted: (t: string) => `${t}.adjusts_txn_id IS NULL AND ${effectiveCategorySql(t)} = ${t}.category_code`,
+  notAdjusted: (t: string) => `${ownTxnSql(t)} AND ${effectiveCategorySql(t)} = ${t}.category_code`,
 } as const;
 type Need = keyof typeof NEEDS;
 const needsSql = (needs: readonly Need[], t: string) => needs.map((n) => NEEDS[n](t)).join(" AND ");

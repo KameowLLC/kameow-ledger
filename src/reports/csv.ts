@@ -2,7 +2,7 @@
 import { UNCATEGORIZED } from "../category-roles";
 import type { TxnRowData } from "../ledger/query";
 import { csvCell, fmtDollars as usd } from "../lib/util";
-import type { Owner5472, Report } from "./report";
+import { ownerCorrected, type Owner5472, type Report } from "./report";
 
 /** 開頭的 BOM 讓 Excel 用 UTF-8 開。 */
 export const toCsv = (rows: unknown[][]) => "﻿" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
@@ -23,7 +23,8 @@ export function pnlCsvRows(r: Report): unknown[][] {
 }
 
 export function ownerCsvRows(o: Owner5472): unknown[][] {
-  const rows: unknown[][] = [["txn_date", "account", "payee", "description", "category_code", "owner_paid", "amount_usd", "id"]];
-  for (const d of o.details) rows.push([d.txn_date, d.account_name, d.payee_raw, d.description, d.category_code, d.owner_paid ? "yes" : "", usd(d.amount_cents), d.id]);
+  // corrected_from: the 會計科目 it was booked in, for one a 調整 moved since
+  const rows: unknown[][] = [["txn_date", "account", "payee", "description", "category_code", "owner_paid", "amount_usd", "id", "corrected_from"]];
+  for (const d of o.details) rows.push([d.txn_date, d.account_name, d.payee_raw, d.description, d.category_code, d.owner_paid ? "yes" : "", usd(d.amount_cents), d.id, ownerCorrected(d) ? d.booked_category_code : ""]);
   return rows;
 }

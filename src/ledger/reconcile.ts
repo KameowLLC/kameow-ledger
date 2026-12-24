@@ -3,7 +3,8 @@ import { bookBalanceSql } from "./accounts";
 import { INTERNAL_TRANSFER } from "../category-roles";
 import { nearPayout, payoutArrivalDay } from "../classify/stripe-deposit";
 import { addDays, bizDate, fmtMoney, nowIso } from "../lib/util";
-import { effectiveCategorySql, type Txn } from "./write";
+import { countedNow } from "./readings";
+import type { Txn } from "./write";
 
 interface OpenTransfer {
   id: string;
@@ -17,22 +18,20 @@ interface OpenTransfer {
 }
 
 /**
- * 內部轉帳配對：分類是內部轉帳、還沒配對的交易之間，
- * (the 分類 is the effective one, so a 交易 of a closed month adjusted to 8000 is paired like any other, and the
- * 5 days are counted between the days the source gave, so a side that arrived after its month was closed, recorded
- * today, still meets the other; a Stripe payout is measured from the day it reaches the bank, by the rule that filed its
- * Mercury side, nearPayout in src/classify/stripe-deposit.ts)
- * 不同帳戶、金額相反、日期相差 5 天以內，而且候選剛好只有一個，才配成一對。
+ * Pairs the two sides of each 內部轉帳: 交易 that count as 8000 now (`countedNow`, so one of a closed month adjusted to
+ * 8000 is paired like any other), not paired yet, on different accounts, of opposite amounts and at most 5 days apart,
+ * and only when each is the other's single candidate. The days are those the source gave, so a side that arrived after
+ * its month was closed, recorded today, still meets the other; a Stripe payout is measured from the day it reaches the
+ * bank, by the rule that filed its Mercury side (nearPayout in src/classify/stripe-deposit.ts).
  */
 export async function pairTransfers(db: D1Database, today = bizDate()): Promise<{ paired: number; unmatched: number }> {
-  // A pair one side of which is no longer a posted 內部轉帳 (the owner filed it as something else, say, as for a Stripe
-  // deposit put back in 待確認 with 8000 suggested) is a pair no more: both sides are unlinked, and the side
-  // still on 8000 looks for another side again below. The 分類 read is the effective one, so a 調整 away from 8000
-  // breaks the pair too.
+  // A pair one side of which no longer counts as a 內部轉帳 (the owner filed it as something else, say, as for a Stripe
+  // deposit put back in 待確認 with 8000 suggested, or a 調整 moved it) is a pair no more: both sides are unlinked, and
+  // the side still on 8000 looks for another side again below.
   const { results: broken } = await db
     .prepare(
       `SELECT t.id, t.linked_txn_id FROM transactions t
-       WHERE t.linked_txn_id IS NOT NULL AND (t.status != 'posted' OR ${effectiveCategorySql("t")} != '${INTERNAL_TRANSFER}')`,
+       WHERE t.linked_txn_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${countedNow("n")} WHERE n.id = t.id AND n.category_code = '${INTERNAL_TRANSFER}')`,
     )
     .all<{ id: string; linked_txn_id: string }>();
   for (const b of broken) {
@@ -43,8 +42,8 @@ export async function pairTransfers(db: D1Database, today = bizDate()): Promise<
   }
   const { results: open } = await db
     .prepare(
-      `SELECT t.id, t.account_id, t.txn_date, t.source_date, t.amount_cents, t.source, t.raw_json FROM transactions t JOIN money_accounts a ON a.id = t.account_id
-       WHERE t.status = 'posted' AND ${effectiveCategorySql("t")} = '${INTERNAL_TRANSFER}' AND t.linked_txn_id IS NULL AND t.adjusts_txn_id IS NULL AND a.kind = 'bank'
+      `SELECT t.id, t.account_id, t.txn_date, t.source_date, t.amount_cents, t.source, t.raw_json FROM ${countedNow("t")} JOIN money_accounts a ON a.id = t.account_id
+       WHERE t.category_code = '${INTERNAL_TRANSFER}' AND t.linked_txn_id IS NULL AND a.kind = 'bank'
        ORDER BY t.txn_date, t.id`,
     )
     .all<OpenTransfer>();
