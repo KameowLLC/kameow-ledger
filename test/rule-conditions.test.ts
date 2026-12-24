@@ -3,7 +3,7 @@ import { commandTools } from "../src/command/tools";
 import { upsertSourceTxn } from "../src/ledger/write";
 import type { Form } from "../src/lib/form";
 import {
-  CONDITION_COLUMN_LABEL, NO_CONDITIONS, RULE_CONDITIONS, checkConditions, conditionsFromForm, conditionsMatch, describeConditions, describeRule,
+  CONDITION_COLUMN_LABEL, NO_CONDITIONS, RULE_CONDITIONS, conditionsFromForm, conditionsMatch, conditionsProblem, describeConditions, describeRule,
   onlyCondition, type Choice, type Condition, type ConditionKey, type Matchable, type RuleConditions, type RuleFacts,
 } from "../src/rule-conditions";
 import { ruleFromForm, saveRule } from "../src/rules";
@@ -111,8 +111,9 @@ describe("規則的條件", () => {
   it("a 規則 needs a condition that picks transactions out: 方向 and 金額範圍 alone match nothing and are not saved", () => {
     const narrow = { ...NO_CONDITIONS, direction: "out" as const, amount_max_cents: 5000 };
     expect(conditionsMatch(narrow, txn(), facts())).toBe(false);
-    expect(() => checkConditions(narrow)).toThrow("至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品");
-    expect(() => checkConditions({ ...narrow, payee_type: "contains", payee_value: "GIT", amount_min_cents: 6000 })).toThrow("金額下限不能大於上限");
+    expect(conditionsProblem(narrow)?.message).toBe("至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品");
+    expect(conditionsProblem({ ...narrow, payee_type: "contains", payee_value: "GIT", amount_min_cents: 6000 })?.message).toBe("金額下限不能大於上限");
+    expect(conditionsProblem({ ...narrow, payee_type: "contains", payee_value: "GIT" })).toBeNull();
   });
 
   it("Stripe 商品 holds only for a payment that has a product, every product of it that one", () => {

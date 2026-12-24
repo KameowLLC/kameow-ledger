@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { COA_FIELDS, NEW_SORT_ORDER, categoryFromForm, newCategoryFromForm } from "../src/categories";
+import { COA_FIELDS, NEW_SORT_ORDER, categoryFromForm, newCategoryFromForm, newCategoryProblem } from "../src/categories";
 import { DEADLINE_FIELDS, deadlineFromForm } from "../src/deadlines";
 import { UNLOCK_REASON } from "../src/ledger/periods";
 import { TXN_FIELDS, createManualTxn, manualTxnFromForm, upsertSourceTxn } from "../src/ledger/write";
@@ -33,6 +33,12 @@ describe("表單的小工具", () => {
     expect(checkbox("0")).toBe(false);
     expect(checkbox(undefined)).toBeUndefined();
   });
+
+  it("a line break is one character, as the page's maxlength counts it: a browser sends it as two", () => {
+    expect(str("a\r\nb\rc\nd\r\n")).toBe("a\nb\nc\nd");
+    const text = Array.from({ length: 250 }, () => "x").join("\n"); // 499 characters
+    expect(textField("說明", 500).read(text.replaceAll("\n", "\r\n"))).toBe(text);
+  });
 });
 
 describe("a field described once", () => {
@@ -50,8 +56,8 @@ describe("a field described once", () => {
   it("a number: plain digits in its range; left empty it means what the field says, or is refused, and is never taken as 0", () => {
     const rate = numberField("信心度", { min: 0, max: 1, integer: false });
     const order = numberField("優先順序", { min: 1, max: 999, empty: 100 });
-    expect([rate.read("0"), rate.read(" 0.9 "), rate.read("1"), order.read("7"), order.read("")]).toEqual([0, 0.9, 1, 7, 100]);
-    for (const bad of ["", undefined, "85", "-0.1", "x", "0x1", "1e0", "0.5.5", "Infinity"]) expect(refusal(() => rate.read(bad)), String(bad)).toBe("信心度要是 0 到 1 的數字");
+    expect([rate.read("0"), rate.read(" 0.9 "), rate.read(".85"), rate.read("1."), order.read("7"), order.read("")]).toEqual([0, 0.9, 0.85, 1, 7, 100]);
+    for (const bad of ["", undefined, "85", "-0.1", "x", "0x1", "1e0", "0.5.5", ".", "Infinity"]) expect(refusal(() => rate.read(bad)), String(bad)).toBe("信心度要是 0 到 1 的數字");
     for (const bad of ["0", "1000", "1.5"]) expect(refusal(() => order.read(bad)), bad).toBe("優先順序要是 1 到 999 的整數");
     // The browser asks for one that cannot be empty, and shows what an empty one means
     expect(rate.input).toMatchObject({ required: true });
@@ -102,9 +108,18 @@ describe("新增交易表單", () => {
     [{ amount: "99999999999999999999" }, "金額格式不對"],
     [{ payee: "" }, "對象要填，最多 200 字"],
     [{ account_id: "", category_code: "" }, "要選一個帳戶；要選一個分類"],
+    [{ txn_date: "2999-01-01", payee: "" }, "日期不能是未來；對象要填，最多 200 字"],
+    // Neither money out nor in: not taken for one of them
+    [{ direction: "sideways" }, "方向不對"],
   ])("擋下 %j", (over, msg) => {
     expect(() => manualTxnFromForm({ ...TXN_FORM, ...over })).toThrow(msg);
   });
+  it("a refusal by the write says everything wrong too: the month is closed, and the 會計科目 is none a 股東代墊 can have", async () => {
+    await lock("2026-03");
+    const res = await post("/transactions", { ...TXN_FORM, category_code: "4000" });
+    expect([res.status, await res.text()]).toEqual([409, "2026-03 已關帳，不能新增交易到這個月；4000 營業收入 不是費用或資產分類；股東代墊要記成實際買了什麼"]);
+  });
+
   it("日期不能是未來：不經過表單也擋", async () => {
     const input = manualTxnFromForm(TXN_FORM);
     await expect(createManualTxn(db(), { ...input, txn_date: "2026-03-06" }, "2026-03-05")).rejects.toThrow("日期不能是未來");
@@ -141,8 +156,13 @@ describe("設定", () => {
     expect([res.status, await res.text()]).toEqual([400, "AI 信心度門檻要是 0 到 1 的數字"]);
   });
 
+  it("a formation date in the future is refused with the form's other wrong fields, all in one go", async () => {
+    const res = await post("/settings", { ...SETTINGS_FORM, formation_date: "2999-01-01", reminder_days: "3" });
+    expect([res.status, await res.text()]).toEqual([400, "公司成立日不能是未來；到期前幾天開始提醒要是 7 到 120 的整數"]);
+  });
+
   it("儲存：成立日不能是未來、姓名最多 20 個；有改才重新檢查提醒事項", async () => {
-    await expect(saveSettings(db(), { formation_date: "2026-04-01" }, { today: "2026-03-20" })).rejects.toThrow("成立日不能是未來");
+    await expect(saveSettings(db(), { formation_date: "2026-04-01" }, { today: "2026-03-20" })).rejects.toThrow("公司成立日不能是未來");
     const names = Array.from({ length: 25 }, (_, i) => `N${i}`);
     await saveSettings(db(), { owner_names: names }, { today: "2026-03-20" });
     expect((await getSettings(db())).owner_names).toHaveLength(20);
@@ -166,12 +186,27 @@ describe("提醒事項、規則和會計科目表單", () => {
     const ok = { payee_type: "contains", payee_value: "x", category_code: "6200" };
     expect(ruleFromForm({ ...ok, priority: "" }).priority).toBe(100);
     expect(refusal(() => ruleFromForm({ ...ok, priority: "0", category_code: "" }))).toBe("優先順序要是 1 到 999 的整數；要選一個分類");
+    // Its conditions are fields of the same form
+    expect(refusal(() => ruleFromForm({ payee_value: "x".repeat(201), amount_min: "abc", priority: "", category_code: "" }))).toBe("要選一個分類；對象最多 200 字；金額範圍格式不對");
+  });
+
+  it("規則: what is wrong with it as a whole is said in one go too", async () => {
+    const res = await post("/rules", { direction: "out", amount_min: "50", amount_max: "20", category_code: "9999" });
+    expect([res.status, await res.text()]).toEqual([
+      400, "至少要設一個條件：對象、描述、GL code、交易類型、Mercury 對象、卡片或Stripe 商品；金額下限不能大於上限；規則要選一個分類，不能是待分類",
+    ]);
   });
 
   it("會計科目：新增一律啟用；類型不對擋下；排序留空就排在系統附的科目後面", () => {
     expect(categoryFromForm({ name: " 雲端 ", description: "d", irs_ref: "", sort_order: "" })).toEqual({ name: "雲端", description: "d", irs_ref: null, always_review: false, active: false, sort_order: NEW_SORT_ORDER });
     expect(newCategoryFromForm({ kind: "expense", code: "6230", name: "n", description: "d" })).toMatchObject({ code: "6230", kind: "expense", edit: { active: true, sort_order: NEW_SORT_ORDER } });
     expect(refusal(() => newCategoryFromForm({ kind: "nope", code: "6230", name: "n", description: "d" }))).toBe("類型不對");
+    expect(refusal(() => newCategoryFromForm({ kind: "expense", code: "4230", name: "", description: "d" }))).toBe("費用的代碼要是 4 位數、5、6、7 開頭；名稱要填，最多 50 字");
+    expect(refusal(() => newCategoryFromForm({ kind: "nope", code: "4230", name: "", description: "d" }))).toBe("類型不對；名稱要填，最多 50 字");
+  });
+
+  it("會計科目: a code that is taken is said with the rest", async () => {
+    expect((await newCategoryProblem(db(), "6200", "expense", { name: "", description: "d", irs_ref: null, always_review: false, active: true, sort_order: 1 }))?.message).toBe("名稱要填，最多 50 字；代碼 6200 已經有了");
   });
 });
 

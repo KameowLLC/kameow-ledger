@@ -2,7 +2,6 @@
 // them (its rules, its audit entry, and what a change sets off).
 import { checkDeadlines } from "./deadlines";
 import { checkbox, choiceField, dayField, moneyField, numberField, readSent, str, textField, type Form, type FormField } from "./lib/form";
-import { LedgerError } from "./lib/errors";
 import { AI_PROVIDERS, type AiProvider } from "./ai/providers";
 import { nowIso } from "./lib/util";
 import { CHANGED_SQL, auditEntry, commitChange, type Actor } from "./lib/audit";
@@ -85,7 +84,7 @@ export const MAX_OWNER_NAMES = 20;
 export const SETTING_FIELDS = {
   company_name: textField("公司名稱", 100),
   theme: choiceField<Theme>("外觀", ["system", "light", "dark"]),
-  formation_date: dayField("公司成立日", { empty: "" }),
+  formation_date: dayField("公司成立日", { empty: "", past: true }),
   owner_names: { label: "你的姓名和個人帳戶名稱", read: (v) => str(v).split(/\r?\n/).map((s) => s.trim()).filter(Boolean) } as FormField<string[]>,
   ai_provider: choiceField<AiProvider>("AI 分類、偵測續約和 AI 指令用哪一家的 AI", AI_PROVIDERS),
   large_amount: moneyField("大額門檻"),
@@ -110,7 +109,8 @@ export function settingsFromForm(b: Form): Partial<Settings> {
  * brings them in line as of today. Returns the fields that changed.
  */
 export async function saveSettings(db: D1Database, patch: Partial<Settings>, { today, actor = "user" }: { today: string; actor?: Actor }): Promise<(keyof Settings)[]> {
-  if (patch.formation_date && patch.formation_date > today) throw new LedgerError("成立日不能是未來");
+  const problem = SETTING_FIELDS.formation_date.problem(patch.formation_date ?? "", today);
+  if (problem) throw problem;
   const clean = patch.owner_names ? { ...patch, owner_names: patch.owner_names.slice(0, MAX_OWNER_NAMES) } : patch;
   const stored = await storedSettings(db);
   const before = settingsOf(stored);

@@ -5,6 +5,12 @@ export class LedgerError extends Error {
   }
 }
 
+/** One refusal that says all of `problems`, with the status of the first; null when there is none. */
+export function allOf(problems: (LedgerError | null | undefined)[]): LedgerError | null {
+  const all = problems.filter((p) => p != null);
+  return all.length > 1 ? new LedgerError(all.map((p) => p.message).join("；"), all[0].status) : (all[0] ?? null);
+}
+
 /**
  * A write decided on a state that changed before it landed (another tab, the sync, the AI): nothing was written, and
  * the owner looks again. `what`: the thing, as the sentence starts (這筆交易, 規則…).

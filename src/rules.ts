@@ -7,11 +7,11 @@
 import { UNCATEGORIZED } from "./category-roles";
 import { reapplyRules } from "./classify/engine";
 import { asReadChange, auditEntry, commitChange, newRows, type CommitWith } from "./lib/audit";
-import { LedgerError } from "./lib/errors";
-import { numberField, pickField, readForm, type Form } from "./lib/form";
+import { LedgerError, allOf } from "./lib/errors";
+import { numberField, pickField, readForm, readParts, type Form } from "./lib/form";
 import { nowIso, ulid } from "./lib/util";
 import {
-  NO_CONDITIONS, checkConditions, conditionsForm, conditionsFromForm, conditionsMatch, onlyCondition, ruleFacts, sameConditions, sameValue, type Matchable, type RuleConditions,
+  NO_CONDITIONS, conditionsForm, conditionsFromForm, conditionsMatch, conditionsProblem, onlyCondition, ruleFacts, sameConditions, sameValue, type Matchable, type RuleConditions,
   type RuleFacts,
 } from "./rule-conditions";
 
@@ -49,8 +49,11 @@ export const RULE_FIELDS = {
   category_code: pickField("分類"),
 };
 
-/** A 規則 from the form. Throws LedgerError on a value it cannot take. */
-export const ruleFromForm = (b: Form): RuleInput => ({ ...readForm(b, RULE_FIELDS), ...conditionsFromForm(b), auto_confirm: b.auto_confirm ? 1 : 0 });
+/** A 規則 from the form. Throws LedgerError on the values it cannot take. */
+export function ruleFromForm(b: Form): RuleInput {
+  const [fields, conditions] = readParts(() => readForm(b, RULE_FIELDS), () => conditionsFromForm(b));
+  return { ...fields, ...conditions, auto_confirm: b.auto_confirm ? 1 : 0 };
+}
 
 /** The page's form showing 規則 r: what ruleFromForm reads back to the same 規則. */
 export const ruleForm = (r: RuleInput): Record<string, string> => ({
@@ -68,8 +71,8 @@ async function categoryProblem(db: D1Database, code: string, keep?: string): Pro
   return ok ? null : new LedgerError("分類不存在或已停用");
 }
 
-async function requireCategory(db: D1Database, code: string, keep?: string) {
-  const problem = await categoryProblem(db, code, keep);
+async function requireCategory(db: D1Database, code: string) {
+  const problem = await categoryProblem(db, code);
   if (problem) throw problem;
 }
 
@@ -77,15 +80,8 @@ async function requireCategory(db: D1Database, code: string, keep?: string) {
  * Why `r` cannot be saved now, or null: the checks saveRule runs (its conditions, an active 會計科目; `keep` as in
  * categoryProblem). The AI 指令's 規則 提案 card shows the same, so the two cannot disagree.
  */
-export async function ruleProblem(db: D1Database, r: RuleInput, keep?: string): Promise<LedgerError | null> {
-  try {
-    checkConditions(r);
-  } catch (e) {
-    if (e instanceof LedgerError) return e;
-    throw e;
-  }
-  return categoryProblem(db, r.category_code, keep);
-}
+export const ruleProblem = async (db: D1Database, r: RuleInput, keep?: string): Promise<LedgerError | null> =>
+  allOf([conditionsProblem(r), await categoryProblem(db, r.category_code, keep)]);
 
 /** The fields saving `after` over 規則 `before` would change, as saved; empty when it would change nothing. */
 export function ruleChanges(before: RuleInput, after: RuleInput): Partial<RuleInput> {
@@ -127,18 +123,14 @@ async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit:
  */
 export async function saveRule(db: D1Database, input: RuleInput, id?: string, opts: { newId?: string } & CommitWith = {}): Promise<string> {
   const r = pick(input);
-  checkConditions(r);
-  if (id) {
-    const old = await mustGet(db, id);
-    await requireCategory(db, r.category_code, old.category_code);
-    await changeRule(db, old, r, { action: "update" }, opts);
-  } else {
-    await requireCategory(db, r.category_code);
-    id = opts.newId ?? ulid();
-    await commitChange(db, newRows("rule", [insertStmt(db, id, r), auditEntry(db, { actor: "user", action: "create", entity: "rule", id, after: r })]), opts);
-  }
+  const old = id ? await mustGet(db, id) : null;
+  const problem = await ruleProblem(db, r, old?.category_code);
+  if (problem) throw problem;
+  const saved = old?.id ?? opts.newId ?? ulid();
+  if (old) await changeRule(db, old, r, { action: "update" }, opts);
+  else await commitChange(db, newRows("rule", [insertStmt(db, saved, r), auditEntry(db, { actor: "user", action: "create", entity: "rule", id: saved, after: r })]), opts);
   await reapplyRules(db);
-  return id;
+  return saved;
 }
 
 /** Deletes a 規則. The 交易 it already filed stay as they are. */

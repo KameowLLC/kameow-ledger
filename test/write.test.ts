@@ -471,7 +471,7 @@ describe("手動交易", () => {
       expect((await createManualTxn(db(), t, "2026-03-20")).id).toBeTruthy();
       return;
     }
-    await expect(createManualTxn(db(), t, "2026-03-20")).rejects.toMatchObject({ message: problems[0].message, status: problems[0].status });
+    await expect(createManualTxn(db(), t, "2026-03-20")).rejects.toMatchObject({ message: problems.map((p) => p.message).join("；"), status: problems[0].status });
     expect(await count("transactions")).toBe(0);
   });
 

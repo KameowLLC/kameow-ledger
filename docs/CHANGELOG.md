@@ -58,6 +58,8 @@ All notable changes to this project are documented here. The format follows
 - A 規則 whose 會計科目 was turned off cannot be turned on: it filed nothing.
 - 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
   sent to the AI.
+- A text with line breaks is no longer refused as too long: each break counted as
+  two characters.
 - A conversation deleted in another tab no longer shows 「AI 正在思考…」 for ever.
 - A sync no longer undoes a 確認 or a 分類 you made while it was running, and
   records on its 修改紀錄 when a new amount sends a 交易 back to 待確認.

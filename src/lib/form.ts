@@ -5,13 +5,16 @@
 // runs whoever calls it (`problem`), the form's value (`read`) and what a tool of the AI may give for it (`schema`). So a
 // limit the page states is one the server holds, and a refusal names the field as the page does.
 import { z } from "zod";
-import { LedgerError } from "./errors";
-import { isDay, parseDollars } from "./util";
+import { LedgerError, allOf } from "./errors";
+import { bizDate, isDay, parseDollars } from "./util";
 
 export type Form = Record<string, unknown>;
 
-/** A field's text, trimmed; "" when it was not sent or is not text. */
-export const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+/**
+ * A field's text, trimmed; "" when it was not sent or is not text. A line break is one character, as it is on the page
+ * and in its `maxlength`: a browser sends each as two.
+ */
+export const str = (v: unknown) => (typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim() : "");
 
 /** The same, with none at all as null. */
 export const optional = (v: unknown) => str(v) || null;
@@ -70,23 +73,27 @@ export function numberField(label: string, { min, max, integer = true, empty }: 
     read: (v: unknown): number => {
       const s = str(v);
       if (!s && empty !== undefined) return empty;
-      const n = /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+      const n = /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
       return checked(n, problem(n));
     },
     schema: number.min(min).max(max),
   };
 }
 
-/** A day that exists (YYYY-MM-DD); left empty it is `empty`, or refused without one. */
-export const dayField = (label: string, { empty }: { empty?: "" } = {}): FormField<string> => ({
-  label,
-  read: (v) => {
-    const s = str(v);
-    if (!s && empty !== undefined) return empty;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new LedgerError(`${label}：格式是 YYYY-MM-DD`);
-    return checked(s, isDay(s) ? null : new LedgerError(`${label}：沒有這一天`));
-  },
-});
+/** A day that exists (YYYY-MM-DD); left empty it is `empty`, or refused without one. One of the `past` is not after today. */
+export function dayField(label: string, { empty, past = false }: { empty?: ""; past?: boolean } = {}) {
+  /** Why `day` cannot be its value as of `today`, or null. */
+  const problem = (day: string, today = bizDate()): LedgerError | null => (past && day > today ? new LedgerError(`${label}不能是未來`) : null);
+  return {
+    label, problem,
+    read: (v: unknown): string => {
+      const s = str(v);
+      if (!s && empty !== undefined) return empty;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new LedgerError(`${label}：格式是 YYYY-MM-DD`);
+      return checked(s, isDay(s) ? problem(s) : new LedgerError(`${label}：沒有這一天`));
+    },
+  };
+}
 
 /** An amount over zero in US dollars, in cents. */
 export const moneyField = (label: string): FormField<number> => ({
@@ -122,24 +129,26 @@ export const pickField = (label: string): FormField<string> => ({
   read: (v) => checked(str(v), str(v) ? null : new LedgerError(`要選一個${label}`)),
 });
 
-type Fields = Record<string, FormField<unknown>>;
-type Values<F extends Fields> = { [K in keyof F]: ReturnType<F[K]["read"]> };
-
-/** `fields` read from a form by name: their values, or one refusal that says everything wrong with them. */
-export function readForm<F extends Fields>(b: Form, fields: F): Values<F> {
+/** What each part of a form reads as, in order, or one refusal that says everything wrong with them. */
+export function readParts<const R extends readonly (() => unknown)[]>(...parts: R): { -readonly [K in keyof R]: ReturnType<R[K]> } {
   const problems: LedgerError[] = [];
-  const values: Record<string, unknown> = {};
-  for (const [name, f] of Object.entries(fields)) {
+  const values = parts.map((read) => {
     try {
-      values[name] = f.read(b[name]);
+      return read();
     } catch (e) {
       if (!(e instanceof LedgerError)) throw e;
       problems.push(e);
     }
-  }
-  if (problems.length) throw new LedgerError(problems.map((p) => p.message).join("；"));
-  return values as Values<F>;
+  });
+  return checked(values as { -readonly [K in keyof R]: ReturnType<R[K]> }, allOf(problems));
 }
+
+type Fields = Record<string, FormField<unknown>>;
+type Values<F extends Fields> = { [K in keyof F]: ReturnType<F[K]["read"]> };
+
+/** `fields` read from a form by name: their values, or one refusal that says everything wrong with them. */
+export const readForm = <F extends Fields>(b: Form, fields: F): Values<F> =>
+  Object.fromEntries(readParts(...Object.entries(fields).map(([name, f]) => () => [name, f.read(b[name])] as const))) as Values<F>;
 
 /** The same for those of `fields` the form sent: one it did not send is to be left as it is. */
 export const readSent = <F extends Fields>(b: Form, fields: F): Partial<Values<F>> =>

@@ -3,12 +3,12 @@ import { CHANGED_SQL, asReadChange, auditEntry, commitChange, guardedChange, new
 import { UNCATEGORIZED, ownerReviewStatus } from "../category-roles";
 import type { Category } from "../categories";
 import { eventHappened, eventSettled } from "../alerts";
-import { LedgerError, changedMeanwhile } from "../lib/errors";
+import { LedgerError, allOf, changedMeanwhile } from "../lib/errors";
 import { acceptsManualTxns, getAccount } from "./accounts";
 import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPeriodSql } from "./periods";
 import { effectiveCategorySql, ownTxnSql } from "./readings";
 import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, periodOf, ulid } from "../lib/util";
-import { dayField, moneyField, pickField, readForm, str, textField, type Form } from "../lib/form";
+import { choiceField, dayField, moneyField, pickField, readForm, textField, type Form } from "../lib/form";
 import { carriesSalesTax } from "../sync/stripe-facts";
 import { classifiedBy, isAi, type ClassifiedBy } from "./provenance";
 
@@ -354,9 +354,10 @@ const AUTO_CLASSIFIABLE = ["posted", "unconfirmed", "open", "notOwnerFiled"] as 
 /** What the owner writes on a 交易, by the field's name in a form: every write here checks it, whoever asks for it. */
 export const TXN_FIELDS = {
   account_id: pickField("帳戶"),
-  txn_date: dayField("日期"),
+  txn_date: dayField("日期", { past: true }),
   /** In dollars, over zero: the direction is asked beside it */
   amount: moneyField("金額"),
+  direction: choiceField("方向", ["out", "in"]),
   payee: textField("對象", 200, { required: true }),
   description: textField("說明", 500),
   category_code: pickField("分類"),
@@ -580,8 +581,8 @@ export const MAX_MANUAL_CENTS = 100_000_000_000;
 /** The 新增交易 form: a positive amount, with its direction beside it. Throws LedgerError on a value a field cannot take. */
 export function manualTxnFromForm(b: Form): ManualTxnInput {
   const { reason: _, ...fields } = TXN_FIELDS;
-  const { amount, ...v } = readForm(b, fields);
-  return { ...v, amount_cents: str(b.direction) === "in" ? amount : -amount, description: v.description || null, note: v.note || null };
+  const { amount, direction, ...v } = readForm(b, fields);
+  return { ...v, amount_cents: direction === "in" ? amount : -amount, description: v.description || null, note: v.note || null };
 }
 
 export interface ManualTxnInput {
@@ -595,8 +596,8 @@ export interface ManualTxnInput {
 }
 
 /**
- * Why a 手動交易 cannot be recorded now: every reason, in the order createManualTxn refuses with them; empty when it can
- * be. A closed month is the only 409 among them, the one the owner can lift (by unlocking the month) before recording.
+ * Why a 手動交易 cannot be recorded now: every reason, in the order createManualTxn gives them; empty when it can be.
+ * A closed month is the only 409 among them, the one the owner can lift (by unlocking the month) before recording.
  * A 手動交易 is a 股東代墊, what the owner bought with their own money, so its 會計科目 is an expense or an asset (the
  * owner's decision): never 股東往來, income or 待分類. The 新增交易 form and the AI 指令's 股東代墊 提案 (when
  * proposed, shown and confirmed) ask this same question instead of restating the checks.
@@ -619,7 +620,7 @@ export async function manualTxnProblems(db: D1Database, input: ManualTxnInput, t
     TXN_FIELDS.description.problem(input.description),
     TXN_FIELDS.note.problem(input.note),
     // A day that does not exist is in no month, so in no report
-    !isDay(input.txn_date) ? new LedgerError(`沒有 ${input.txn_date} 這一天`) : input.txn_date > today ? new LedgerError("日期不能是未來") : null,
+    !isDay(input.txn_date) ? new LedgerError(`沒有 ${input.txn_date} 這一天`) : TXN_FIELDS.txn_date.problem(input.txn_date, today),
     locked ? lockedError(period, "不能新增交易到這個月") : null,
     !cat?.active
       ? inactiveCategory(input.category_code)
@@ -669,12 +670,12 @@ function adjustmentPair(db: D1Database, t: Txn, from: string, to: string, at: { 
 }
 
 /**
- * Records a 手動交易, refused with the first of `manualTxnProblems`. Only on a manual account (股東代墊): a bank
+ * Records a 手動交易, refused with all of `manualTxnProblems`. Only on a manual account (股東代墊): a bank
  * account's 交易 come from the bank, and one added by hand would break the balance check.
  * `id`: the 交易's id, for a caller that needs it before the write (a 收據 stored first is filed under it).
  */
 export async function createManualTxn(db: D1Database, input: ManualTxnInput, today = bizDate(), opts: { id?: string } & CommitWith = {}): Promise<Txn> {
-  const [problem] = await manualTxnProblems(db, input, today);
+  const problem = allOf(await manualTxnProblems(db, input, today));
   if (problem) throw problem;
   const id = opts.id ?? ulid();
   await commitChange(

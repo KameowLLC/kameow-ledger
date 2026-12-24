@@ -33,7 +33,7 @@ import {
 } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
 import { CHANGED_SQL, label as named } from "../lib/audit";
-import { LedgerError } from "../lib/errors";
+import { LedgerError, allOf } from "../lib/errors";
 import { ClosedMonthError } from "../ledger/periods";
 import { DAY, readForm, str, type Form } from "../lib/form";
 import { storedUpload } from "../lib/upload";
@@ -555,7 +555,7 @@ const OWNER_PAID = {
   async confirm({ db, bucket, p, b, today, claim }, d) {
     const form = manualTxnFromForm({ ...b, account_id: d.account_id, direction: "out" });
     const input = { ...form, note: [form.note, `由 AI 指令提案（${p.label}）`].filter(Boolean).join("；") };
-    const [problem] = await manualTxnProblems(db, input, today);
+    const problem = allOf(await manualTxnProblems(db, input, today));
     if (problem) throw problem;
     const txnId = ulid();
     let receipt: NewReceipts | null = null;

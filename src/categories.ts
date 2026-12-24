@@ -3,8 +3,8 @@
 // checks; a 提案's card asks them first (`newCategoryProblem`, `categoryEditProblem`).
 import { describeRule, ruleChoices } from "./rule-conditions";
 import { activeRulesUsing } from "./rules";
-import { LedgerError } from "./lib/errors";
-import { choiceField, numberField, readForm, str, textField, type Form } from "./lib/form";
+import { LedgerError, allOf } from "./lib/errors";
+import { choiceField, numberField, readForm, readParts, str, textField, type Form } from "./lib/form";
 import { asReadChange, auditEntry, commitChange, newRows, type Actor, type CommitWith } from "./lib/audit";
 import { MARKET_VALUE_CHANGE, OWNER_5472, REFUNDS, UNCATEGORIZED } from "./category-roles";
 import { SYSTEM_ASSIGNED } from "./classify/fixed";
@@ -84,6 +84,13 @@ export const COA_FIELDS = {
 };
 const NEW_KIND = choiceField("類型", Object.keys(NEW_KINDS) as NewKind[]);
 
+/** Why a new 會計科目 cannot have 代碼 `code` and 類型 `kind`, or null: the 類型 says how its 代碼 starts. */
+function codeProblem(code: string, kind: string): LedgerError | null {
+  if (!NEW_KIND.has(kind)) return NEW_KIND.problem(kind);
+  const k = NEW_KINDS[kind];
+  return k.pattern.test(code) ? null : new LedgerError(`${k.label}的代碼要是 4 位數、${k.hint}`);
+}
+
 /** The fields every 會計科目 form has, new or edited. Throws LedgerError on a value one cannot take. */
 export function categoryFromForm(b: Form): CategoryEdit {
   const v = readForm(b, COA_FIELDS);
@@ -91,13 +98,22 @@ export function categoryFromForm(b: Form): CategoryEdit {
 }
 
 /** The form of a new 會計科目: its 代碼 and 類型 too. A new one is always active. */
-export const newCategoryFromForm = (b: Form): { code: string; kind: NewKind; edit: CategoryEdit } => ({
-  ...readForm(b, { kind: NEW_KIND }), code: str(b.code), edit: { ...categoryFromForm(b), active: true },
-});
+export function newCategoryFromForm(b: Form): { code: string; kind: NewKind; edit: CategoryEdit } {
+  const code = str(b.code);
+  const [kind, edit] = readParts(
+    () => {
+      const problem = codeProblem(code, str(b.kind));
+      if (problem) throw problem;
+      return str(b.kind) as NewKind;
+    },
+    () => categoryFromForm(b),
+  );
+  return { code, kind, edit: { ...edit, active: true } };
+}
 
 /** Why these fields cannot be saved, or null: what `COA_FIELDS` says of each. */
 const fieldProblem = (e: CategoryEdit): LedgerError | null =>
-  COA_FIELDS.name.problem(e.name) ?? COA_FIELDS.description.problem(e.description) ?? COA_FIELDS.irs_ref.problem(e.irs_ref) ?? COA_FIELDS.sort_order.problem(e.sort_order);
+  allOf([COA_FIELDS.name.problem(e.name), COA_FIELDS.description.problem(e.description), COA_FIELDS.irs_ref.problem(e.irs_ref), COA_FIELDS.sort_order.problem(e.sort_order)]);
 
 /** The fields of a 會計科目 as its edit form starts. */
 export const editOf = (c: Category): CategoryEdit => ({
@@ -160,15 +176,8 @@ export async function updateCategory(db: D1Database, code: string, e: CategoryEd
 }
 
 /** Why 會計科目 `code` of `kind` cannot be created with `e` now, or null: the checks `createCategory` runs. */
-export async function newCategoryProblem(db: D1Database, code: string, kind: string, e: CategoryEdit): Promise<LedgerError | null> {
-  if (!NEW_KIND.has(kind)) return NEW_KIND.problem(kind);
-  const k = NEW_KINDS[kind];
-  if (!k.pattern.test(code)) return new LedgerError(`${k.label}的代碼要是 4 位數、${k.hint}`);
-  const wrong = fieldProblem(e);
-  if (wrong) return wrong;
-  if (await getCategory(db, code)) return new LedgerError(`代碼 ${code} 已經有了`, 409);
-  return null;
-}
+export const newCategoryProblem = async (db: D1Database, code: string, kind: string, e: CategoryEdit): Promise<LedgerError | null> =>
+  allOf([codeProblem(code, kind), fieldProblem(e), (await getCategory(db, code)) ? new LedgerError(`代碼 ${code} 已經有了`, 409) : null]);
 
 export async function createCategory(db: D1Database, code: string, kind: NewKind, e: CategoryEdit, actor: Actor = "user", opts: CommitWith = {}): Promise<void> {
   const problem = await newCategoryProblem(db, code, kind, e);

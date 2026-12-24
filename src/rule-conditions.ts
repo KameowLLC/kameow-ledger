@@ -6,8 +6,8 @@
 // and a row in test/rule-conditions.test.ts.
 import { z } from "zod";
 import type { Txn } from "./ledger/write";
-import { LedgerError } from "./lib/errors";
-import { str, textField, type Form } from "./lib/form";
+import { LedgerError, allOf } from "./lib/errors";
+import { readParts, str, textField, type Form } from "./lib/form";
 import { fmtDollars, fmtMoney, parseDollars } from "./lib/util";
 import { mercuryFacts, mercurySql, type MercuryFacts } from "./sync/mercury-facts";
 import { stripeFacts } from "./sync/stripe-facts";
@@ -99,8 +99,8 @@ export interface Condition {
   input: ConditionInput;
   /** Its columns from the form, null when left empty. Throws LedgerError on a value it cannot take. */
   parse(form: Form): Partial<RuleConditions>;
-  /** A check across its columns when a 規則 is saved. */
-  check?(r: RuleConditions): void;
+  /** Why its columns together cannot be saved, or null. */
+  problem?(r: RuleConditions): LedgerError | null;
   isSet(r: RuleConditions): boolean;
   /** Asked only when set. */
   matches(r: RuleConditions, txn: Matchable, facts: RuleFacts): boolean;
@@ -362,9 +362,8 @@ export const RULE_CONDITIONS = {
       ],
     },
     parse: (form) => ({ amount_min_cents: money(form.amount_min), amount_max_cents: money(form.amount_max) }),
-    check: (r) => {
-      if (r.amount_min_cents != null && r.amount_max_cents != null && r.amount_min_cents > r.amount_max_cents) throw new LedgerError("金額下限不能大於上限");
-    },
+    problem: (r) =>
+      r.amount_min_cents != null && r.amount_max_cents != null && r.amount_min_cents > r.amount_max_cents ? new LedgerError("金額下限不能大於上限") : null,
     isSet: (r) => r.amount_min_cents != null || r.amount_max_cents != null,
     // Either direction: the bounds are on the amount without its sign.
     matches: (r, txn) => {
@@ -392,8 +391,8 @@ const labelOf = (c: Condition) => c.label;
 /** The conditions, for text that lists them: 對象、描述、…、卡片，加上方向和金額範圍. */
 export const CONDITION_LIST = listed(ENTRIES.map(([, c]) => c), labelOf, "，加上");
 
-/** A 規則's conditions from the form. Throws LedgerError on a value a condition cannot take. */
-export const conditionsFromForm = (form: Form): RuleConditions => Object.assign({ ...NO_CONDITIONS }, ...ENTRIES.map(([, c]) => c.parse(form)));
+/** A 規則's conditions from the form. Throws LedgerError on the values its conditions cannot take. */
+export const conditionsFromForm = (form: Form): RuleConditions => Object.assign({ ...NO_CONDITIONS }, ...readParts(...ENTRIES.map(([, c]) => () => c.parse(form))));
 
 /** The form's fields for one condition's input, as they show r's values; the field of a column r does not have is left out. */
 function inputValues(input: ConditionInput, r: Partial<RuleConditions>): Record<string, string> {
@@ -423,11 +422,9 @@ export const sameConditions = (a: RuleConditions, b: RuleConditions): boolean =>
 
 const picksOut = (r: RuleConditions) => ENTRIES.some(([, c]) => !c.narrowsOnly && c.isSet(r));
 
-/** What every saved 規則 must satisfy: one condition that picks transactions out, and each condition's own check. */
-export function checkConditions(r: RuleConditions): void {
-  if (!picksOut(r)) throw new LedgerError(`至少要設一個條件：${orList(selecting, "或")}`);
-  for (const [, c] of ENTRIES) c.check?.(r);
-}
+/** Why a 規則 with these conditions cannot be saved, or null: it needs one that picks transactions out, and each has to hold together. */
+export const conditionsProblem = (r: RuleConditions): LedgerError | null =>
+  allOf([picksOut(r) ? null : new LedgerError(`至少要設一個條件：${orList(selecting, "或")}`), ...ENTRIES.map(([, c]) => c.problem?.(r))]);
 
 /** All the conditions a 規則 sets hold for the transaction. A 規則 with nothing that picks transactions out matches none. */
 export const conditionsMatch = (r: RuleConditions, txn: Matchable, facts: RuleFacts): boolean =>
