@@ -8,6 +8,8 @@ import type { ProposalData } from "../src/command/proposals";
 export const d1 = (sql: string) => execFileSync("npx", ["wrangler", "d1", "execute", "ledger", "--local", "--persist-to", ".wrangler/e2e", "--command", sql], { stdio: "pipe" });
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+/** SET: the bank reports the account's balance now, and the sync read every 交易 behind it (readToBalanceSql). */
+const READ_NOW = `source_balance_at = ${NOW}, last_synced_at = ${NOW}, sync_position = NULL`;
 const text = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 /**
@@ -82,7 +84,7 @@ export function stripePayment(account: string, id: string, txnDate: string, gros
       `(${text(id)}, ${acct}, 'stripe', ${text(`txn_${id}`)}, ${text(txnDate)}, ${text(txnDate)}, ${Math.trunc(grossCents)}, 'Stripe', 'STRIPE', ${text(product)}, '4000', 'posted', 'confirmed', 'user', ${raw("gross")}, ${NOW}, ${NOW}, 'system'), ` +
       `(${text(`${id}-fee`)}, ${acct}, 'stripe', ${text(`txn_${id}:fee`)}, ${text(txnDate)}, ${text(txnDate)}, ${-Math.trunc(feeCents)}, 'Stripe', 'STRIPE', 'Stripe 手續費', '6020', 'posted', 'auto', 'fixed', ${raw("fee")}, ${NOW}, ${NOW}, 'system');` +
       "UPDATE money_accounts SET source_balance_cents = opening_balance_cents + " +
-      `(SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE account_id = ${acct} AND status = 'posted'), source_balance_at = ${NOW} WHERE id = ${acct};`,
+      `(SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE account_id = ${acct} AND status = 'posted'), ${READ_NOW} WHERE id = ${acct};`,
   );
 }
 
@@ -99,7 +101,7 @@ export function syncedUncategorized(id: string, txnDate: string, payee: string, 
       `VALUES (${text(id)}, 'e2e-checking', 'mercury', ${text(id)}, ${text(txnDate)}, ${text(txnDate)}, ${Math.trunc(cents)}, ${text(payee)}, '9999', 'posted', 'needs_review', ${NOW}, ${NOW}, 'system');` +
       "UPDATE money_accounts SET source_balance_cents = opening_balance_cents + " +
       "(SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE account_id = 'e2e-checking' AND status = 'posted'), " +
-      `source_balance_at = ${NOW} WHERE id = 'e2e-checking';`,
+      `${READ_NOW} WHERE id = 'e2e-checking';`,
   );
 }
 
@@ -133,7 +135,7 @@ export function syncedFiled(id: string, txnDate: string, cents: number, code: st
       `${ai ? `'needs_review', 'ai:e2e', ${Number(confidence)}, 'Example reason'` : "'confirmed', 'user', NULL, NULL"}, ${text(JSON.stringify(raw))}, ${NOW}, ${NOW}, 'system');` +
       "UPDATE money_accounts SET source_balance_cents = opening_balance_cents + " +
       `(SELECT COALESCE(SUM(amount_cents), 0) FROM transactions WHERE account_id = ${text(account)} AND status = 'posted'), ` +
-      `source_balance_at = ${NOW} WHERE id = ${text(account)};`,
+      `${READ_NOW} WHERE id = ${text(account)};`,
   );
 }
 

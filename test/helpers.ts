@@ -10,8 +10,45 @@ import type { MercurySource } from "../src/sync/mercury-source";
 import type { StripeConnect } from "../src/sync/stripe-source";
 import type { Settings } from "../src/settings";
 import { nowIso } from "../src/lib/util";
+import { envWith, noSignIn } from "./env";
 
 export const db = () => env.DB;
+
+/** The database as it is, except that `meanwhile` lands first when `when` first says so. */
+export function racing(when: { batch: true } | { read: (sql: string) => boolean }, meanwhile: () => Promise<unknown>): D1Database {
+  let fired = false;
+  const fire = async () => {
+    if (fired) return;
+    fired = true;
+    await meanwhile();
+  };
+  return new Proxy(db(), {
+    get(target, key) {
+      if (key === "batch" && "batch" in when) return async (stmts: D1PreparedStatement[]) => (await fire(), target.batch(stmts));
+      if (key === "prepare" && "read" in when)
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!when.read(sql)) return stmt;
+          return { bind: (...v: unknown[]) => ({ first: async () => (await fire(), stmt.bind(...v).first()) }) };
+        };
+      const v: unknown = Reflect.get(target, key);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+
+/** The database as it is, counting the statements prepared: D1 allows a request 1,000 queries. */
+export function countedDb(): { db: D1Database; statements: () => number } {
+  let n = 0;
+  const counted = new Proxy(db(), {
+    get(target, key) {
+      if (key === "prepare") n++;
+      const v: unknown = Reflect.get(target, key);
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  return { db: counted, statements: () => n };
+}
 
 /** 每個測試都從全新的資料庫開始。 */
 export async function freshDb() {
@@ -59,36 +96,11 @@ export async function categorise(id: string, code: string, ai?: { review: "auto"
  * check (most callers lock a month that still has 待確認 交易 on purpose). Closing itself is tested through lockPeriod.
  */
 export const lock = (period: string) => env.DB.prepare("INSERT INTO period_locks (period, locked_at) VALUES (?, ?)").bind(period, nowIso()).run();
-/** The bank reports this balance for an account, as the sync writes it. */
-export const bankReports = (accountId: string, cents: number) =>
-  env.DB.prepare("UPDATE money_accounts SET source_balance_cents = ?, source_balance_at = ? WHERE id = ?").bind(cents, nowIso(), accountId).run();
+/** The bank reports this balance for an account, and the sync read every 交易 behind it, as the sync writes it. */
+export const bankReports = (accountId: string, cents: number, at = nowIso()) =>
+  env.DB.prepare("UPDATE money_accounts SET source_balance_cents = ?1, source_balance_at = ?2, last_synced_at = ?2, sync_position = NULL WHERE id = ?3").bind(cents, at, accountId).run();
 export const one = <T = Record<string, unknown>>(sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds).first<T>();
 export const count = async (sql: string, ...binds: unknown[]) => (await one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, ...binds))!.n;
-
-/** 寄出的一封信（Cloudflare send_email 收到的內容）。 */
-export type SentMail = { from: string; to: string; subject: string; text: string; html: string; attachments?: { filename: string; type: string; content: string; disposition: string }[] };
-
-/**
- * Reads a string attachment the way the real binding does: as base64. Plain text that is not base64 throws, so a
- * mail that would arrive broken fails its test. The recorded content is the decoded text.
- */
-function decodeAttachment(content: unknown): unknown {
-  if (typeof content !== "string") return content;
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(content)) throw new Error(`附件不是 base64：${content.slice(0, 40)}`);
-  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(content), (ch) => ch.charCodeAt(0)));
-}
-
-/** 設定好寄信的 env，寄出的信記在 sent 裡，不會真的寄。 */
-export function mailer(base: Env = env) {
-  const sent: SentMail[] = [];
-  const record = (m: SentMail): SentMail =>
-    m.attachments ? { ...m, attachments: m.attachments.map((a) => ({ ...a, content: decodeAttachment(a.content) as string })) } : m;
-  const EMAIL = { send: async (m: SentMail) => (sent.push(record(m)), { messageId: "m1" }) } as unknown as SendEmail;
-  return { sent, E: { ...base, EMAIL, STATUS_EMAIL_FROM: "ledger@example.com", STATUS_EMAIL_TO: "me@example.com", SITE_URL: "https://ledger.example.com/" } };
-}
-
-/** 寄信一定失敗的 env（例如寄件網域還沒驗證）。 */
-export const brokenMailer = <T extends object>(E: T) => ({ ...E, EMAIL: { send: async () => { throw new Error("E_SENDER_NOT_VERIFIED"); } } as unknown as SendEmail });
 
 /**
  * A whole set of fake AI: the ports given, and the others fail when called, so no test reaches Claude. The same set
@@ -112,8 +124,8 @@ export function withAi(ports: Partial<AiPorts>) {
 
 /** 對網站發請求的選項。預設是本機免登入（DEV_NO_AUTH）、同源的 Origin、測試的 env。 */
 export interface RequestOpts {
-  /** 換掉 env（例如設定好寄信的 env）；DEV_NO_AUTH 會自動加上 */
-  env?: object;
+  /** Another environment (test/env.ts). It needs no sign-in unless `auth` says so */
+  env?: Env;
   /** true：照正式環境驗證登入，不加 DEV_NO_AUTH */
   auth?: boolean;
   method?: string;
@@ -127,7 +139,7 @@ const send = (path: string, o: RequestOpts, init: { method: string; body?: URLSe
   const headers = Object.fromEntries(
     Object.entries({ ...(init.origin ? { Origin: "http://localhost" } : {}), ...o.headers }).filter((e): e is [string, string] => e[1] !== undefined),
   );
-  const e = o.auth ? (o.env ?? env) : { ...(o.env ?? env), DEV_NO_AUTH: "1" };
+  const e = envWith(o.env ?? {}, o.auth ? {} : noSignIn);
   return (o.ai ? withAi(o.ai) : app).request(`http://localhost${path}`, { method: init.method, body: init.body, headers }, e);
 };
 
@@ -137,6 +149,31 @@ export const post = (path: string, body: Record<string, string> = {}, o: Request
   send(path, o, { method: o.method ?? "POST", body: new URLSearchParams(body), origin: true });
 /** 讀頁面的 HTML */
 export const html = async (path: string, o: RequestOpts = {}) => (await get(path, o)).text();
+
+const decoded = (s: string | null) => (s ?? "").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+/** What a browser sends from `page`'s form to `action`, with nothing changed in it: its hidden fields too. */
+export async function fieldsOf(page: string, action: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const form = `form[action="${action}"]`;
+  let select = "";
+  await new HTMLRewriter()
+    .on(`${form} input`, {
+      element(e) {
+        const name = e.getAttribute("name");
+        if (name && (e.getAttribute("type") !== "checkbox" || e.hasAttribute("checked"))) out[name] = decoded(e.getAttribute("value"));
+      },
+    })
+    .on(`${form} select`, { element(e) { select = e.getAttribute("name")!; } })
+    .on(`${form} option`, { element(e) { if (e.hasAttribute("selected") || !(select in out)) out[select] = decoded(e.getAttribute("value")); } })
+    .on(`${form} textarea`, {
+      element(e) { select = e.getAttribute("name")!; out[select] = ""; },
+      text(t) { out[select] += decoded(t.text); },
+    })
+    .transform(new Response(page))
+    .text();
+  return out;
+}
 
 /** 直接寫一個設定值，不留操作紀錄、不觸發重新檢查（準備測試資料用；網站上的儲存走 saveSettings）。 */
 export async function setSetting<K extends keyof Settings>(db: D1Database, key: K, value: Settings[K]) {

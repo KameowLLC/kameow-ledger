@@ -1,9 +1,10 @@
 import { conditionEnded, conditionHolds, conditionHoldsOnlyFor } from "../alerts";
-import { bookBalanceSql } from "./accounts";
+import { bookBalanceSql, readToBalanceSql } from "./accounts";
 import { INTERNAL_TRANSFER } from "../category-roles";
 import { nearPayout, payoutArrivalDay } from "../classify/stripe-deposit";
 import { addDays, bizDate, fmtMoney, nowIso } from "../lib/util";
-import { effectiveCategorySql, type Txn } from "./write";
+import { countedNow } from "./readings";
+import type { Txn } from "./write";
 
 interface OpenTransfer {
   id: string;
@@ -17,22 +18,22 @@ interface OpenTransfer {
 }
 
 /**
- * 內部轉帳配對：分類是內部轉帳、還沒配對的交易之間，
- * (the 分類 is the effective one, so a 交易 of a closed month adjusted to 8000 is paired like any other, and the
- * 5 days are counted between the days the source gave, so a side that arrived after its month was closed, recorded
- * today, still meets the other; a Stripe payout is measured from the day it reaches the bank, by the rule that filed its
- * Mercury side, nearPayout in src/classify/stripe-deposit.ts)
- * 不同帳戶、金額相反、日期相差 5 天以內，而且候選剛好只有一個，才配成一對。
+ * Pairs the two sides of each 內部轉帳: 交易 that count as 8000 now (`countedNow`, so one of a closed month adjusted to
+ * 8000 is paired like any other), not paired yet, on different accounts, of opposite amounts and at most 5 days apart,
+ * and only when each is the other's single candidate. The days are those the source gave, so a side that arrived after
+ * its month was closed, recorded today, still meets the other; a Stripe payout is measured from the day it reaches the
+ * bank, by the rule that filed its Mercury side (nearPayout in src/classify/stripe-deposit.ts).
  */
 export async function pairTransfers(db: D1Database, today = bizDate()): Promise<{ paired: number; unmatched: number }> {
-  // A pair one side of which is no longer a posted 內部轉帳 (the owner filed it as something else, say, as for a Stripe
-  // deposit put back in 待確認 with 8000 suggested) is a pair no more: both sides are unlinked, and the side
-  // still on 8000 looks for another side again below. The 分類 read is the effective one, so a 調整 away from 8000
-  // breaks the pair too.
+  // A pair one side of which no longer counts as a 內部轉帳 (the owner filed it as something else, say, as for a Stripe
+  // deposit put back in 待確認 with 8000 suggested, or a 調整 moved it), or whose amounts no longer cancel out (the source
+  // changed one), is a pair no more: both sides are unlinked, and what is still on 8000 looks for another side below.
   const { results: broken } = await db
     .prepare(
       `SELECT t.id, t.linked_txn_id FROM transactions t
-       WHERE t.linked_txn_id IS NOT NULL AND (t.status != 'posted' OR ${effectiveCategorySql("t")} != '${INTERNAL_TRANSFER}')`,
+       WHERE t.linked_txn_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM ${countedNow("n")} JOIN transactions o ON o.id = n.linked_txn_id AND o.amount_cents = -n.amount_cents
+                         WHERE n.id = t.id AND n.category_code = '${INTERNAL_TRANSFER}')`,
     )
     .all<{ id: string; linked_txn_id: string }>();
   for (const b of broken) {
@@ -43,8 +44,8 @@ export async function pairTransfers(db: D1Database, today = bizDate()): Promise<
   }
   const { results: open } = await db
     .prepare(
-      `SELECT t.id, t.account_id, t.txn_date, t.source_date, t.amount_cents, t.source, t.raw_json FROM transactions t JOIN money_accounts a ON a.id = t.account_id
-       WHERE t.status = 'posted' AND ${effectiveCategorySql("t")} = '${INTERNAL_TRANSFER}' AND t.linked_txn_id IS NULL AND t.adjusts_txn_id IS NULL AND a.kind = 'bank'
+      `SELECT t.id, t.account_id, t.txn_date, t.source_date, t.amount_cents, t.source, t.raw_json FROM ${countedNow("t")} JOIN money_accounts a ON a.id = t.account_id
+       WHERE t.category_code = '${INTERNAL_TRANSFER}' AND t.linked_txn_id IS NULL AND a.kind = 'bank'
        ORDER BY t.txn_date, t.id`,
     )
     .all<OpenTransfer>();
@@ -83,47 +84,63 @@ export async function pairTransfers(db: D1Database, today = bizDate()): Promise<
   return { paired, unmatched: unmatched.size };
 }
 
+/**
+ * What comparing an account's 帳上餘額 with the bank's latest reported balance says now:
+ * - no_balance: the bank has reported none yet;
+ * - unread: the 交易 behind that balance have not all been read (an import is under way, or the listing failed), so the
+ *   two cannot be compared yet;
+ * - matched, mismatched: compared.
+ */
+export type BalanceResult = "no_balance" | "unread" | "matched" | "mismatched";
+
 export interface BalanceRow {
   account_id: string;
   name: string;
-  /** deposit / credit / treasury */
+  /** deposit / credit / treasury / stripe */
   subtype: string;
   book_cents: number;
   source_cents: number | null;
   /** 銀行回報餘額的時間 */
   source_balance_at: string | null;
-  /** The book balance agrees with the bank's latest reported balance now. */
-  matched: boolean;
+  result: BalanceResult;
   /** The last day a stored 餘額核對 found them in agreement. */
   last_matched: string | null;
 }
 
+/** The account's two balances were compared: `matched` or `mismatched`. */
+export const compared = (b: Pick<BalanceRow, "result">) => b.result === "matched" || b.result === "mismatched";
+
 /** SQL: the accounts 餘額核對 covers, the active bank accounts (deposit, credit card, Treasury). The one definition. */
 const RECONCILED_ACCOUNTS = "a.kind = 'bank' AND a.active = 1";
-/** SQL: a book balance agrees with the balance the bank reported; never when the bank reported none. The one definition of matched. */
-const matchedSql = (book: string, bank: string) => `(${bank} IS NOT NULL AND ${book} = ${bank})`;
 
 /**
  * The current status of every account 餘額核對 covers: its 帳上餘額 (the opening balance plus every 已入帳 交易 of the
- * account), the bank's latest reported balance, and whether they agree now. The close check and the pages read this;
- * reconcileBalances stores it as the day's row of daily_balances.
+ * account), the bank's latest reported balance, and what comparing them says now. The close check and the pages read
+ * this; reconcileBalances stores it as the day's row of daily_balances.
  */
 export async function bookBalances(db: D1Database): Promise<BalanceRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT r.*, ${matchedSql("r.book_cents", "r.source_cents")} AS matched,
-         (SELECT MAX(date) FROM daily_balances d WHERE d.account_id = r.account_id AND ${matchedSql("d.book_balance_cents", "d.source_balance_cents")}) AS last_matched
-       FROM (SELECT a.id AS account_id, a.name, a.subtype, a.source_balance_cents AS source_cents, a.source_balance_at, ${bookBalanceSql()} AS book_cents
+      `SELECT r.account_id, r.name, r.subtype, r.book_cents, r.source_cents, r.source_balance_at,
+         CASE WHEN r.source_cents IS NULL THEN 'no_balance' WHEN r.is_read THEN iif(r.book_cents = r.source_cents, 'matched', 'mismatched') ELSE 'unread' END AS result,
+         (SELECT MAX(date) FROM daily_balances d WHERE d.account_id = r.account_id AND d.book_balance_cents = d.source_balance_cents) AS last_matched
+       FROM (SELECT a.id AS account_id, a.name, a.subtype, a.source_balance_cents AS source_cents, a.source_balance_at,
+               ${bookBalanceSql()} AS book_cents, ${readToBalanceSql("a")} AS is_read
              FROM money_accounts a WHERE ${RECONCILED_ACCOUNTS}) r
        ORDER BY r.name`,
     )
-    .all<Omit<BalanceRow, "matched"> & { matched: number }>();
-  return results.map((r) => ({ ...r, matched: !!r.matched }));
+    .all<BalanceRow>();
+  return results;
 }
 
-/** 餘額核對：比對帳上餘額和銀行回報的餘額，寫入 daily_balances，不一致就記警示。 */
-export async function reconcileBalances(db: D1Database, today = bizDate()): Promise<BalanceRow[]> {
-  const rows = await bookBalances(db);
+/**
+ * 餘額核對: stores each account's two balances as the day's row of daily_balances, and raises balance_mismatch while they
+ * differ. An account whose 交易 are not all read yet is left for the round that reads them: nothing is stored, and a 警示
+ * from before stays. So is one whose balance the bank did not report since `since` (the round's start), as its list could
+ * not be read: a 交易 the webhook recorded meanwhile is not in the balance from before. Returns the accounts it checked.
+ */
+export async function reconcileBalances(db: D1Database, today = bizDate(), since = ""): Promise<BalanceRow[]> {
+  const rows = (await bookBalances(db)).filter((r) => r.result !== "unread" && (r.source_balance_at ?? "") >= since);
   for (const r of rows) {
     await db
       .prepare(
@@ -132,11 +149,12 @@ export async function reconcileBalances(db: D1Database, today = bizDate()): Prom
       )
       .bind(today, r.account_id, r.book_cents, r.source_cents)
       .run();
-    if (r.matched) {
+    if (r.result === "matched") {
       await conditionEnded(db, "balance_mismatch", r.account_id);
-    } else if (r.source_cents != null) {
+    } else if (r.result === "mismatched") {
+      const bank = r.source_cents!;
       await conditionHolds(db, "balance_mismatch", r.account_id,
-        `${r.name} 餘額不一致：帳上 ${fmtMoney(r.book_cents)}，銀行 ${fmtMoney(r.source_cents)}，差 ${fmtMoney(r.book_cents - r.source_cents)}。最後一次一致是 ${r.last_matched ?? "從未一致"}。`);
+        `${r.name} 餘額不一致：帳上 ${fmtMoney(r.book_cents)}，銀行 ${fmtMoney(bank)}，差 ${fmtMoney(r.book_cents - bank)}。最後一次一致是 ${r.last_matched ?? "從未一致"}。`);
     }
   }
   return rows;

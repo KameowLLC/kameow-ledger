@@ -68,7 +68,7 @@ const ROWS: Row[] = [
     await upsertSourceTxn(db(), src({ payee_raw: "Example Office Store", raw_json: JSON.stringify({ kind: "outgoingPayment", generalLedgerCodeName: "500 - Office" }) }));
     return { tool: "propose_gl_mapping", input: { gl_code: "500 - Office", category_code: "6060" }, form: { category_code: "6060" }, already: () => mapGlCode(db(), "500 - Office", "6060") };
   } },
-  { kind: "txn_confirm", words: "這筆交易已經確認過了", subject: "", make: async () => {
+  { kind: "txn_confirm", words: "這筆交易已經確認過了（分類 6200）", subject: "", make: async () => {
     const t = await waiting();
     return { tool: "propose_txn_change", input: { txn_id: t.id, action: "confirm" }, form: { category_code: "6200" }, already: () => confirmTxn(db(), t.id) };
   } },

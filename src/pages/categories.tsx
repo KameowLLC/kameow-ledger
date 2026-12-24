@@ -2,13 +2,16 @@
 // the AI classifies by), its normal side, its IRS 對應 and how many 交易 use it; editing one in place, and adding one in a dialog.
 import type { FC } from "hono/jsx";
 import {
-  COA_LIMITS, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, newCategoryFromForm, normalSide,
+  COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, getCategory, newCategoryFromForm, normalSide,
   postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
+import { KIND_LABEL } from "../labels";
+import { shownBy } from "../lib/audit";
+import { LedgerError } from "../lib/errors";
+import { Send } from "../views/send";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
-const KIND_LABEL: Record<Category["kind"], string> = { income: "收入", expense: "費用", asset: "資產", equity: "權益", transfer: "轉帳", suspense: "待分類" };
 // The page's tabs: [query value, name, the types it holds]
 const COA_TABS: [string, string, Category["kind"][]][] = [
   ["asset", "資產", ["asset"]],
@@ -52,17 +55,17 @@ export const NewCoaFields: FC<{ id: string; type?: NewKind; code?: string }> = (
 export const CoaFields: FC<{ id: string; e?: CategoryEdit; active?: { locked: boolean }; narrow?: boolean }> = ({ id, e, active, narrow }) => {
   const more = (
     <>
-      <Field label="IRS 對應（選填）" id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} maxlength={COA_LIMITS.irs_ref} /></Field>
-      <Field label="排序（小的在前）" id={`${id}-sort_order`}>
-        <input id={`${id}-sort_order`} type="number" name="sort_order" value={String(e?.sort_order ?? NEW_SORT_ORDER)} min="0" max={String(COA_LIMITS.sort_order)} />
+      <Field label={`${F.irs_ref.label}（選填）`} id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} {...F.irs_ref.input} /></Field>
+      <Field label={`${F.sort_order.label}（小的在前）`} id={`${id}-sort_order`}>
+        <input id={`${id}-sort_order`} name="sort_order" value={String(e?.sort_order ?? NEW_SORT_ORDER)} {...F.sort_order.input} />
       </Field>
     </>
   );
   return (
     <>
-      <Field label="名稱" id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} required maxlength={COA_LIMITS.name} /></Field>
-      <Field label="說明（AI 會照這個分類）" id={`${id}-description`}>
-        <textarea id={`${id}-description`} name="description" rows={3} required maxlength={COA_LIMITS.description}>{e?.description}</textarea>
+      <Field label={F.name.label} id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} {...F.name.input} /></Field>
+      <Field label={`${F.description.label}（AI 會照這個分類）`} id={`${id}-description`}>
+        <textarea id={`${id}-description`} name="description" rows={3} {...F.description.input}>{e?.description}</textarea>
       </Field>
       {narrow ? more : <div class="row">{more}</div>}
       <div class="field"><label><input type="checkbox" name="always_review" value="1" checked={!!e?.always_review} /> 一律人工確認</label></div>
@@ -129,10 +132,10 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
                   <td>
                     <details>
                       <summary class="small" style="white-space:nowrap">編輯</summary>
-                      <form method="post" action={`/categories/${k.code}`} style="min-width:260px;margin-top:8px">
+                      <Send to={`/categories/${k.code}`} shown={{ ...editOf(k) }} style="min-width:260px;margin-top:8px">
                         <CoaFields id={`cat-${k.code}`} e={editOf(k)} active={{ locked: locked && !!k.active }} narrow />
                         <button type="submit">儲存</button>
-                      </form>
+                      </Send>
                     </details>
                   </td>
                 </tr>
@@ -154,16 +157,26 @@ categoriesRoutes.get("/categories", async (c) =>
   page(c, "會計科目", <CategoriesView {...await loadCategories(c.env.DB)} kind={c.req.query("kind")} inactive={c.req.query("inactive") === "1"} openNew={c.req.query("new") === "1"} />),
 );
 
+/** Where a 會計科目 is on the page: the 停用 ones are off the list until asked for */
+const listedAt = (code: string, active: boolean) => `/categories${active ? "" : "?inactive=1"}#cat-${code}`;
+
+// What a link from another page goes to, whether it is in use or 停用
+categoriesRoutes.get("/categories/:code", async (c) => {
+  const cat = await getCategory(c.env.DB, c.req.param("code"));
+  if (!cat) throw new LedgerError("找不到這個分類", 404);
+  return c.redirect(listedAt(cat.code, !!cat.active), 302);
+});
+
 categoriesRoutes.post("/categories", async (c) => {
   const { code, kind, edit } = newCategoryFromForm(await c.req.parseBody());
   await createCategory(c.env.DB, code, kind, edit);
-  return c.redirect(`/categories#cat-${code}`, 303);
+  return c.redirect(listedAt(code, true), 303);
 });
 
 categoriesRoutes.post("/categories/:code", async (c) => {
   const code = c.req.param("code");
-  const edit = categoryFromForm(await c.req.parseBody());
-  await updateCategory(c.env.DB, code, edit);
-  // One just switched off stays in sight, on the list that shows the 停用 ones
-  return c.redirect(`/categories${edit.active ? "" : "?inactive=1"}#cat-${code}`, 303);
+  const b = await c.req.parseBody();
+  const edit = categoryFromForm(b);
+  await updateCategory(c.env.DB, code, edit, "user", { decidedOn: shownBy(b) });
+  return c.redirect(listedAt(code, edit.active), 303);
 });

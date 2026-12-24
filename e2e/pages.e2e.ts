@@ -133,9 +133,9 @@ test("each AI 提案 card names its fields by the label alone, when the same car
 
   await page.goto("/command/e2e-labels");
   for (const p of ["p1", "p2"]) {
-    await expectNamed(page.locator(`#p-e2e-labels-${p}`), [["日期", "txn_date"], ["金額（美元）", "amount"], ["付給誰", "payee"], ["分類", "category_code"], ["說明", "description"]]);
+    await expectNamed(page.locator(`#p-e2e-labels-${p}`), [["日期", "txn_date"], ["金額（美元）", "amount"], ["對象", "payee"], ["分類", "category_code"], ["說明", "description"]]);
   }
-  await expect(page.locator("#p-e2e-labels-p2").getByLabel("付給誰", { exact: true })).toHaveValue("Example Ink Co");
+  await expect(page.locator("#p-e2e-labels-p2").getByLabel("對象", { exact: true })).toHaveValue("Example Ink Co");
   await expectNamed(page.locator("#p-e2e-labels-p3"), [["改成", "category_code"], ["原因", "reason"]]);
 });
 

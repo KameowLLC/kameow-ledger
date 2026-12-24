@@ -73,11 +73,11 @@ const SYSTEM = `你是這套帳本系統裡的助手（就在系統的「AI 指�
 
 /**
  * The system prompt of an answer: the site's guide, the tools it has (each by its own line, so the list never names a
- * tool that is not there), the rules, and the active 會計科目. `envName` marks a test environment.
+ * tool that is not there), the rules, and the active 會計科目. `sandbox`: the 交易 are the Mercury sandbox's, which it says.
  */
-export async function systemPrompt(db: D1Database, tools: Pick<CommandTool, "name" | "promptLine">[], envName?: string): Promise<string> {
+export async function systemPrompt(db: D1Database, tools: Pick<CommandTool, "name" | "promptLine">[], opts: { sandbox?: boolean } = {}): Promise<string> {
   const cats = await getCategories(db, true);
-  const env = envName?.trim() ? `\n這是「${envName.trim()}」環境（測試用，資料來自 Mercury 沙盒，不是正式帳本）；回答時不用一直提醒這件事。\n` : "";
+  const env = opts.sandbox ? "\n這是測試環境，資料來自 Mercury 沙盒，不是正式帳本；回答時不用一直提醒這件事。\n" : "";
   const list = tools.map((t) => `- ${t.name}：${t.promptLine}`).join("\n");
   return SYSTEM.replace("{GUIDE}", () => guide.trim()).replace("{ENV}", env).replace("{TOOLS}", () => list) + categoryTable(cats);
 }
@@ -171,7 +171,7 @@ export async function runTurn(
   bucket: R2Bucket,
   agent: CommandAgent,
   run: Attempt,
-  opts: { today: string; envName?: string; clock?: () => number },
+  opts: { today: string; sandbox?: boolean; clock?: () => number },
 ): Promise<void> {
   const clock = opts.clock ?? Date.now;
   // The attempt reports that it has started; when the turn is no longer its own, it stops here.
@@ -196,7 +196,7 @@ export async function runTurn(
     if (t.files.length) notes.push(`這則訊息附了：${t.files.map((f) => `檔案 ${f.index}「${f.name}」${unreadable(f.type)}`).join("、")}`);
     const result = await agent({
       provider: c.provider,
-      system: await systemPrompt(db, tools, opts.envName),
+      system: await systemPrompt(db, tools, opts),
       history: c.history,
       text: `${notes.join("\n\n")}\n\n${t.user_text || "（沒有文字，請看附的檔案）"}`,
       files: t.files,

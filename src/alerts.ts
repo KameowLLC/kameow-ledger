@@ -7,7 +7,7 @@
 // or was checked for these subjects only; an event happened. This module decides whether that inserts, refreshes or
 // resolves a row.
 // A kind without an entry does not compile, and the types refuse a ref where a kind has no subject and vice versa.
-import { auditEntry, type Actor } from "./lib/audit";
+import { CHANGED_SQL, auditEntry, commitChange, type Actor, type CommitWith } from "./lib/audit";
 import { nowIso, ulid } from "./lib/util";
 
 export type Severity = "info" | "warning" | "error";
@@ -22,6 +22,7 @@ const PAGE = {
   periods: { href: "/periods", label: "去關帳" },
   settings: { href: "/settings", label: "去設定" },
   reconciliation: { href: "/reconciliation", label: "查看對帳" },
+  accounts: { href: "/accounts", label: "查看帳戶" },
 } as const satisfies Record<string, AlertPage>;
 
 /** What a kind's ref names. "system": the kind is about the whole system and its ref is null. */
@@ -73,7 +74,10 @@ export const ALERT_KINDS = {
   // Events: the owner clears them.
   /** A transaction arrived after its month was closed and was recorded today. ref: the transaction. */
   late_arrival: { about: "transaction", lifecycle: "event", severity: "warning", page: "subject" },
-  /** The source tried to change a transaction in a closed month; nothing was written. ref: the transaction. */
+  /**
+   * The source tried to change a transaction in a closed month; nothing was written. ref: the transaction. It ends by
+   * itself once the month is reopened and a sync has written the change.
+   */
   locked_change: { about: "transaction", lifecycle: "event", severity: "error", page: "subject" },
   /** The source changed the amount of a confirmed transaction. ref: the transaction. */
   amount_changed: { about: "transaction", lifecycle: "event", severity: "warning", page: "subject" },
@@ -85,6 +89,11 @@ export const ALERT_KINDS = {
    * 警示 已處理 to keep the 分類; it ends by itself once an 調整 moves the 交易 to 8000. ref: the transaction.
    */
   stripe_deposit_adjust: { about: "transaction", lifecycle: "event", severity: "warning", page: "subject" },
+  /**
+   * The source no longer lists an account, which is 停用 since: closed there, or taken out of STRIPE_ACCOUNTS. ref: the
+   * account. It ends by itself when the account is listed again.
+   */
+  account_gone: { about: "account", lifecycle: "event", severity: "warning", page: PAGE.accounts },
   /** A Mercury transaction had a date that could not be read and was not written. ref: its id at the source. */
   bad_source_date: { about: "source_txn", lifecycle: "event", severity: "warning", page: null },
 } as const satisfies Record<string, KindSpec>;
@@ -136,9 +145,34 @@ export async function conditionHolds<K extends ConditionKind>(db: D1Database, ki
   await upsert(db, kind, ref, message, severityOf(kind, (severity as readonly Severity[])[0]));
 }
 
+/**
+ * The condition begins to hold for these subjects (ref → message) with a write of the caller's: the statement for the
+ * caller's batch, which runs when the one before it wrote (CHANGED_SQL). A 警示 already open stays as it is.
+ */
+export function conditionBegins<K extends SubjectConditionKind>(db: D1Database, kind: K, subjects: ReadonlyMap<string, string>, ...severity: SeverityArg<K>): D1PreparedStatement {
+  const rows = [...subjects].map(([ref, message]) => ({ id: ulid(), ref, message }));
+  const given = (field: keyof (typeof rows)[number]) => `json_extract(given.value, '$.${field}')`;
+  return db
+    .prepare(
+      `INSERT INTO alerts (id, kind, severity, message, ref, created_at)
+       SELECT ${given("id")}, ?1, ?2, ${given("message")}, ${given("ref")}, ?3 FROM json_each(?4) AS given
+       WHERE ${CHANGED_SQL} AND NOT EXISTS (SELECT 1 FROM alerts AS a WHERE a.kind = ?1 AND a.ref = ${given("ref")} AND a.resolved_at IS NULL)`,
+    )
+    .bind(kind, severityOf(kind, (severity as readonly Severity[])[0]), nowIso(), JSON.stringify(rows));
+}
+
 /** The condition no longer holds for this subject (or never did). */
 export async function conditionEnded<K extends ConditionKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<void> {
   await db.prepare("UPDATE alerts SET resolved_at = ? WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(nowIso(), kind, ref).run();
+}
+
+/**
+ * Takes up what an open condition says is still to be done, once whoever began it has had their time (it is open since
+ * before `before`). True for one caller: from then on it counts as begun now, so another that asks meanwhile gets false.
+ */
+export async function conditionTakenUp<K extends ConditionKind>(db: D1Database, kind: K, ref: Ref<K>, before: string): Promise<boolean> {
+  const r = await db.prepare("UPDATE alerts SET created_at = ? WHERE kind = ? AND ref IS ? AND resolved_at IS NULL AND created_at < ?").bind(nowIso(), kind, ref, before).run();
+  return r.meta.changes > 0;
 }
 
 /**
@@ -191,19 +225,29 @@ export async function eventHappened<K extends EventKind>(db: D1Database, kind: K
   await upsert(db, kind, ref, message, severityOf(kind, undefined));
 }
 
-/** The owner pressed 已處理: resolves this one and records it. Already resolved or unknown: does nothing and returns false. */
-export async function resolveAlertById(db: D1Database, id: string, actor: Actor = "user"): Promise<boolean> {
+/**
+ * The owner pressed 已處理: resolves this one and records it. Already resolved or unknown: does nothing and returns
+ * false. Refused (409) when it says something else by now than the page did (`decidedOn`): there is more to look at.
+ */
+export async function resolveAlertById(db: D1Database, id: string, actor: Actor = "user", opts: CommitWith = {}): Promise<boolean> {
   const a = await db.prepare("SELECT message FROM alerts WHERE id = ? AND resolved_at IS NULL").bind(id).first<{ message: string }>();
   if (!a) return false;
-  await db.batch([
-    db.prepare("UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL").bind(nowIso(), id),
-    auditEntry(db, { actor, action: "resolve", entity: "alert", id, before: { message: a.message } }),
-  ]);
-  return true;
+  const statements = [
+    db.prepare("UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL AND message = ?").bind(nowIso(), id, a.message),
+    auditEntry(db, { actor, action: "resolve", entity: "alert", id, before: a }, { sql: CHANGED_SQL, binds: [] }),
+  ];
+  const changed = (results: D1Result[]) => (results[0]?.meta.changes ?? 0) > 0;
+  return (await commitChange(db, { entity: "alert", statements, changed, now: a }, opts)) === "changed";
 }
 
-/** Whether an event about this subject is open (not yet marked 已處理). */
-export async function eventOpen<K extends EventKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<boolean> {
+/** What an event asked the owner for has been done: its open 警示 for this subject ends, on record as the system's. */
+export async function eventSettled<K extends EventKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<void> {
+  const open = await db.prepare("SELECT id FROM alerts WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(kind, ref).first<string>("id");
+  if (open) await resolveAlertById(db, open, "system");
+}
+
+/** Whether a 警示 of this kind is open for this subject: the condition holds, or the event is not yet marked 已處理. */
+export async function alertOpen<K extends AlertKind>(db: D1Database, kind: K, ref: Ref<K>): Promise<boolean> {
   return !!(await db.prepare("SELECT 1 AS x FROM alerts WHERE kind = ? AND ref IS ? AND resolved_at IS NULL").bind(kind, ref).first("x"));
 }
 

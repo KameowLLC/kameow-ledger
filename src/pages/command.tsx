@@ -15,26 +15,28 @@ import {
 import { conversationFiles, fileUrl, filesOf, openFile, type StoredFile } from "../command/files";
 import { PRESETS, presetById } from "../command/presets";
 import { PRIMARY_AIS, type AiProvider } from "../ai/providers";
-import { MAX_COMMAND_FILES, retryTurn, startTurn } from "../command/run";
+import { MAX_COMMAND_FILES, MAX_COMMAND_TEXT, retryTurn, startTurn } from "../command/run";
 import {
-  CARD_FIELDS, PROPOSAL_KINDS, confirmProposal, dismissProposal, proposalNow, proposalsNow,
+  CARD_FIELDS, PROPOSAL_KINDS, confirmProposal, dismissProposal, getProposal, proposalNow, proposalsNow, proposalsOf,
   type Proposal, type ProposalKind, type ProposalNow, type ProposalResult, type ProposalRow, type ReminderChangeKind, type RuleSwitchKind, type TxnChangeKind,
 } from "../command/proposals";
 import { NEW_SORT_ORDER, deactivationBlocker, getCategories, type Category } from "../categories";
 import type { TxnRowData } from "../ledger/query";
-import { NOTE_MAX } from "../ledger/write";
+import { TXN_FIELDS } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
 import { CoaFields, NewCoaFields } from "./categories";
 import { ReminderFields } from "./deadlines";
 import { UNCATEGORIZED } from "../category-roles";
 import { describeRule } from "../rule-conditions";
 import { RuleFields } from "./rules";
-import { CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, REPEAT_LABEL, type Deadline, type DeadlineCategory } from "../deadlines";
-import { LedgerError } from "../lib/errors";
+import { CATEGORIES as DEADLINE_CATEGORIES, type Deadline } from "../deadlines";
+import { CATEGORY_LABEL, REPEAT_LABEL, REVIEW_LABEL, STATUS_LABEL } from "../labels";
+import { label } from "../lib/audit";
 import { str } from "../lib/form";
 import { fileKind, UPLOAD_ACCEPT } from "../lib/upload";
 import { bizDate, fmtDateTime, fmtDollars } from "../lib/util";
 import { renderMarkdown } from "../lib/markdown";
+import { Reason, Send, SendButton } from "../views/send";
 import { CategorySelect, Field, Money, PageHead } from "../views/ui";
 import { page, pageRoutes, type C } from "./page";
 
@@ -102,13 +104,13 @@ const Status: FC<{ p: ProposalRow }> = ({ p }) =>
 
 const Warnings: FC<{ warnings: string[] }> = ({ warnings }) => <>{warnings.map((w) => <div class="small"><span class="chip warn">注意</span>{w}</div>)}</>;
 
-const reminderCategory = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ?? c;
+const reminderCategory = (c: string) => label(CATEGORY_LABEL, c);
 
 /** Where a confirmed 提案's result is seen, by what it is (PROPOSAL_KINDS' result). */
 const RESULT_LINK = {
   交易: (id: string) => [`/transactions/${id}`, "看這筆交易"],
   提醒事項: () => ["/deadlines", "看提醒事項"],
-  會計科目: (code: string) => [`/categories#cat-${code}`, "看會計科目"],
+  會計科目: (code: string) => [`/categories/${code}`, "看會計科目"],
   規則: (id: string) => [`/rules#rule-${id}`, "看規則"],
   "GL code 對照": () => ["/rules#gl", "看 GL code 對照"],
 } as const satisfies Record<ProposalResult, (id: string) => readonly [string, string]>;
@@ -117,8 +119,7 @@ const RESULT_LINK = {
 const REAPPLIES = "確認後會重新套用到還沒確認的交易；已經確認的交易不會變。";
 
 /** A 交易's state in a card's 目前 line, as its page's status chips name it. */
-const txnState = (t: { status: string; review_status: string }) =>
-  t.status === "void" ? "已作廢" : t.status !== "posted" ? "處理中" : t.review_status === "confirmed" ? "已確認" : t.review_status === "auto" ? "自動" : "待確認";
+const txnState = (t: Pick<TxnRowData, "status" | "review_status">) => (t.status === "posted" ? REVIEW_LABEL[t.review_status] : STATUS_LABEL[t.status]);
 
 /** A 提醒事項 as a change card shows it: its title, due date, category and repeat, as they are now. */
 const ReminderNow: FC<{ d: Deadline }> = ({ d }) => (
@@ -201,10 +202,7 @@ const RULE_SWITCH_CARD: Card<RuleSwitchKind> = {
   button: "確認",
 };
 
-/**
- * 確認, 修改 or 請 AI 重新分類 a 交易: the 交易 as it is now, and what confirming would do to it (or why nothing). A 確認
- * sends the 分類 the card shows, so one changed since is not confirmed unseen.
- */
+/** 確認, 修改 or 請 AI 重新分類 a 交易: the 交易 as it is now, and what confirming would do to it (or why nothing). */
 const TXN_CHANGE_CARD: Card<TxnChangeKind> = {
   decided: (d) => `${named(d.kind)} ${d.was}`,
   body: ({ data: x, txn, would }, { id, cat }) => (
@@ -214,9 +212,8 @@ const TXN_CHANGE_CARD: Card<TxnChangeKind> = {
         {x.kind !== "txn_edit" && txn?.ai_reason && <div class="muted">AI：{txn.ai_reason}</div>}
       </TxnNow>
       <Would would={would} />
-      {x.kind === "txn_confirm" && txn && <input type="hidden" name={CARD_FIELDS.category_code} value={txn.category_code} />}
       {x.kind === "txn_edit" && (
-        <Field label="備註" id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} maxlength={NOTE_MAX} /></Field>
+        <Field label={TXN_FIELDS.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} {...TXN_FIELDS.note.input} /></Field>
       )}
       {x.kind === "txn_reclassify" && (
         <Field label="給 AI 的補充說明（選填）" id={`${id}-hint`}><input id={`${id}-hint`} type="text" name={CARD_FIELDS.hint} value={x.hint ?? ""} maxlength={HINT_MAX} /></Field>
@@ -238,12 +235,12 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     body: ({ data: o, file }, { id, cats }) => (
       <>
         <div class="row">
-          <Field label="日期" id={`${id}-txn_date`}><input id={`${id}-txn_date`} type="date" name="txn_date" value={o.txn_date} required /></Field>
-          <Field label="金額（美元）" id={`${id}-amount`}><input id={`${id}-amount`} type="text" name="amount" inputmode="decimal" value={fmtDollars(o.amount_cents)} required size={10} /></Field>
-          <div class="grow"><Field label="付給誰" id={`${id}-payee`}><input id={`${id}-payee`} type="text" name="payee" value={o.payee} required /></Field></div>
+          <Field label={TXN_FIELDS.txn_date.label} id={`${id}-txn_date`}><input id={`${id}-txn_date`} type="date" name="txn_date" value={o.txn_date} required /></Field>
+          <Field label={`${TXN_FIELDS.amount.label}（美元）`} id={`${id}-amount`}><input id={`${id}-amount`} type="text" name="amount" inputmode="decimal" value={fmtDollars(o.amount_cents)} required size={10} /></Field>
+          <div class="grow"><Field label={TXN_FIELDS.payee.label} id={`${id}-payee`}><input id={`${id}-payee`} type="text" name="payee" value={o.payee} {...TXN_FIELDS.payee.input} /></Field></div>
         </div>
         <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats.filter((c) => c.kind === "expense" || c.kind === "asset")} value={o.category_code} /></Field>
-        <Field label="說明" id={`${id}-description`}><input id={`${id}-description`} type="text" name="description" value={o.description ?? ""} /></Field>
+        <Field label={TXN_FIELDS.description.label} id={`${id}-description`}><input id={`${id}-description`} type="text" name="description" value={o.description ?? ""} {...TXN_FIELDS.description.input} /></Field>
         {file && (
           <label class="small row" style="gap:6px">
             <input type="checkbox" name={CARD_FIELDS.attach} value="1" checked />
@@ -262,8 +259,8 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
       <>
         <TxnNow txn={txn}><div class="muted">目前：{txn && cat(txn.effective_category_code)}</div></TxnNow>
         <Field label="改成" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} name={CARD_FIELDS.category_code} cats={cats} value={c.category_code} /></Field>
-        <Field label={adjust ? `調整原因（${adjust}）` : "原因"} id={`${id}-reason`}>
-          <input id={`${id}-reason`} type="text" name={CARD_FIELDS.reason} value={c.reason} required={!!adjust} />
+        <Field label={adjust ? `${TXN_FIELDS.reason.label}（${adjust}）` : "原因"} id={`${id}-reason`}>
+          <input id={`${id}-reason`} type="text" name={CARD_FIELDS.reason} value={c.reason} {...TXN_FIELDS.reason.input} required={!!adjust} />
         </Field>
       </>
     ),
@@ -306,7 +303,7 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     body: ({ data: k, category, edit, would }, { id }) => (
       <>
         <div class="small" style="margin-bottom:8px">
-          {category ? <a href={`/categories#cat-${k.code}`}>{k.code}</a> : k.code}
+          {category ? <a href={`/categories/${k.code}`}>{k.code}</a> : k.code}
           <span class="muted"> 目前：{category?.name ?? k.name_was}{category && (category.active ? " · 啟用中" : " · 停用中")}</span>
         </div>
         <Would would={would} />
@@ -402,7 +399,7 @@ export const decidedTitle = (d: Proposal, cat: (code: string) => string): string
  * A 提案's card. Decided: what it was and how it ended. Open (`now`): a form with the 提案's fields, and what confirming
  * it would do at this moment, as src/command/proposals.ts reads it from the ledger; its kind's card (CARDS) fills it.
  */
-export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: Category[] }> = ({ p, now, cats }) => {
+export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: Category[]; also?: boolean }> = ({ p, now, cats, also }) => {
   const id = `p-${p.id}`;
   const cat = (code: string) => `${code} ${cats.find((c) => c.code === code)?.name ?? ""}`;
   if (p.status !== "open" || !now) {
@@ -420,18 +417,15 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
   }
   const card = cardOf(now.kind);
   return (
-    <form
-      class="card proposal" id={id} method="post" action={`/command/proposals/${p.id}/confirm`}
-      hx-post={`/command/proposals/${p.id}/confirm`} hx-target={`#${id}`} hx-swap="outerHTML" hx-disabled-elt="find button"
-    >
+    <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`} shown={now.shown} also={also}>
       <div class="hd"><span>{p.label} · {card.title?.(now) ?? PROPOSAL_KINDS[now.kind].name}</span><Status p={p} /></div>
       {card.body(now, { id, cats, cat })}
       <Warnings warnings={now.warnings} />
       <div class="row" style="margin-top:8px">
         <button type="submit">{typeof card.button === "string" ? card.button : card.button(now)}</button>
-        <button type="button" class="ghost" hx-post={`/command/proposals/${p.id}/dismiss`} hx-target={`#${id}`} hx-swap="outerHTML">不要</button>
+        <SendButton to={`/command/proposals/${p.id}/dismiss`} class="ghost">不要</SendButton>
       </div>
-    </form>
+    </Send>
   );
 };
 
@@ -439,14 +433,14 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
 type TurnProps = { turn: Turn; cats: Category[]; now: Map<string, ProposalNow>; last?: boolean };
 
 /**
- * The AI's reply. While it answers: its progress, reading itself again after 1.5 seconds (replacing itself); failed: why,
- * with 重試 on the last turn; done: the answer and the 提案 cards.
+ * The AI's reply. While it answers: its progress, reading itself again after 1.5 seconds (replacing itself), and every 10
+ * while a read gets no answer; failed: why, with 重試 on the last turn; done: the answer and the 提案 cards.
  */
 export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
   const id = `turn-${turn.id}`;
   if (turn.status === "running") {
     return (
-      <div class="msg msg-ai thinking" id={id} hx-get={`/command/turns/${turn.id}`} hx-trigger="load delay:1500ms" hx-swap="outerHTML" aria-live="polite">
+      <div class="msg msg-ai thinking" id={id} hx-get={`/command/turns/${turn.id}`} hx-trigger="load delay:1500ms, every 10s" hx-swap="outerHTML" aria-live="polite">
         <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
         <span class="muted small">{turn.progress ? `AI 正在處理：${turn.progress}` : "AI 正在思考…"}（可以離開這一頁，回來再看）</span>
       </div>
@@ -457,9 +451,7 @@ export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
       <div class="msg msg-ai" id={id}>
         <span class="chip err">失敗</span> <span class="small">{turn.error ?? "AI 沒有回覆"}</span>
         {last && (
-          <div style="margin-top:6px">
-            <button type="button" class="ghost" hx-post={`/command/turns/${turn.id}/retry`} hx-target={`#${id}`} hx-swap="outerHTML">重試</button>
-          </div>
+          <Send to={`/command/turns/${turn.id}/retry`} replace={`#${id}`} style="margin-top:6px"><button type="submit" class="ghost">重試</button></Send>
         )}
       </div>
     );
@@ -472,6 +464,9 @@ export const AiReply: FC<TurnProps> = ({ turn, cats, now, last }) => {
   );
 };
 
+/** What takes the place of a reply still awaited when its conversation is gone: it reads itself again no more. */
+const NoReply: FC = () => <div class="msg msg-ai muted small">這個對話已經刪除或過期，不會再有回答。</div>;
+
 export const TurnView: FC<TurnProps> = (props) => (
   <>
     <div class="msg msg-user">
@@ -480,10 +475,6 @@ export const TurnView: FC<TurnProps> = (props) => (
     </div>
     <AiReply {...props} />
   </>
-);
-
-export const ChatError: FC<{ message: string }> = ({ message }) => (
-  <div class="msg msg-ai"><span class="chip err">失敗</span> {message}</div>
 );
 
 /**
@@ -496,14 +487,18 @@ const Presets: FC = () => (
   </section>
 );
 
-/** The message box; `text` is what it starts with (a 常用指令's prompt). */
+/**
+ * The message box; `text` is what it starts with (a 常用指令's prompt). While a message is on its way the script shows it
+ * in the conversation, with `data-wait` under it, and empties the box only once it was taken.
+ */
 export const Composer: FC<{ conversationId?: string; text?: string }> = ({ conversationId, text }) => {
   const action = conversationId ? `/command/${conversationId}` : "/command";
   return (
-    <form class="composer" method="post" action={action} hx-post={action} hx-target="#chat" hx-swap="beforeend" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]">
+    <Send class="composer" to={action} append="#chat" files data-wait="AI 正在查資料…">
+      <Reason />
       {/* One box, as a chat's: the text on top, 附檔案 and 送出 along its foot */}
       <div class="composer-box">
-        <textarea name="text" rows={2} maxlength={4000} placeholder={conversationId ? "接著問，或請 AI 再記一筆…" : "問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？"} aria-label="訊息" autofocus={!conversationId}>{text ?? ""}</textarea>
+        <textarea name="text" rows={2} maxlength={MAX_COMMAND_TEXT} placeholder={conversationId ? "接著問，或請 AI 再記一筆…" : "問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？"} aria-label="訊息" autofocus={!conversationId}>{text ?? ""}</textarea>
         <div class="composer-bar">
           <label class="btn ghost" title={`附發票、收據的照片或 PDF（最多 ${MAX_COMMAND_FILES} 個）`}>
             ＋ 附檔案
@@ -518,7 +513,7 @@ export const Composer: FC<{ conversationId?: string; text?: string }> = ({ conve
           </button>
         </div>
       </div>
-    </form>
+    </Send>
   );
 };
 
@@ -556,9 +551,7 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
           <div class="chat-main">
             <PageHead title={conv.conversation.title}>
               <span class="chip" title="這個對話用的 AI">{PRIMARY_AIS[conv.conversation.provider as AiProvider]?.name ?? conv.conversation.provider}</span>
-              <form method="post" action={`/command/${id}/delete`}>
-                <button type="submit" class="ghost">刪除這個對話</button>
-              </form>
+              <Send to={`/command/${id}/delete`}><button type="submit" class="ghost">刪除這個對話</button></Send>
             </PageHead>
             <div id="chat" class="chat" data-files={String(conv.files.all.length)}>
               {turns.map((t, i) => <TurnView turn={t} cats={cats} now={now} last={i === turns.length - 1} />)}
@@ -567,7 +560,7 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
           </div>
           </>
         ) : (
-          // A new conversation: the start page. #chat is where a message that could not be sent says why
+          // A new conversation: the start page. #chat is where its first message shows until its own page loads
           <div class="chat-main chat-new">
             <div class="chat-hero">
               <h1>今天要處理哪一筆帳？</h1>
@@ -584,10 +577,10 @@ export const CommandView: FC<CommandPage> = ({ id, list, conv, cats, now, today,
   );
 };
 
-/** A turn as its conversation shows it: whether it is the last one, its 提案 as confirming them would do now. */
-async function loadTurn(db: D1Database, id: string): Promise<TurnProps> {
+/** A turn as its conversation shows it: whether it is the last one, its 提案 as confirming them would do now. Null once its conversation is gone. */
+async function loadTurn(db: D1Database, id: string): Promise<TurnProps | null> {
   const t = await turnInConversation(db, id);
-  if (!t) throw new LedgerError("找不到這則訊息（對話可能已經過期）", 404);
+  if (!t) return null;
   const [cats, now] = await Promise.all([getCategories(db), proposalsNow(db, t.turn.proposals, { today: bizDate(), files: t.files })]);
   return { turn: t.turn, cats, now, last: t.last };
 }
@@ -596,6 +589,15 @@ async function loadTurn(db: D1Database, id: string): Promise<TurnProps> {
 async function loadProposalCard(db: D1Database, p: ProposalRow) {
   const [cats, now] = await Promise.all([getCategories(db), proposalNow(db, p, { today: bizDate(), files: await filesOf(db, p.conversation_id) })]);
   return { p, cats, now };
+}
+
+/** The other open 提案 of a 提案's conversation, by id, each as its card shows it now. */
+async function cardsBeside(db: D1Database, id: string): Promise<Map<string, { p: ProposalRow; now: ProposalNow }>> {
+  const p = await getProposal(db, id);
+  if (!p) return new Map();
+  const others = (await proposalsOf(db, { conversation: p.conversation_id })).filter((o) => o.id !== id);
+  const now = await proposalsNow(db, others, { today: bizDate(), files: await filesOf(db, p.conversation_id) });
+  return new Map(others.flatMap((o) => { const n = now.get(o.id); return n ? [[o.id, { p: o, now: n }]] : []; }));
 }
 
 /** A conversation's page, or a new one's with the prompt of the 常用指令 `preset` names (from the list, never the URL). */
@@ -607,20 +609,15 @@ const commandPage = async (c: C, id?: string, preset?: string) => {
 
 // Sending a message: it is stored and handed to the background to answer, and the request answers at once. A new
 // conversation goes to its own address (the whole page); a follow-up answers with its turn, which htmx adds to the end
-// of the conversation and whose reply refreshes itself. A message that cannot be sent (nothing in it, a refused file,
-// the last one still being answered) answers 200 too, with the reason shown in the conversation.
+// of the conversation and whose reply refreshes itself.
 const postMessage = async (c: C, conversationId?: string) => {
   const db = c.env.DB;
   const b = await c.req.parseBody({ all: true });
   const files = ([] as unknown[]).concat(b.file ?? []).filter((f): f is File => f instanceof File && f.size > 0);
-  try {
-    const r = await startTurn(db, c.env.BUCKET, c.env.COMMAND, { conversationId, text: str(b.text as string), files }, bizDate());
-    if (!conversationId) return c.redirect(`/command/${r.conversationId}`, 303);
-    return c.html(<TurnView {...await loadTurn(db, r.turn.id)} />);
-  } catch (e) {
-    if (e instanceof LedgerError) return c.html(<ChatError message={e.message} />);
-    throw e;
-  }
+  const r = await startTurn(db, c.env.BUCKET, c.env.COMMAND, { conversationId, text: str(b.text as string), files }, bizDate());
+  if (!conversationId) return c.redirect(`/command/${r.conversationId}`, 303);
+  const t = await loadTurn(db, r.turn.id);
+  return c.html(t ? <TurnView {...t} /> : <NoReply />);
 };
 
 export const commandRoutes = pageRoutes();
@@ -633,18 +630,28 @@ commandRoutes.get("/command/files/:conv/:name", async (c) => {
 commandRoutes.get("/command/:id", (c) => commandPage(c, c.req.param("id")));
 
 // A reply refreshing itself, and 重試: the AI's reply alone
-commandRoutes.get("/command/turns/:id", async (c) => c.html(<AiReply {...await loadTurn(c.env.DB, c.req.param("id"))} />));
+const reply = async (c: C) => {
+  const t = await loadTurn(c.env.DB, c.req.param("id")!);
+  return c.html(t ? <AiReply {...t} /> : <NoReply />);
+};
+commandRoutes.get("/command/turns/:id", reply);
 commandRoutes.post("/command/turns/:id/retry", async (c) => {
   await retryTurn(c.env.DB, c.env.COMMAND, c.req.param("id"), bizDate());
-  return c.html(<AiReply {...await loadTurn(c.env.DB, c.req.param("id"))} />);
+  return reply(c);
 });
 commandRoutes.post("/command", (c) => postMessage(c));
 commandRoutes.post("/command/:id", (c) => postMessage(c, c.req.param("id")));
 
 // Confirming or dismissing a 提案 answers its card as it is now, which stays in the conversation
-commandRoutes.post("/command/proposals/:id/confirm", async (c) =>
-  c.html(<ProposalCard {...await loadProposalCard(c.env.DB, await confirmProposal(c.env.DB, c.env.BUCKET, c.req.param("id"), await c.req.parseBody(), bizDate(), c.var.ai.classifier))} />),
-);
+// What a card changes, other open cards can be about too (two 提案 on one 交易): those come with the answer as they are now
+commandRoutes.post("/command/proposals/:id/confirm", async (c) => {
+  const [db, id, b] = [c.env.DB, c.req.param("id"), await c.req.parseBody()];
+  const before = await cardsBeside(db, id);
+  const p = await confirmProposal(db, c.env.BUCKET, id, b, bizDate(), c.var.ai.classifier);
+  const [card, after] = await Promise.all([loadProposalCard(db, p), cardsBeside(db, id)]);
+  const moved = [...after.values()].filter((o) => JSON.stringify(o.now) !== JSON.stringify(before.get(o.p.id)?.now));
+  return c.html(<><ProposalCard {...card} />{moved.map((o) => <ProposalCard {...o} cats={card.cats} also />)}</>);
+});
 commandRoutes.post("/command/proposals/:id/dismiss", async (c) => c.html(<ProposalCard {...await loadProposalCard(c.env.DB, await dismissProposal(c.env.DB, c.req.param("id")))} />));
 commandRoutes.post("/command/:id/delete", async (c) => {
   await deleteConversation(c.env.DB, c.env.BUCKET, c.req.param("id"));

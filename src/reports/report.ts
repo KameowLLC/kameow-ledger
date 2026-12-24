@@ -1,6 +1,8 @@
-// 報表一律從 transactions 即時算出，只計入已入帳（posted）的交易。
+// The reports, always worked out live from the 已入帳 交易. The P&L reads the books as booked, the 股東往來 as they count
+// now (src/ledger/readings.ts).
 import { OWNER_5472 } from "../category-roles";
 import type { Category } from "../categories";
+import { asBooked, countedNow } from "../ledger/readings";
 
 export interface ReportLine {
   code: string;
@@ -28,8 +30,8 @@ export async function buildReport(db: D1Database, from: string, to: string): Pro
     .prepare(
       `SELECT c.code, c.name, c.kind, SUM(t.amount_cents) AS cents, COUNT(*) AS count,
          SUM(t.review_status = 'needs_review') AS review
-       FROM transactions t JOIN categories c ON c.code = t.category_code
-       WHERE t.status = 'posted' AND t.txn_date BETWEEN ? AND ?
+       FROM ${asBooked("t")} JOIN categories c ON c.code = t.category_code
+       WHERE t.txn_date BETWEEN ? AND ?
        GROUP BY c.code ORDER BY c.sort_order`,
     )
     .bind(from, to)
@@ -65,6 +67,8 @@ export interface OwnerDetail {
   payee_raw: string | null;
   description: string | null;
   category_code: string;
+  /** The 會計科目 it was booked in; another than `category_code` once a 調整 moved it */
+  booked_category_code: string;
   amount_cents: number;
   account_name: string;
   owner_paid: number;
@@ -96,16 +100,20 @@ export function ownerLine(d: Pick<OwnerDetail, "owner_paid" | "category_code" | 
   return null;
 }
 
+/** Its 分類 was corrected with a 調整 after its month was closed. */
+export const ownerCorrected = (d: Pick<OwnerDetail, "category_code" | "booked_category_code">) => d.category_code !== d.booked_category_code;
+
 /**
- * 股東往來摘要，給會計師填 Form 5472 用。
- * 系統只列數字和明細，不判斷該填在表上的哪一格。
+ * The 股東往來, for the accountant who fills in Form 5472: figures and the 交易 behind them, without saying which box each
+ * belongs in. Form 5472 asks what happened with the owner in a year, so each 交易 counts once, in the year it happened,
+ * under the 會計科目 it is filed under now, also when a 調整 of a later year put that right (ADR 0013).
  */
 export async function buildOwner5472(db: D1Database, from: string, to: string): Promise<Owner5472> {
   const { results } = await db
     .prepare(
-      `SELECT t.id, t.txn_date, t.payee_raw, t.description, t.category_code, t.amount_cents, a.name AS account_name, (a.kind = 'owner') AS owner_paid
-       FROM transactions t JOIN money_accounts a ON a.id = t.account_id JOIN categories c ON c.code = t.category_code
-       WHERE t.status = 'posted' AND t.txn_date BETWEEN ? AND ? AND (c.is_5472 = 1 OR a.kind = 'owner')
+      `SELECT t.id, t.txn_date, t.payee_raw, t.description, t.category_code, t.booked_category_code, t.amount_cents, a.name AS account_name, (a.kind = 'owner') AS owner_paid
+       FROM ${countedNow("t")} JOIN money_accounts a ON a.id = t.account_id JOIN categories c ON c.code = t.category_code
+       WHERE t.txn_date BETWEEN ? AND ? AND (c.is_5472 = 1 OR a.kind = 'owner')
        ORDER BY t.txn_date, t.id`,
     )
     .bind(from, to)

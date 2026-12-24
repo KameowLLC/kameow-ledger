@@ -64,7 +64,10 @@ describe("同步進度", () => {
   it("錯誤、完成、失敗", () => {
     expect(syncProgress({ ...base, round: 1, sync_error: "Mercury 同步失敗：HTTP 401", ai_error: "沒有設定 ANTHROPIC_API_KEY" }, NOW)).toMatchObject({ sync: { error: "Mercury 同步失敗：HTTP 401" }, ai: { error: "AI 分類失敗：沒有設定 ANTHROPIC_API_KEY" } });
     expect(syncProgress({ ...base, status: "done", round: 3, accounts: 2, paired: 2 }, NOW)).toMatchObject({ running: false, finished: "配對轉帳 2 對。全部完成（3 輪）。", ai: { text: "沒有要分類的交易" } });
-    expect(syncProgress({ ...base, status: "done", round: 40, error: "跑了 40 輪還沒做完" }, NOW).finished).toBe("跑了 40 輪還沒做完。");
+    // What else there is to say follows what is left, and stands in place of 全部完成
+    const more = { ...base, status: "done", round: 40, error: "Example note" } as const;
+    expect(syncProgress(more, NOW).finished).toBe("Example note。");
+    expect(syncProgress({ ...more, ai_remaining: 3 }, NOW).finished).toBe("跑了 40 輪，還有沒完成的部分，下次同步會再試。Example note。");
     expect(syncProgress({ ...base, status: "failed", error: "背景同步中斷" }, NOW).failed).toBe("背景同步中斷");
   });
 });

@@ -9,7 +9,7 @@
 // page change is not an AI change.
 import { z } from "zod";
 import {
-  commandCoaEntry, commandDoneReminder, commandGlCode, commandRecurringCheck, commandStripeProduct, commandReminder, commandRule, commandSubscription, commandTxn,
+  commandCoaEntry, commandDoneReminder, commandRecurringCheck, commandReminder, commandRule, commandRuleLists, commandSubscription, commandTxn,
   commandTxnDetail, DETAIL_HISTORY, usd,
 } from "../ai-view";
 import { openAlerts } from "../alerts";
@@ -17,7 +17,7 @@ import { doneDeadlines, openDeadlines } from "../deadlines";
 import { summarizePayees } from "../reminders-ai";
 import { listPeriods } from "../ledger/periods";
 import { activeRules, listRules } from "../rules";
-import { CONDITION_LIST, ruleChoices } from "../rule-conditions";
+import { AI_CONDITIONS, CONDITION_LIST, ruleChoices } from "../rule-conditions";
 import { accountTypeName, listAccounts } from "../ledger/accounts";
 import { listTxns, txnWithSurroundings } from "../ledger/query";
 import { getCategories, type Category } from "../categories";
@@ -64,7 +64,8 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
       step: "查交易",
       promptLine: "查帳：找交易（依日期、文字、分類、帳戶等條件），附流入和流出的合計。",
       description:
-        "搜尋帳上的交易。所有條件都可以不給。回傳符合的筆數、已入帳的流入和流出合計（美元，流出是負數）和最多 limit 筆（新的在前）。" +
+        "搜尋帳上的交易。所有條件都可以不給。回傳符合的筆數、已入帳的流入和流出合計（美元，流出是負數）、調整的合計和最多 limit 筆（新的在前）。" +
+        "調整只是把金額移到另一個分類，不是錢的進出，所以不在流入和流出裡，另外列在 adjustments_usd。" +
         "q 會在對象、描述、備註裡找文字。預設不含作廢的交易。",
       input: z.object({
         from: DAY.optional().describe("起日（含）"),
@@ -83,7 +84,7 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
         const name = account?.trim();
         if (name && !(await listAccounts(db)).some((a) => a.name === name)) return JSON.stringify({ error: `沒有叫「${name}」的帳戶；帳戶名稱用 list_accounts 查` });
         const [page, c] = await Promise.all([listTxns(db, { ...filter, account_name: name || undefined }, 1, limit), categories()]);
-        return JSON.stringify({ count: page.totals.n, inflow_usd: usd(page.totals.inflow), outflow_usd: usd(page.totals.outflow), shown: page.rows.length, more: page.hasNext, rows: page.rows.map((t) => commandTxn(t, c)) });
+        return JSON.stringify({ count: page.totals.n, inflow_usd: usd(page.totals.inflow), outflow_usd: usd(page.totals.outflow), adjustments_usd: usd(page.totals.adjustments), shown: page.rows.length, more: page.hasNext, rows: page.rows.map((t) => commandTxn(t, c)) });
       },
     }),
     tool({
@@ -137,17 +138,12 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
       description:
         `分類規則（規則頁 /rules）：同步進來的交易符合條件就自動套上分類。rules 是每一條規則：id、條件（${CONDITION_LIST}；設了的條件都符合才套用）、` +
         "分類、優先順序（數字小的先比對）、是否直接確認、是否啟用、套用過幾次、是不是 GL code 對照（只有 GL code 一個條件的規則）。" +
-        "gl_codes 是規則頁下方的 GL code 對照表：帳上交易帶的每個 GL code、幾筆交易、對照到哪個分類（null 是不對照）。" +
-        "stripe_products 是帳上 Stripe 收款的商品：名稱（最近一筆收款上的名稱）和幾筆收款。" +
+        AI_CONDITIONS.lists.map((l) => `${l.name} 是${l.about}。`).join("") +
         "提案修改、啟用或停用一條規則（propose_rule_edit、propose_rule_switch）時用它的 id。",
       input: z.object({}),
       run: async () => {
         const [c, choices, rules, active] = await Promise.all([categories(), ruleChoices(db), listRules(db), activeRules(db)]);
-        return JSON.stringify({
-          rules: rules.map((r) => commandRule(r, choices, c)),
-          gl_codes: choices.gl_code.map((g) => commandGlCode(g, active.glMapping(g.value), c)),
-          stripe_products: choices.stripe_product.map(commandStripeProduct),
-        });
+        return JSON.stringify({ rules: rules.map((r) => commandRule(r, choices, c)), ...commandRuleLists(choices, active, c) });
       },
     }),
     tool({

@@ -3,13 +3,13 @@ import { reclassifyWithAI, type AiClassifier } from "../src/classify/engine";
 import { reviewTxn } from "../src/ledger/review";
 import { correctCategory, createManualTxn, getTxn, txnActions, txnBlockers, updateTxnByUser, upsertSourceTxn, voidManualTxn, type TxnState } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
-import { categorise, count, db, freshDb, html, lock, post, setSetting, src } from "./helpers";
+import { categorise, count, db, fieldsOf, freshDb, html, lock, post, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
 
 
 const state = (over: Partial<TxnState> = {}): TxnState => ({
-  status: "posted", source: "mercury", review_status: "needs_review", txn_date: "2026-03-10", amount_cents: -4900, adjusts_txn_id: null,
+  status: "posted", source: "mercury", review_status: "needs_review", txn_date: "2026-03-10", amount_cents: -4900, adjusts_txn_id: null, raw_json: null,
   category_code: "6200", effective_category_code: "6200", locked: 0, ...over,
 });
 const on = (t: TxnState) => Object.entries(txnActions(t)).filter(([, v]) => v).map(([k]) => k).sort();
@@ -81,9 +81,9 @@ describe("一筆交易能做哪些操作", () => {
     // 列表：只有能改分類的那幾列有下拉選單
     const list = await html("/transactions");
     const row = (id: string) => list.slice(list.indexOf(`id="t-${id}"`)).split("</tr>")[0];
-    expect(row(open.id)).toContain("hx-patch");
-    expect(row(closed.id)).not.toContain("hx-patch");
-    expect(row(pending.id)).not.toContain("hx-patch");
+    expect(row(open.id)).toContain(`action="/transactions/${open.id}/category"`);
+    expect(row(closed.id)).not.toContain("<form");
+    expect(row(pending.id)).not.toContain("<form");
     // 沒顯示的操作直接送也會被擋
     expect((await post(`/transactions/${closed.id}/edit`, { category_code: "6200", note: "" })).status).toBe(409);
     expect((await post(`/transactions/${open.id}/void`, {})).status).toBe(400);
@@ -190,7 +190,7 @@ describe("確認一筆交易", () => {
     await lock("2026-01");
     // Without a reason it cannot be a 調整: a caller with no reason field gets the edit's refusal, a blank reason is asked for
     await expect(correctCategory(db(), closed.id, { category_code: "6210" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("請用「調整」") });
-    await expect(correctCategory(db(), closed.id, { category_code: "6210", reason: " " })).rejects.toThrow("請填寫調整原因");
+    await expect(correctCategory(db(), closed.id, { category_code: "6210", reason: " " })).rejects.toThrow("調整原因要填，最多 500 字");
     expect(await correctCategory(db(), closed.id, { category_code: "6210", reason: "其實是 AI 服務" }, { today: "2026-03-20" })).toMatchObject({ via: "adjust" });
     expect(await count("transactions WHERE adjusts_txn_id = ? AND txn_date = '2026-03-20'", closed.id)).toBe(2);
     expect((await getTxn(db(), closed.id))!.category_code).toBe("6200");
@@ -345,8 +345,8 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
   describe("確認全部有把握的", () => {
     /** The cards marked 「有把握」, in page order */
     const sure = async () => (await cards()).filter((c) => c.html.includes('<span class="chip ok">有把握</span>')).map((c) => c.id);
-    /** What the page's button sends: the cards it showed, each with the 分類 it showed */
-    const sent = async () => (await html("/review")).match(/name="items" value="([^"]*)"/)?.[1] ?? null;
+    /** What the page's button sends: the cards it showed, each with what it showed */
+    const sent = async () => (await fieldsOf(await html("/review"), "/review/confirm-sure")).items;
     const bulk = (items: string) => post("/review/confirm-sure", { items });
 
     it("a card is 有把握 when the AI is at or above the 信心度門檻 and the owner confirmed its 分類 for the payee 確認筆數 times; the button counts and sends just those", async () => {
@@ -357,7 +357,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       await suggested("2026-03-13", 0.95, "6200", "Linear"); // a payee never confirmed
       expect(await sure()).toEqual([yes]);
       expect(await html("/review")).toContain("確認全部有把握的（1 筆）");
-      expect(await sent()).toBe(`${yes}:6200`);
+      expect(JSON.parse(await sent())).toEqual([{ id: yes, txn_date: "2026-03-10", amount_cents: -4900, payee: "GitHub", category_code: "6200" }]);
 
       // A 大額 交易 is always looked at one by one
       const big = await upsertSourceTxn(db(), src({ date: "2026-03-15", source_ts: "2026-03-15T18:00:00Z", payee_raw: "GitHub", amount_cents: -500000 }));
@@ -368,7 +368,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
     it("with no 有把握 card, there is no button", async () => {
       await suggested("2026-03-10", 0.95);
       expect(await html("/review")).not.toContain("確認全部有把握的");
-      expect(await sent()).toBeNull();
+      expect(await sent()).toBeUndefined();
     });
 
     it("confirms each card sent on the 分類 it showed, one audit entry each, and makes no 規則", async () => {
@@ -377,7 +377,7 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       const b = await suggested("2026-03-11", 0.95);
       const rules = await count("rules");
       const audits = await count("audit_log");
-      const res = await bulk(`${a}:6200,${b}:6200`);
+      const res = await bulk(await sent());
       expect(res.status).toBe(303);
       expect(res.headers.get("Location")).toBe("/review?confirmed=2");
       for (const id of [a, b]) expect(await getTxn(db(), id)).toMatchObject({ category_code: "6200", review_status: "confirmed" });
@@ -386,29 +386,31 @@ describe("待確認頁：「AI 沒把握」 and the 規則 pre-check (the two se
       expect(await html("/review?confirmed=2")).toContain("已確認 2 筆。");
     });
 
-    it("skips a card that changed after the page showed it: another 分類, no longer 有把握, already confirmed, a closed month, or not a 交易", async () => {
+    it("skips a card that changed after the page showed it: another 分類, no longer 有把握, a closed month, or not a 交易; one the owner confirmed by itself is done, not skipped", async () => {
       await confirmed(2, "6200");
       const moved = await suggested("2026-03-10", 0.9);
       const unsure = await suggested("2026-03-11", 0.9);
       const done = await suggested("2026-03-12", 0.9);
       const closed = await suggested("2026-01-12", 0.9);
       const ok = await suggested("2026-03-13", 0.9);
+      const shown = JSON.parse(await sent());
       await categorise(moved, "6210", { review: "needs_review", confidence: 0.9 }); // the AI asked again: another 分類
       await categorise(unsure, "6200", { review: "needs_review", confidence: 0.3 });
       await reviewTxn(db(), done);
       await lock("2026-01");
-      const res = await bulk([`${moved}:6200`, `${unsure}:6200`, `${done}:6200`, `${closed}:6200`, `${ok}:6200`, "nope:6200", "garbage"].join(","));
-      expect(res.headers.get("Location")).toBe("/review?confirmed=1&skipped=6");
+      expect(shown).toHaveLength(5);
+      const res = await bulk(JSON.stringify([...shown, { ...shown[0], id: "nope" }, "garbage"]));
+      expect(res.headers.get("Location")).toBe("/review?confirmed=1&skipped=5");
       expect(await getTxn(db(), ok)).toMatchObject({ review_status: "confirmed" });
       for (const id of [moved, unsure, closed]) expect(await getTxn(db(), id)).toMatchObject({ review_status: "needs_review" });
       expect(await getTxn(db(), moved)).toMatchObject({ category_code: "6210" });
-      expect(await html("/review?confirmed=1&skipped=6")).toContain("已確認 1 筆。6 筆在頁面打開後變了，沒有確認，請一張一張看。");
+      expect(await html("/review?confirmed=1&skipped=5")).toContain("已確認 1 筆。5 筆在頁面打開後變了，沒有確認，請一張一張看。");
     });
 
     it("refuses a request from another site, like every write", async () => {
       await confirmed(2, "6200");
       const a = await suggested("2026-03-10", 0.9);
-      const res = await post("/review/confirm-sure", { items: `${a}:6200` }, { headers: { Origin: "https://evil.example.com" } });
+      const res = await post("/review/confirm-sure", { items: await sent() }, { headers: { Origin: "https://evil.example.com" } });
       expect(res.status).toBe(403);
       expect(await getTxn(db(), a)).toMatchObject({ review_status: "needs_review" });
     });

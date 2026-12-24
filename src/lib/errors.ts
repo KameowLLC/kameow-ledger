@@ -5,11 +5,19 @@ export class LedgerError extends Error {
   }
 }
 
+/** One refusal that says all of `problems`, with the status of the first; null when there is none. */
+export function allOf(problems: (LedgerError | null | undefined)[]): LedgerError | null {
+  const all = problems.filter((p) => p != null);
+  return all.length > 1 ? new LedgerError(all.map((p) => p.message).join("；"), all[0].status) : (all[0] ?? null);
+}
+
 /**
  * A write decided on a state that changed before it landed (another tab, the sync, the AI): nothing was written, and
- * the owner looks again. `what`: the thing, as the sentence starts (這筆交易, 規則…).
+ * the owner looks again. `what`: the thing, as the sentence starts (這筆交易, 規則…). `changes`: what changed, where the
+ * caller knows it.
  */
-export const changedMeanwhile = (what: string) => new LedgerError(`${what}剛剛有變動，沒有寫入，請重新整理再看一次`, 409);
+export const changedMeanwhile = (what: string, changes: string[] = []) =>
+  new LedgerError(`${what}剛剛有變動${changes.length ? `（${changes.join("；")}）` : ""}，沒有寫入，請重新整理再看一次`, 409);
 
 /** How many causes `forLog` follows. */
 const MAX_CAUSES = 3;

@@ -3,10 +3,10 @@
 // from proposal to confirmation, the way src/alerts.ts owns each 警示 kind:
 // - how it is proposed and checked: its propose tools (`tools`, the propose_* tools the AI is given beside the ones
 //   that read in tools.ts), whose 提案 `proposing` numbers and keeps; nothing is written;
-// - its state now (`state`): why confirming it would fail, whether it is so already, what it would do and what its card
-//   shows, read from the ledger each time, never frozen when the 提案 was made. From that one answer this module
-//   derives, the same way for every kind, the propose tool's refusal, the card's warnings and the refusal of a card
-//   gone stale;
+// - its state now (`state`): why confirming it would fail, whether it is so already, what it would do, what its card
+//   shows and what of that the owner decides on, read from the ledger each time, never frozen when the 提案 was made.
+//   From that one answer this module derives, the same way for every kind, the propose tool's refusal, the card's
+//   warnings and the refusal of a card gone stale: it is so already, or what it decides on is no longer what it showed;
 // - its line for the AI: the state of each 提案, sent with every message;
 // - its confirmation: a write through the module that owns the data (src/ledger/write.ts for a 交易, src/receipts.ts
 //   for a 收據, src/deadlines.ts for a 提醒事項, src/categories.ts for a 會計科目, src/rules.ts for a 規則 or a GL code
@@ -15,34 +15,35 @@
 // takes any kind PROPOSAL_KINDS names (migration 0021), so a new kind needs no migration.
 import { z } from "zod";
 import {
-  COA_LIMITS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
+  COA_FIELDS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
   newCategoryProblem, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
-import { OWNER_5472 } from "../category-roles";
+import { OWNER_5472, UNCATEGORIZED } from "../category-roles";
 import { reclassifyWithAI, type AiClassifier } from "../classify/engine";
 import {
-  CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, DEADLINE_LIMITS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
+  CATEGORIES as DEADLINE_CATEGORIES, DEADLINE_FIELDS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
   nextPeriodDue, openDeadlines, renewalSkips, reopenDeadline, setDeadlineCategory, turnDownRenewal,
   type Deadline, type DeadlineCategory, type DeadlineChange, type RepeatMonths,
 } from "../deadlines";
+import { CATEGORY_LABEL } from "../labels";
 import { listAccounts } from "../ledger/accounts";
 import { getTxnRow, listTxns, type TxnRowData } from "../ledger/query";
 import {
-  NOTE_MAX, confirmTxn, correctCategory, correctionFor, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, updateTxnNote,
+  TXN_FIELDS, confirmTxn, correctCategory, correctionFor, correctionTo, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, txnShown, updateTxnNote,
   type ManualTxnInput, type TxnState,
 } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
-import { CHANGED_SQL, label as named } from "../lib/audit";
-import { LedgerError } from "../lib/errors";
+import { CHANGED_SQL, changedSince, label as named, shownBy, type GuardedEntity } from "../lib/audit";
+import { LedgerError, allOf } from "../lib/errors";
 import { ClosedMonthError } from "../ledger/periods";
-import { DAY, str, type Form } from "../lib/form";
+import { DAY, readForm, str, type Form } from "../lib/form";
 import { storedUpload } from "../lib/upload";
-import { fmtDollars, fmtMoney, nowIso, ulid } from "../lib/util";
+import { fmtMoney, nowIso, ulid } from "../lib/util";
 import { listReceipts, newReceipts, receiptStatements, recordReceipts, sameReceipt, tooManyReceipts, type NewReceipts, type Receipt } from "../receipts";
 import { renewalReminder } from "../reminders-ai";
-import { NO_CONDITIONS, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
+import { AI_CONDITIONS, NO_CONDITIONS, aiConditionsForm, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
 import {
-  GL_RULE_PRIORITY, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, sameRules, saveRule, setRuleActive,
+  GL_RULE_PRIORITY, RULE_FIELDS, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, ruleShown, sameRules, saveRule, setRuleActive, switchOnProblem,
   type Rule, type RuleInput,
 } from "../rules";
 import { filesOf, type ConversationFiles, type StoredFile } from "./files";
@@ -262,8 +263,11 @@ export const PROPOSAL_KINDS = {
   receipt: { name: "附收據", confirmed: "已附上", result: "交易" },
 } as const satisfies Record<ProposalKind, { name: string; confirmed: string; result: ProposalResult }>;
 
-/** A 提案 as its card shows it while open: what it proposes and what confirming it would do now. */
-export type ProposalNow =
+/**
+ * A 提案 as its card shows it while open: what it proposes and what confirming it would do now. `shown`: what of the thing
+ * it changes the owner decides on, which the card sends along (`shown` of a `Send`).
+ */
+export type ProposalNow = { shown?: Record<string, unknown> } & (
   | {
       kind: "owner_paid";
       data: OwnerPaidProposal;
@@ -365,7 +369,8 @@ export type ProposalNow =
       /** The file it stores; null when the conversation has none by that number */
       file: StoredFile | null;
       would: string | null;
-    };
+    }
+);
 
 /**
  * The names of the card's fields a kind's confirmation reads besides a page's own form (a 會計科目's, a 規則's, a
@@ -374,7 +379,7 @@ export type ProposalNow =
 export const CARD_FIELDS = {
   /** 股東代墊: keep its file as the new 交易's 收據 ("1") */
   attach: "attach",
-  /** 改分類, GL code 對照 (none: 不對照), 確認交易 (the 分類 the card showed) */
+  /** 改分類, GL code 對照 (none: 不對照) */
   category_code: "category_code",
   /** 改分類: why (needed for a 調整) */
   reason: "reason",
@@ -386,13 +391,15 @@ export const CARD_FIELDS = {
   hint: "hint",
 } as const;
 
-/** What confirming a 提案 has to hand: the 提案, the card's fields as the owner left them, and the claim to commit. */
-interface Confirming {
+/** What confirming a 提案 has to hand: the 提案, the card's fields as the owner left them, its state and the claim to commit. */
+interface Confirming<C extends object> {
   db: D1Database;
   bucket: R2Bucket;
   p: ProposalRow;
   /** The card's fields */
   b: Form;
+  /** The card's own fields as they are now: what it showed of the thing it changes is still so */
+  card: C;
   today: string;
   /** The statements that mark the 提案 confirmed with what it made or changed, for the batch of the write */
   claim: Claim;
@@ -430,8 +437,8 @@ export interface ProposeTool<S extends z.ZodType = z.ZodType> {
 
 const proposeTool = <S extends z.ZodType>(t: ProposeTool<S>): ProposeTool => t as unknown as ProposeTool;
 
-/** A card's own fields, besides its 提案, its warnings and what confirming it would do. */
-type CardOf<K extends ProposalKind> = Omit<Extract<ProposalNow, { kind: K }>, "kind" | "data" | "warnings" | "would">;
+/** A card's own fields, besides its 提案, its warnings, what confirming it would do and what it decides on. */
+type CardOf<K extends ProposalKind> = Omit<Extract<ProposalNow, { kind: K }>, "kind" | "data" | "warnings" | "would" | "shown">;
 
 /**
  * A 提案 as things are now: the one question a kind answers. The 提案 module derives from it, once for every kind, the
@@ -450,6 +457,11 @@ interface KindState<C extends object> {
   notes?: string[];
   /** What confirming it would do, in words, for a kind whose card says it; set whatever the problems */
   would?: string | null;
+  /**
+   * For a kind that changes something: what of it, as its card shows it, the owner decides on (fields of its audit
+   * vocabulary). A card confirmed once that has changed is refused, with nothing written (`changedSince`).
+   */
+  on?: { entity: GuardedEntity; fields: Record<string, unknown> } | null;
   /** The card's own fields: the thing as it is now */
   card: C;
 }
@@ -466,7 +478,7 @@ interface Kind<P extends Proposal, C extends object = object> {
   state: (db: D1Database, d: Unlabelled<P>, ctx: NowContext) => Promise<KindState<C>>;
   asConfirmed?: (d: P, b: Form) => Proposal;
   subject?: string;
-  confirm: (c: Confirming, d: P) => Promise<string>;
+  confirm(c: Confirming<C>, d: P): Promise<string>;
   dismissed?: (db: D1Database, d: P) => D1PreparedStatement[];
 }
 type Unlabelled<P> = Omit<P, "label">;
@@ -488,14 +500,18 @@ function cardWarnings(s: KindState<object>): string[] {
   return [...fails, ...already, ...(s.notes ?? [])];
 }
 
-/** A card gone stale, refused before its write: it is so already. A problem is the write's to refuse, with its own words. */
-function staleRefusal(k: Kind<Proposal>, s: KindState<object>): LedgerError | null {
-  return !s.problems.length && s.already ? new LedgerError(`${k.subject ?? ""}${s.already}，沒有變更`, 409) : null;
+/**
+ * A card gone stale, refused before its write: it is so already, or what it decides on is not what the card `b` was sent
+ * from showed. A problem is the write's to refuse, with its own words.
+ */
+function staleRefusal(k: Kind<Proposal>, s: KindState<object>, b: Form): LedgerError | null {
+  if (!s.problems.length && s.already) return new LedgerError(`${k.subject ?? ""}${s.already}，沒有變更`, 409);
+  return s.on ? changedSince(s.on.entity, shownBy(b), s.on.fields) : null;
 }
 
 /** The card of an open 提案: its state, with the warnings and what it would do the policy derives. */
 function cardOf(d: Proposal, s: KindState<object>): ProposalNow {
-  return { kind: d.kind, data: d, warnings: cardWarnings(s), ...s.card, ...("would" in s ? { would: blocked(s) ? null : (s.would ?? null) } : {}) } as ProposalNow;
+  return { kind: d.kind, data: d, shown: s.on?.fields, warnings: cardWarnings(s), ...s.card, ...("would" in s ? { would: blocked(s) ? null : (s.would ?? null) } : {}) } as ProposalNow;
 }
 
 const NOT_WRITTEN = "已列在畫面上等負責人確認，還沒有寫入。";
@@ -519,9 +535,9 @@ const OWNER_PAID = {
       input: z.object({
         txn_date: DAY.describe("付款日期"),
         amount_cents: z.number().int().positive().describe("付了多少，美分，例如 96 美元是 9600"),
-        payee: z.string().min(1).max(200).describe("付給誰（店家、公司）"),
+        payee: TXN_FIELDS.payee.schema.min(1).describe("付給誰（店家、公司）"),
         category_code: z.string().describe("費用或資產分類代碼"),
-        description: z.string().max(500).optional().describe("買了什麼"),
+        description: TXN_FIELDS.description.schema.optional().describe("買了什麼"),
         file: z.number().int().min(1).optional().describe("當收據的檔案是對話裡的第幾個"),
       }),
       async propose(db, p, ctx) {
@@ -555,7 +571,7 @@ const OWNER_PAID = {
   async confirm({ db, bucket, p, b, today, claim }, d) {
     const form = manualTxnFromForm({ ...b, account_id: d.account_id, direction: "out" });
     const input = { ...form, note: [form.note, `由 AI 指令提案（${p.label}）`].filter(Boolean).join("；") };
-    const [problem] = await manualTxnProblems(db, input, today);
+    const problem = allOf(await manualTxnProblems(db, input, today));
     if (problem) throw problem;
     const txnId = ulid();
     let receipt: NewReceipts | null = null;
@@ -580,14 +596,12 @@ const ADJUST_BECAUSE = {
   adjusted: { note: "這筆交易已經用調整改過分類，確認時會再記一對調整。", card: "這筆交易已經用調整改過分類，會在今天再記一對調整" },
 } as const;
 
-/** How a 改分類 of this 交易 would be made now: an edit, a 調整 and why, or why it cannot be (`correctionFor`). */
-function correctionNow(t: TxnState) {
-  const via = correctionFor(t);
-  if (via instanceof LedgerError || via === "edit") return via;
-  return ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
-}
+const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
-const CategoryForm = z.object({ category_code: z.string().min(1), reason: z.string() });
+/** What the owner decides on when they correct a 交易's 分類: whether its month is closed too, as that makes it a 調整. */
+const correctedOn = (t: TxnRowData) => ({ ...txnShown(t), locked: t.locked });
+
+const THERE_ALREADY = "已經是這個分類了";
 
 const CATEGORY = {
   tools: [
@@ -598,41 +612,56 @@ const CATEGORY = {
         "先用 search_txns 找到那筆，再提案改分類。",
       description:
         `提案把帳上一筆交易改成另一個分類，例如從 Mercury 轉給負責人自己的錢改成 ${OWNER_5472.distribution} 股東提領、還股東代墊的錢改成 ${OWNER_5472.reimbursement}。` +
-        "銀行帳戶的交易不能手動新增，所以股東提領一定是找到那筆已同步的交易再改分類。先用 search_txns 找到 txn_id。不會寫入，使用者確認後才改。",
+        "銀行帳戶的交易不能手動新增，所以股東提領一定是找到那筆已同步的交易再改分類。先用 search_txns 找到 txn_id。" +
+        `改分類就是確認，所以不能改成 ${UNCATEGORIZED} 待分類。不會寫入，使用者確認後才改。`,
       input: z.object({
         txn_id: z.string(),
         category_code: z.string(),
         reason: z.string().min(1).max(300).describe("為什麼改，一句話"),
       }),
-      /** From the 交易's effective 分類: a 調整 may already have moved it (`correctCategory`). */
+      /** From the 交易's effective 分類: a 調整 may already have moved it. Whether it can be made at all is `state`'s to say. */
       async propose(db, p) {
-        const [t, cat] = await Promise.all([
-          getTxnRow(db, p.txn_id),
-          db.prepare("SELECT active FROM categories WHERE code = ?").bind(p.category_code).first<{ active: number }>(),
-        ]);
+        const t = await getTxnRow(db, p.txn_id);
         if (!t) return { error: "找不到這筆交易" };
-        if (!cat?.active) return { error: `沒有啟用中的分類 ${p.category_code}` };
-        if (t.effective_category_code === p.category_code) return { error: "已經是這個分類了" };
-        const how = correctionNow(t);
+        if (p.category_code === t.effective_category_code) {
+          const waits = t.review_status !== "confirmed" && !txnBlockers(t).confirm;
+          return { error: `${THERE_ALREADY}${waits ? "；要確認它就用 propose_txn_change 的 confirm" : ""}` };
+        }
         const d = { kind: "category", txn_id: p.txn_id, from_code: t.effective_category_code, category_code: p.category_code, reason: p.reason } as const;
-        return { data: d, answer: () => (how === "edit" || how instanceof LedgerError ? { via: "edit" as const, note: "已列在畫面上等使用者確認。" } : { via: "adjust" as const, note: how.note }) };
+        return { data: d, answer: ({ card }) => (card.adjust ? { via: "adjust" as const, note: adjustBecause(t).note } : { via: "edit" as const, note: "已列在畫面上等使用者確認。" }) };
       },
     }),
   ],
 
+  /**
+   * As `correctCategory` would make it now (`correctionTo`). One that has the 分類 already, but still waits for its 確認,
+   * is confirmed by it.
+   */
   async state(db, d) {
-    const txn = await getTxnRow(db, d.txn_id);
-    const how = txn ? correctionNow(txn) : new LedgerError("找不到這筆交易", 404);
-    return { problems: how instanceof LedgerError ? [how] : [], card: { txn, adjust: how instanceof LedgerError || how === "edit" ? null : how.card } };
+    const [txn, cat] = await Promise.all([getTxnRow(db, d.txn_id), getCategory(db, d.category_code)]);
+    if (!txn) return { problems: [new LedgerError("找不到這筆交易", 404)], card: { txn, adjust: null } };
+    const how = correctionTo(txn, { code: d.category_code, active: !!cat?.active });
+    const waits = correctionFor(txn) === "edit" && txn.review_status !== "confirmed";
+    return {
+      problems: how instanceof LedgerError ? [how] : [],
+      already: how === "unchanged" && !waits ? THERE_ALREADY : null,
+      notes: how === "unchanged" && waits ? [`${THERE_ALREADY}，確認後只標成已確認`] : [],
+      on: { entity: "transaction", fields: correctedOn(txn) },
+      // Said whatever the 會計科目 proposed: the owner may pick another on the card, and a 調整 needs its reason
+      card: { txn, adjust: correctionFor(txn) === "adjust" ? adjustBecause(txn).card : null },
+    };
   },
+
+  /** With the card's 會計科目. */
+  asConfirmed: (d, b) => ({ ...d, category_code: str(b[CARD_FIELDS.category_code]) || d.category_code }),
 
   /**
    * Corrected as the 交易 is when the confirmation arrives (`correctCategory`): an edit, or a 調整, which needs the
    * reason even if the month closed after the 提案 was made.
    */
-  async confirm({ db, b, today, claim }, d) {
-    const f = CategoryForm.parse({ category_code: str(b[CARD_FIELDS.category_code]), reason: str(b[CARD_FIELDS.reason]) });
-    await correctCategory(db, d.txn_id, f, { today, commitWith: claim(d.txn_id) });
+  async confirm({ db, b, card: { txn }, today, claim }, d) {
+    const { category_code } = readForm(b, { [CARD_FIELDS.category_code]: TXN_FIELDS.category_code });
+    await correctCategory(db, d.txn_id, { category_code, reason: str(b[CARD_FIELDS.reason]) }, { today, decidedOn: txn ? correctedOn(txn) : {}, commitWith: claim(d.txn_id) });
     return d.txn_id;
   },
 } satisfies Kind<CategoryProposal, CardOf<"category">>;
@@ -665,11 +694,11 @@ const REMINDER_ADD = {
         "due_date 是到期日（會重複的填第一期）；repeat_months：0 不重複、1 每月、3 每季、12 每年（完成後系統自動排下一期）；category：renewal 續約、tax 報稅、other 其他。" +
         "每月的訂閱扣款不用提醒事項：提醒事項頁的訂閱清單從交易自動算出。Form 5472 和州年報系統會自己產生，不用提案。到期日、項目不清楚就先問負責人，不要猜。",
       input: z.object({
-        title: z.string().trim().min(1).max(DEADLINE_LIMITS.title).describe("項目，例如「註冊代理人續約」"),
+        title: DEADLINE_FIELDS.title.schema.trim().min(1).describe("項目，例如「註冊代理人續約」"),
         due_date: DAY.describe("到期日；會重複的填第一期"),
         repeat_months: z.literal(REPEAT_OPTIONS).describe("0 不重複、1 每月、3 每季、12 每年"),
         category: z.enum(DEADLINE_CATEGORIES).describe("renewal 續約、tax 報稅、other 其他"),
-        note: z.string().max(DEADLINE_LIMITS.note).optional().describe("說明，例如金額、從哪個帳戶扣"),
+        note: DEADLINE_FIELDS.note.schema.optional().describe("說明，例如金額、從哪個帳戶扣"),
       }),
       /** Its fields are checked by the tool's input, as the 提醒事項 page's form checks them; a duplicate is a warning. */
       async propose(db, p) {
@@ -688,7 +717,7 @@ const REMINDER_ADD = {
         "到期日和說明不用給：系統從最後一次扣款往後推下一期，說明寫上次扣款和近 13 個月的金額。reason 用一句繁體中文說明依據。",
       input: z.object({
         payee: z.string().min(1).max(200).describe("list_renewal_candidates 的 payee，照原樣"),
-        title: z.string().trim().min(1).max(DEADLINE_LIMITS.title).describe("項目，例如「Northwest 註冊代理人續約」"),
+        title: DEADLINE_FIELDS.title.schema.trim().min(1).describe("項目，例如「Northwest 註冊代理人續約」"),
         category: z.enum(DEADLINE_CATEGORIES).describe("renewal 續約、tax 報稅或規費、other 其他"),
         repeat_months: z.literal(RENEWAL_REPEATS).describe("3 每季、12 每年"),
         reason: z.string().trim().min(1).max(300).describe("依據，一句話"),
@@ -789,6 +818,7 @@ const REMINDER_CHANGE = {
       problems: !deadline ? [new LedgerError("找不到這個提醒事項", 404)] : blocker && "refused" in blocker ? [new LedgerError(blocker.refused)] : [],
       already: blocker && "already" in blocker ? blocker.already : null,
       would: deadline && wouldDo(deadline, c),
+      on: deadline && { entity: "deadline", fields: { title: deadline.title, due_date: deadline.due_date, category: deadline.category, repeat_months: deadline.repeat_months } },
       card: { deadline },
     };
   },
@@ -831,9 +861,9 @@ const COA_ADD = {
       input: z.object({
         code: z.string().describe("4 位數代碼，例如 6220"),
         type: z.enum(["income", "expense", "asset"]).describe("income 收入、expense 費用、asset 資本支出"),
-        name: z.string().max(COA_LIMITS.name).describe(`名稱，最多 ${COA_LIMITS.name} 字`),
-        description: z.string().max(COA_LIMITS.description).describe("什麼交易放這裡，AI 分類會照它判斷"),
-        irs_ref: z.string().max(COA_LIMITS.irs_ref).optional().describe("IRS 對應，例如「Schedule C 第 27a 行」"),
+        name: COA_FIELDS.name.schema.describe(`名稱，最多 ${COA_FIELDS.name.max} 字`),
+        description: COA_FIELDS.description.schema.describe("什麼交易放這裡，AI 分類會照它判斷"),
+        irs_ref: COA_FIELDS.irs_ref.schema.optional().describe("IRS 對應，例如「Schedule C 第 27a 行」"),
         always_review: z.boolean().optional().describe("是否一律人工確認，預設 false"),
       }),
       /** Checked as `createCategory` checks it (the code's pattern for its 類型, the text, a code already taken): any problem refuses it. */
@@ -886,12 +916,12 @@ const COA_EDIT = {
         "irs_ref 給空字串是清掉。代碼和類型不能改，也不能刪除科目：負責人要這樣做的話，請他到會計科目頁。",
       input: z.object({
         code: z.string().describe("要改的科目代碼"),
-        name: z.string().max(COA_LIMITS.name).optional(),
-        description: z.string().max(COA_LIMITS.description).optional().describe("AI 分類會照說明判斷"),
-        irs_ref: z.string().max(COA_LIMITS.irs_ref).optional().describe("空字串是清掉"),
+        name: COA_FIELDS.name.schema.optional(),
+        description: COA_FIELDS.description.schema.optional().describe("AI 分類會照說明判斷"),
+        irs_ref: COA_FIELDS.irs_ref.schema.optional().describe("空字串是清掉"),
         always_review: z.boolean().optional(),
         active: z.boolean().optional().describe("false 停用、true 啟用"),
-        sort_order: z.number().int().min(0).max(COA_LIMITS.sort_order).optional().describe("排序，小的在前"),
+        sort_order: COA_FIELDS.sort_order.schema.optional().describe("排序，小的在前"),
       }),
       /** Only fields it changes, checked as `updateCategory` checks them (a 會計科目 that must stay active, 規則 that use it). */
       async propose(db, { code, ...fields }) {
@@ -916,6 +946,7 @@ const COA_EDIT = {
       problems: problem ? [problem] : [],
       already: Object.keys(changes).length ? null : "已經是這樣了",
       would: describeChanges(changes),
+      on: { entity: "category", fields: { ...editOf(category) } },
       card: { category, edit },
     };
   },
@@ -935,64 +966,27 @@ const COA_EDIT = {
 
 // ---- 規則: 新增, 修改, 啟用, 停用, GL code 對照 ----
 
-const MATCH = z.enum(["equals", "contains"]);
-const CENTS = z.number().int().min(0).nullable().optional();
-
-/**
- * A 規則's fields as the AI gives them: named as the 規則 page's form names them, the amounts in cents. A Mercury 對象
- * or card is not among them: the AI never sees their ids (docs/usage.md, What is sent to the AI); the owner picks them on the card. A Stripe
- *  商品 is given by its name on the 規則 page's list (stripeProductField), the AI is sent names, not IDs; "" takes the
- * condition off. Its own checks run on the 提案.
- */
-const RULE_FIELDS = {
-  payee_type: MATCH.optional().describe("對象的比對方式：equals 等於、contains 包含"),
-  payee_value: z.string().max(200).optional().describe("對象（交易上的對象名稱）"),
-  desc_type: MATCH.optional().describe("描述的比對方式"),
-  desc_value: z.string().max(200).optional().describe("描述"),
-  gl_code: z.string().max(200).optional().describe("GL code（list_rules 的 gl_codes）"),
-  txn_kind: z.string().max(100).optional().describe("Mercury 的交易類型，例如 outgoingPayment、debitCardTransaction"),
-  stripe_product: z.string().max(200).optional().describe("Stripe 商品的名稱（list_rules 的 stripe_products）"),
-  direction: z.enum(["in", "out", ""]).optional().describe("out 流出、in 流入"),
-  amount_min_cents: CENTS.describe("金額下限，美分"),
-  amount_max_cents: CENTS.describe("金額上限，美分"),
-  priority: z.number().int().min(1).max(999).optional().describe("優先順序，數字小的先比對，預設 100"),
+/** A 規則's fields as the AI gives them: the conditions that say how it gives them (src/rule-conditions.ts), and its 優先順序. */
+const AI_RULE_FIELDS = {
+  ...AI_CONDITIONS.fields,
+  priority: RULE_FIELDS.priority.schema.optional().describe(`優先順序，數字小的先比對，預設 ${RULE_FIELDS.priority.input.placeholder}`),
 };
-type RuleFieldsInput = z.infer<z.ZodObject<typeof RULE_FIELDS>> & { category_code?: string; auto_confirm?: boolean };
-
-const TEXT_FIELDS = ["payee_type", "payee_value", "desc_type", "desc_value", "gl_code", "txn_kind", "direction", "category_code"] as const;
-const dollars = (cents: number | null) => (cents == null ? "" : fmtDollars(cents));
-
-/** The fields the AI gave, as the 規則 page's form sends them; the others are left out. */
-function ruleFormFields(p: RuleFieldsInput): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const k of TEXT_FIELDS) if (p[k] !== undefined) out[k] = p[k];
-  if (p.amount_min_cents !== undefined) out.amount_min = dollars(p.amount_min_cents);
-  if (p.amount_max_cents !== undefined) out.amount_max = dollars(p.amount_max_cents);
-  if (p.priority !== undefined) out.priority = String(p.priority);
-  if (p.auto_confirm !== undefined) out.auto_confirm = p.auto_confirm ? "1" : "";
-  return out;
-}
+type RuleFieldsInput = { priority?: number; category_code?: string; auto_confirm?: boolean };
 
 /**
- * The 「Stripe 商品」 the AI named, as the form's field: the product on the 規則 page's list with that name (the case
- * rule), stored by its ID. Nothing when not given; an empty field when given empty. An unknown name, or one two products
- * share, is refused: the owner can pick the product on the card of a 提案 made without it.
+ * The 規則 of the fields the AI gave, or why there is none: read as the 規則 page's form reads them (`ruleFromForm`), for a
+ * change over 規則 `before` as its edit form shows it.
  */
-async function stripeProductField(db: D1Database, name: string | undefined): Promise<{ fields: Record<string, string> } | { error: string }> {
-  if (name === undefined) return { fields: {} };
-  if (!name.trim()) return { fields: { stripe_product_id: "" } };
-  const hits = (await ruleChoices(db)).stripe_product.filter((c) => sameValue(c.name, name));
-  if (!hits.length) return { error: `帳上沒有叫「${name.trim()}」的 Stripe 商品（list_rules 的 stripe_products）` };
-  if (hits.length > 1) return { error: `有 ${hits.length} 個 Stripe 商品叫「${name.trim()}」，不提這個條件，請負責人在卡片上選` };
-  return { fields: { stripe_product_id: hits[0].value } };
-}
-
-/** The 規則 the page's form reads from `form` (`ruleFromForm`), or why it cannot. */
-function readRule(form: Form): RuleInput | LedgerError {
+async function ruleFromAi(db: D1Database, p: RuleFieldsInput, before?: Rule): Promise<{ rule: RuleInput } | { error: string }> {
   try {
-    return ruleFromForm(form);
+    const given: Form = await aiConditionsForm(db, p);
+    if (p.category_code !== undefined) given.category_code = p.category_code;
+    if (p.priority !== undefined) given.priority = String(p.priority);
+    if (p.auto_confirm !== undefined) given.auto_confirm = p.auto_confirm ? "1" : "";
+    if (!Object.keys(given).length) return { error: "沒有要改的欄位" };
+    return { rule: ruleFromForm({ ...(before && ruleForm(before)), ...given }) };
   } catch (e) {
-    if (e instanceof LedgerError) return e;
+    if (e instanceof LedgerError) return { error: e.message };
     throw e;
   }
 }
@@ -1032,25 +1026,22 @@ const RULE_ADD = {
   tools: [
     proposeTool({
       name: "propose_rule",
-      promptLine: "幫忙新增分類規則（同一個對象、描述、GL code 或交易類型的交易，以後自動分到同一個分類）。",
+      promptLine: `幫忙新增分類規則：符合條件（${AI_CONDITIONS.list}）的交易，以後自動分到同一個分類。`,
       description:
         "提案新增一條分類規則（規則頁 /rules），例如負責人說某個對象以後都分到某個分類。不會寫入，負責人在畫面上確認後才新增；" +
         "確認後會重新套用到還沒確認的交易（已經確認的不會變），和規則頁一樣。先用 list_rules 看有沒有一樣的規則（有的話提案修改它）。" +
-        `條件至少要有一個：對象（payee_value，交易上的對象名稱，不分大小寫；payee_type equals 等於、contains 包含，預設 contains）、描述（desc_value、desc_type）、GL code、交易類型（Mercury 的 kind，例如 outgoingPayment）、Stripe 商品（stripe_product，list_rules 的 stripe_products 裡的名稱；收款的商品都是這一個才符合）；` +
-        "方向（direction：out 流出、in 流入）和金額範圍（美分，不分正負）只能縮小範圍。設了的條件都符合才套用。Mercury 對象和卡片這兩個條件你不能設，負責人可以在卡片上選。" +
+        `條件至少要有一個：${AI_CONDITIONS.how}。設了的條件都符合才套用。${AI_CONDITIONS.cannot}` +
         "priority 是優先順序（1–999，數字小的先比對，預設 100）。auto_confirm true 是命中後直接確認、不用再到待確認；不確定就給 false（標成自動）。",
       input: z.object({
-        ...RULE_FIELDS,
+        ...AI_RULE_FIELDS,
         category_code: z.string().describe("分類代碼"),
         auto_confirm: z.boolean().describe("命中後直接確認（true）或標成自動、留給負責人看（false）"),
       }),
       /** Read and checked as the 規則 page's form and `saveRule` check it: any problem refuses it; the same conditions are a warning. */
       async propose(db, p) {
-        const product = await stripeProductField(db, p.stripe_product);
-        if ("error" in product) return product;
-        const rule = readRule({ ...ruleFormFields(p), ...product.fields });
-        if (rule instanceof LedgerError) return { error: rule.message };
-        return { data: { kind: "rule_add", rule } as const, answer: ({ warnings, card }) => ({ rule: card.words, warnings, note: NOT_WRITTEN }) };
+        const read = await ruleFromAi(db, p);
+        if ("error" in read) return read;
+        return { data: { kind: "rule_add", rule: read.rule } as const, answer: ({ warnings, card }) => ({ rule: card.words, warnings, note: NOT_WRITTEN }) };
       },
     }),
   ],
@@ -1077,11 +1068,11 @@ const RULE_EDIT = {
       promptLine: "幫忙修改分類規則：條件、分類、優先順序、是否直接確認。不能刪除規則。",
       description:
         "提案修改一條現有的分類規則；先用 list_rules 找到它的 id 和現在的條件。只給要改的欄位（欄位的意思和 propose_rule 一樣）；" +
-        "文字條件給空字串、金額給 null 是拿掉那個條件，但至少要留一個條件。不會寫入，負責人在畫面上確認後才改；確認後會重新套用到還沒確認的交易。" +
+        `${AI_CONDITIONS.off} 是拿掉那個條件，但至少要留一個條件。不會寫入，負責人在畫面上確認後才改；確認後會重新套用到還沒確認的交易。` +
         "啟用或停用用 propose_rule_switch，GL code 對照用 propose_gl_mapping。不能刪除規則：負責人要刪的話，請他到規則頁。",
       input: z.object({
         id: z.string().describe("規則的 id（list_rules）"),
-        ...RULE_FIELDS,
+        ...AI_RULE_FIELDS,
         category_code: z.string().optional().describe("改成哪個分類"),
         auto_confirm: z.boolean().optional(),
       }),
@@ -1089,14 +1080,10 @@ const RULE_EDIT = {
       async propose(db, { id, ...fields }) {
         const before = await getRule(db, id);
         if (!before) return { error: "找不到這條規則" };
-        const product = await stripeProductField(db, fields.stripe_product);
-        if ("error" in product) return product;
-        const given = { ...ruleFormFields(fields), ...product.fields };
-        if (!Object.keys(given).length) return { error: "沒有要改的欄位" };
-        const after = readRule({ ...ruleForm(before), ...given });
-        if (after instanceof LedgerError) return { error: after.message };
+        const read = await ruleFromAi(db, fields, before);
+        if ("error" in read) return read;
         const ctx = await ruleContext(db);
-        return { data: { kind: "rule_edit", rule_id: id, was: ctx.words(before), changes: ruleChanges(before, after) } as const, answer: ({ would, warnings }) => ({ will: would, warnings, note: NOT_WRITTEN }) };
+        return { data: { kind: "rule_edit", rule_id: id, was: ctx.words(before), changes: ruleChanges(before, read.rule) } as const, answer: ({ would, warnings }) => ({ will: would, warnings, note: NOT_WRITTEN }) };
       },
     }),
   ],
@@ -1113,6 +1100,7 @@ const RULE_EDIT = {
       already: same ? "已經是這樣了" : null,
       notes: !problem && conditionChanged(changes) ? await sameRuleWarnings(db, edit, ctx, rule.id) : [],
       would: ruleChangeWords(rule, changes, ctx),
+      on: { entity: "rule", fields: ruleShown(rule) },
       card: { choices: ctx.choices, current: ctx.words(rule), edit },
     };
   },
@@ -1156,10 +1144,12 @@ const RULE_SWITCH = {
     const [rule, ctx] = await Promise.all([getRule(db, d.rule_id), ruleContext(db)]);
     const on = RULE_SWITCHES[d.kind];
     const current = rule && ctx.words(rule);
+    const problem = !rule ? new LedgerError("找不到這條規則", 404) : on ? await switchOnProblem(db, rule) : null;
     return {
-      problems: rule ? [] : [new LedgerError("找不到這條規則", 404)],
+      problems: problem ? [problem] : [],
       already: rule && !!rule.active === on ? alreadySwitched(on) : null,
       would: current && switchWords(on, current),
+      on: rule && { entity: "rule", fields: ruleShown(rule) },
       card: { rule, current },
     };
   },
@@ -1187,7 +1177,7 @@ async function glMappingState(db: D1Database, gl: string, code: string | null) {
     : !code ? `${named}不再對照（停用那條規則；已經分好的交易不會變）`
     : cur ? `${named}從對照到 ${ctx.cat(cur.category_code)}改成對照到 ${ctx.cat(code)}`
     : `${named}對照到 ${ctx.cat(code)}`;
-  return { problem, spelled, txns: seen?.n ?? 0, mapped: cur ? ctx.cat(cur.category_code) : null, would };
+  return { problem, spelled, txns: seen?.n ?? 0, mapped: cur?.category_code ?? null, mappedName: cur ? ctx.cat(cur.category_code) : null, would };
 }
 
 const NO_GL_TXNS = "帳上還沒有交易帶這個 GL code";
@@ -1222,7 +1212,8 @@ const RULE_GL = {
       already: s.problem || s.would ? null : "已經是這樣了",
       notes: s.problem || !s.would || s.txns ? [] : [NO_GL_TXNS],
       would: s.would,
-      card: { txns: s.txns, mapped: s.mapped },
+      on: { entity: "rule", fields: { category_code: s.mapped } },
+      card: { txns: s.txns, mapped: s.mappedName },
     };
   },
 
@@ -1251,7 +1242,7 @@ function txnChangeState(t: TxnRowData, d: Pick<TxnChangeProposal, "kind" | "note
   switch (d.kind) {
     case "txn_confirm":
       // As the write checks it (`txnBlockers`' confirm), once it is not confirmed already
-      return t.review_status === "confirmed" ? { problem: null, same: "這筆交易已經確認過了" } : { problem: txnBlockers(t).confirm, same: null };
+      return t.review_status === "confirmed" ? { problem: null, same: `這筆交易已經確認過了（分類 ${t.effective_category_code}）` } : { problem: txnBlockers(t).confirm, same: null };
     case "txn_edit":
       return { problem: noteBlocker(t), same: (d.note ?? "") === (t.note ?? "") ? "備註已經是這樣了" : null };
     case "txn_reclassify":
@@ -1287,13 +1278,13 @@ const TXN_CHANGE = {
       description:
         "提案對帳上的一筆交易做負責人在待確認頁和交易明細頁做的事，一筆交易一個提案；先用 search_txns 或 get_txn 找到 txn_id。不會寫入，負責人在畫面上確認後才做。" +
         "action：confirm 是確認它目前的分類（待分類的不能確認；分類不對的話改用 propose_category_change，不要先確認）；" +
-        `edit 是改備註（note，最多 ${NOTE_MAX} 字，空字串是清掉）；` +
+        `edit 是改備註（note，最多 ${TXN_FIELDS.note.max} 字，空字串是清掉）；` +
         `reclassify 是請 AI 重新分類（hint 是給 AI 的補充說明，選填，最多 ${HINT_MAX} 字；負責人確認時才呼叫 AI，AI 的分類留在待確認，等負責人確認；已經確認過的不能）。` +
         "不能作廢交易：負責人要作廢的話，請他到交易明細頁。已關帳月份的交易要先解除關帳才能 confirm 或 reclassify；edit（改備註）不用，只改備註，分類和確認狀態不變。",
       input: z.object({
         txn_id: z.string(),
         action: z.enum(["confirm", "edit", "reclassify"]),
-        note: z.string().max(NOTE_MAX).optional().describe("edit：新的備註"),
+        note: TXN_FIELDS.note.schema.optional().describe("edit：新的備註"),
         hint: z.string().max(HINT_MAX).optional().describe("reclassify：給 AI 的補充說明"),
       }),
       async propose(db, p) {
@@ -1312,20 +1303,21 @@ const TXN_CHANGE = {
     const [t, cat] = await Promise.all([getTxnRow(db, d.txn_id), categoryNames(db)]);
     if (!t) return { problems: [new LedgerError("找不到這筆交易", 404)], would: null, card: { txn: null } };
     const s = txnChangeState(t, d);
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: txnChangeWords(t, d, cat), card: { txn: t } };
+    const shown = txnShown(t);
+    // A 備註 is about nothing else of the 交易, and a new 分類 by the AI only about the one it has
+    const fields = { txn_confirm: shown, txn_edit: { note: t.note }, txn_reclassify: { category_code: shown.category_code } }[d.kind];
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: txnChangeWords(t, d, cat), on: { entity: "transaction", fields }, card: { txn: t } };
   },
 
   /** 修改交易備註: with the card's 備註. */
   asConfirmed: (d, b) => (d.kind === "txn_edit" ? { ...d, note: str(b[CARD_FIELDS.note]).trim() } : d),
 
   /**
-   * Through src/ledger/write.ts as the pages do it, with the card's fields: `confirmTxn` (the 分類 the card showed,
-   * refused if it changed since), `updateTxnNote` (the 備註 alone), `reclassifyWithAI` (the AI asked now, with the card's
-   * hint, as the AI's own when the owner left it as it was; an answer dropped because the 交易 changed meanwhile leaves
-   * the 提案 open).
+   * Through src/ledger/write.ts as the pages do it, with the card's fields: `confirmTxn`, `updateTxnNote` (the 備註
+   * alone), `reclassifyWithAI` (the AI asked now, with the card's hint, as the AI's own when the owner left it as it was;
+   * an answer dropped because the 交易 changed meanwhile leaves the 提案 open).
    */
-  async confirm({ db, b, claim, classify }, d) {
-    const t = await getTxnRow(db, d.txn_id);
+  async confirm({ db, b, card: { txn: t }, claim, classify }, d) {
     if (!t) throw new LedgerError("找不到這筆交易", 404);
     if (d.kind === "txn_reclassify") {
       if (!classify) throw new LedgerError("沒有可以用的 AI，不能重新分類");
@@ -1337,12 +1329,8 @@ const TXN_CHANGE = {
     // As the 交易's page checks it, in the page's words
     const { problem } = txnChangeState(t, { kind: d.kind, note });
     if (problem) throw problem;
-    if (d.kind === "txn_confirm") {
-      const shown = str(b[CARD_FIELDS.category_code]);
-      await confirmTxn(db, t.id, { decidedOn: shown ? { category_code: shown } : {}, commitWith: claim(t.id) });
-    } else {
-      await updateTxnNote(db, t.id, note, { commitWith: claim(t.id) });
-    }
+    if (d.kind === "txn_confirm") await confirmTxn(db, t.id, { decidedOn: txnShown(t), commitWith: claim(t.id) });
+    else await updateTxnNote(db, t.id, note, { decidedOn: { note: t.note }, commitWith: claim(t.id) });
     return t.id;
   },
 } satisfies Kind<TxnChangeProposal, CardOf<TxnChangeKind>>;
@@ -1397,7 +1385,10 @@ const RECEIPT = {
       return { problems: [why], would: null, card: { txn, file, receipts: txn ? await listReceipts(db, txn.id) : [] } };
     }
     const s = await receiptState(db, txn.id, file);
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, card: { txn, file, receipts: s.receipts } };
+    // Whether the invoice is this payment's is a matter of its day, amount and payee, not of its 分類
+    const { txn_date, amount_cents, payee } = txnShown(txn);
+    const on = { entity: "transaction" as const, fields: { txn_date, amount_cents, payee } };
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, on, card: { txn, file, receipts: s.receipts } };
   },
 
   /**
@@ -1406,8 +1397,7 @@ const RECEIPT = {
    * (`newReceipts`); its copy goes to R2 before the commit and is removed again if the commit fails. The
    * conversation keeps its file, for the other 提案 of the same invoice.
    */
-  async confirm({ db, bucket, p, claim }, d) {
-    const t = await getTxnRow(db, d.txn_id);
+  async confirm({ db, bucket, p, card: { txn: t }, claim }, d) {
     if (!t) throw new LedgerError("找不到這筆交易", 404);
     const f = (await filesOf(db, p.conversation_id)).at(d.file);
     const obj = f ? await bucket.get(f.key) : null;
@@ -1578,14 +1568,22 @@ export async function confirmProposal(db: D1Database, bucket: R2Bucket, id: stri
     db.prepare(`UPDATE command_conversations SET updated_at = ? WHERE id = ? AND ${CHANGED_SQL}`).bind(now, p.conversation_id),
   ];
   try {
-    // A card gone stale is refused before its write, as its card says: what it would change is so already
+    // A card gone stale is refused before its write: what it would change is so already, or not what the card showed
     const k = kindOf(p.data);
-    const confirmed = k.asConfirmed?.(p.data, b) ?? p.data;
-    const stale = staleRefusal(k, await k.state(db, confirmed, { today, files: await filesOf(db, p.conversation_id) }));
+    const ctx = { today, files: await filesOf(db, p.conversation_id) };
+    let sent = p.data;
+    try {
+      sent = k.asConfirmed?.(p.data, b) ?? p.data;
+    } catch (unread) {
+      // The card of a thing that is gone has no fields to read: that it is gone is the reason
+      throw (await k.state(db, p.data, ctx)).problems.find((x) => x.status === 404) ?? unread;
+    }
+    const state = await k.state(db, sent, ctx);
+    const stale = staleRefusal(k, state, b);
     if (stale) throw stale;
     // A write given the claim and not changing its row is refused (commitChange, src/lib/audit.ts): one that returns
     // landed the claim
-    const resultId = await k.confirm({ db, bucket, p, b, today, claim, classify }, p.data);
+    const resultId = await k.confirm({ db, bucket, p, b, card: state.card, today, claim, classify }, p.data);
     return { ...p, status: "confirmed", result_id: resultId };
   } catch (e) {
     if (e instanceof Error && e.message.includes("proposal already decided")) throw decided((await getProposal(db, id))?.status);

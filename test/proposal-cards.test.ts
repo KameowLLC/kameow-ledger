@@ -72,11 +72,14 @@ describe("提案 cards", () => {
     expect(html).toContain('hx-post="/command/proposals/x1/confirm"');
     expect(html).toContain("<span>P1 · 改分類</span>");
     expect(html).toContain(`name="${CARD_FIELDS.category_code}"`);
-    expect(html).toContain(`name="${CARD_FIELDS.reason}" value="AI" required`);
+    // A 調整 needs its reason; an edit takes one
+    const reason = (page: string) => new RegExp(`<input[^>]*name="${CARD_FIELDS.reason}" value="AI"[^>]*>`).exec(page)?.[0];
+    expect(reason(html)).toMatch(/ maxlength="500".* required/);
+    expect(reason(await render(row(d), { kind: "category", data: d, warnings: [], txn: null, adjust: null }))).not.toContain("required");
     expect(html).toContain("調整原因（月份已關帳，會在今天記一對調整）");
     expect(html).toContain('<span class="chip warn">注意</span>月份已關帳');
     expect(html).toContain('<button type="submit">確認修改</button>');
-    expect(html).toContain('hx-post="/command/proposals/x1/dismiss"');
+    expect(html).toContain('formaction="/command/proposals/x1/dismiss" formnovalidate');
 
     const r = EVERY.reminder_category;
     const change = await render(row(r), { kind: "reminder_category", data: r, warnings: [], deadline: null, would: "類別從「續約」改成「報稅」" });

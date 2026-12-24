@@ -117,6 +117,21 @@ describe("the pages as the design canvas draws them", () => {
     expect(await html("/transactions?month=nope")).toContain("Example Hosting");
   });
 
+  it("交易 marks the tab whose list is shown, and counts the other conditions as 篩選", async () => {
+    const at = async (query: string) => {
+      const page = await html(`/transactions${query}`);
+      return [tabs(page, "交易的範圍").filter((t) => t.on).map((t) => t.label.split(" ")[0]).join(), page.match(/>篩選(?:（(\d)）)?</)?.[1] ?? "0"];
+    };
+    expect(await at("")).toEqual(["全部", "0"]);
+    expect(await at("?review=needs_review")).toEqual(["待確認", "0"]);
+    expect(await at("?receipt=missing&direction=out")).toEqual(["沒有收據", "0"]);
+    expect(await at("?receipt=missing&direction=out&month=2026-03")).toEqual(["沒有收據", "2"]);
+    // The tab is the payments without one. Any other list of 沒有收據 is all the 交易, filtered
+    expect(await at("?receipt=missing")).toEqual(["全部", "1"]);
+    expect(await at("?receipt=missing&direction=in")).toEqual(["全部", "2"]);
+    expect(await at("?review=needs_review&receipt=missing&direction=out")).toEqual(["待確認", "2"]);
+  });
+
   it("待確認 sums what waits", async () => {
     await spend("Example Hosting", "2026-03-10", -2900, "6200", { review: "needs_review", confidence: 0.4 });
     await spend("Example Notes", "2026-03-11", -9600, "6200", { review: "needs_review", confidence: 0.9 });

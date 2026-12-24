@@ -3,6 +3,7 @@
 // reads to show progress. Whether a run is still going, and which writes count, is the rule in background-run.ts.
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { backgroundRun, STEP, type Attempt, type RunColumns } from "./background-run";
+import { AI_MAX_ATTEMPTS } from "./classify/engine";
 import type { Env } from "./env";
 import { runSync, type Deps } from "./jobs";
 import { recordAudit, type Actor } from "./lib/audit";
@@ -76,16 +77,19 @@ export async function runSyncRound(env: Env, run: Attempt, deps: Deps = {}, cloc
   // What every source did together (src/sync/round.ts): the progress shows the accounts, 交易 and failures of all
   const s = r.round;
   const classified = r.ai.stats?.classified ?? 0;
+  // The AI that did not answer, or a job that failed around it
+  const aiError = r.ai.ok ? (r.ai.stats?.error ?? null) : (r.ai.error ?? "失敗");
   const progressed = s.inserted + s.updated > 0 || classified > 0;
   // Another round when this one got somewhere and something is left (history still importing, or 交易 to classify)
-  const again = progressed && (r.more || (r.ai.ok && r.ai_remaining > 0));
+  const again = progressed && (r.more || (!aiError && r.ai_remaining > 0));
   const counted = await SYNC_RUN.report(env.DB, run, clock(), {
     set: `round = round + 1, inserted = inserted + ?, updated = updated + ?, classified = classified + ?, paired = paired + ?,
           accounts = ?, pending_accounts = ?, ai_remaining = ?, sync_error = ?, ai_error = ?`,
-    binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error, r.ai.ok ? null : (r.ai.error ?? "失敗")],
+    binds: [s.inserted, s.updated, classified, r.pair.stats?.paired ?? 0, s.accounts, s.pending_accounts, r.ai_remaining, s.error, aiError],
   });
   if (!counted) return false;
-  if (!again) await finish(env.DB, run, clock(), "done");
+  const givenUp = r.ai.stats?.given_up;
+  if (!again) await finish(env.DB, run, clock(), "done", givenUp ? `有 ${givenUp} 筆 AI 試了 ${AI_MAX_ATTEMPTS} 次都沒有答案，請到待確認自己選分類，或再請 AI 分類一次` : null);
   return again;
 }
 
@@ -98,7 +102,7 @@ export class SyncWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
       for (let i = 1; i <= MAX_ROUNDS; i++) {
         if (!(await step.do(`round ${i}`, STEP, () => runSyncRound(this.env, run)))) return;
       }
-      await step.do("max rounds", STEP, () => finish(this.env.DB, run, Date.now(), "done", `跑了 ${MAX_ROUNDS} 輪還沒做完，剩下的明天排程會繼續`));
+      await step.do("max rounds", STEP, () => finish(this.env.DB, run, Date.now(), "done"));
     });
   }
 }
@@ -120,7 +124,7 @@ export interface SyncProgress {
   ai: ProgressLine | null;
   /** 整個背景同步失敗的原因 */
   failed: string | null;
-  /** 做完時的一句話，例如「配對轉帳 2 對。全部完成（3 輪）。」 */
+  /** What is said when it ends: 「配對轉帳 2 對。全部完成（3 輪）。」, or that some of it is left for the next sync, or for the owner */
   finished: string | null;
 }
 
@@ -130,6 +134,9 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
   const started = r.round > 0;
   const accountsDone = r.accounts - r.pending_accounts;
   const aiTotal = r.classified + r.ai_remaining;
+  // The lines above the sentence say what: a source or the AI that failed, an account not read to the end, 交易 the AI
+  // has yet to file. Not an AI that failed on its last try: what that leaves is the owner's (`error`)
+  const leftOver = !!r.sync_error || r.pending_accounts > 0 || r.ai_remaining > 0 || (!!r.ai_error && !r.error);
   return {
     id: r.id,
     running: r.status === "running",
@@ -144,6 +151,11 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
       text: aiTotal ? `${r.classified} / ${aiTotal} 筆${r.ai_remaining ? "" : "，完成"}` : "沒有要分類的交易",
     },
     failed: r.status === "failed" ? r.error ?? "" : null,
-    finished: r.status === "done" ? `${r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : ""}${r.error ? `${r.error}。` : `全部完成（${r.round} 輪）。`}` : null,
+    // The `error` of a run that is done is what is left to the owner
+    finished: r.status !== "done" ? null : [
+      r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : "",
+      leftOver ? `跑了 ${r.round} 輪，還有沒完成的部分，下次同步會再試。` : r.error ? "" : `全部完成（${r.round} 輪）。`,
+      r.error ? `${r.error}。` : "",
+    ].join(""),
   };
 }

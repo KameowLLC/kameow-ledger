@@ -1,12 +1,11 @@
 // The settings: what each one is and its default, reading them, the settings page's form, and the only way to save
 // them (its rules, its audit entry, and what a change sets off).
-import { z } from "zod";
 import { checkDeadlines } from "./deadlines";
-import { DAY, checkbox, str, type Form } from "./lib/form";
-import { LedgerError } from "./lib/errors";
+import { checkbox, choiceField, dayField, moneyField, numberField, readSent, str, textField, type Form, type FormField } from "./lib/form";
 import { AI_PROVIDERS, type AiProvider } from "./ai/providers";
-import { nowIso, parseDollars } from "./lib/util";
-import { CHANGED_SQL, auditEntry, commitChange, type Actor } from "./lib/audit";
+import { EMAIL_MODE_LABEL, THEME_LABEL } from "./labels";
+import { nowIso } from "./lib/util";
+import { CHANGED_SQL, auditEntry, commitChange, type Actor, type DecidedOn } from "./lib/audit";
 
 export interface Settings {
   /**
@@ -82,32 +81,24 @@ export const getSettings = async (db: D1Database): Promise<Settings> => settings
 /** At most this many owner names (the 分類 uses them to recognise 股東往來) */
 export const MAX_OWNER_NAMES = 20;
 
-/** The settings page's form. A checkbox not sent leaves its setting alone. A bad value throws LedgerError or ZodError (400). */
+/** Each field of the settings page's form but its checkboxes, by name. A number has no meaning for "left empty", so that is refused. */
+export const SETTING_FIELDS = {
+  company_name: textField("公司名稱", 100),
+  theme: choiceField("外觀", Object.keys(THEME_LABEL) as Theme[]),
+  formation_date: dayField("公司成立日", { empty: "", past: true }),
+  owner_names: { label: "你的姓名和個人帳戶名稱", read: (v) => str(v).split(/\r?\n/).map((s) => s.trim()).filter(Boolean) } as FormField<string[]>,
+  ai_provider: choiceField<AiProvider>("AI 分類、偵測續約和 AI 指令用哪一家的 AI", AI_PROVIDERS),
+  large_amount: moneyField("大額門檻"),
+  confidence_threshold: numberField("AI 信心度門檻", { min: 0, max: 1, integer: false }),
+  ai_trust_min_confirmed: numberField("確認幾筆後預先勾選「這個對象以後都這樣分」", { min: 0, max: 20 }),
+  reminder_days: numberField("到期前幾天開始提醒", { min: 7, max: 120 }),
+  email_mode: choiceField("每日狀態信", Object.keys(EMAIL_MODE_LABEL) as Settings["email_mode"][]),
+};
+
+/** The settings page's form. A field not sent leaves its setting alone; a value a field cannot take throws LedgerError. */
 export function settingsFromForm(b: Form): Partial<Settings> {
-  const large = parseDollars(str(b.large_amount));
-  if (large == null || large <= 0) throw new LedgerError("大額門檻格式不對");
-  const v = z
-    .object({
-      confidence_threshold: z.coerce.number().min(0).max(1), ai_trust_min_confirmed: z.coerce.number().int().min(0).max(20),
-      formation_date: z.union([z.literal(""), DAY]), reminder_days: z.coerce.number().int().min(7).max(120),
-      email_mode: z.enum(["attention", "daily", "off"]), theme: z.enum(["system", "light", "dark"]),
-      company_name: z.string().max(100),
-    })
-    .parse({
-      theme: str(b.theme) || "system", company_name: str(b.company_name), confidence_threshold: str(b.confidence_threshold),
-      ai_trust_min_confirmed: str(b.ai_trust_min_confirmed), formation_date: str(b.formation_date), reminder_days: str(b.reminder_days) || "30",
-      email_mode: str(b.email_mode) || "attention",
-    });
-  return {
-    ...v,
-    owner_names: str(b.owner_names).split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-    large_amount_cents: large,
-    reminder_email: checkbox(b.reminder_email),
-    archive_email: checkbox(b.archive_email),
-    // Like a checkbox: a form without the field leaves the choice alone
-    ai_provider: str(b.ai_provider) ? z.enum(AI_PROVIDERS).parse(str(b.ai_provider)) : undefined,
-    backup_email: checkbox(b.backup_email),
-  };
+  const { large_amount, ...v } = readSent(b, SETTING_FIELDS);
+  return { ...v, large_amount_cents: large_amount, reminder_email: checkbox(b.reminder_email), archive_email: checkbox(b.archive_email), backup_email: checkbox(b.backup_email) };
 }
 
 /**
@@ -115,11 +106,13 @@ export function settingsFromForm(b: Form): Partial<Settings> {
  * names are kept. Only the fields that changed are written (a field left undefined is not touched; an array changes
  * when its contents do), in one batch with an audit entry that lists just those fields; nothing changed, nothing is
  * written. Written only if those fields are still as they were read: one saved meanwhile (another tab) is refused
- * (409) with nothing written. The formation date and the reminder days decide the 提醒事項 and their 警示, so a change
- * brings them in line as of today. Returns the fields that changed.
+ * (409) with nothing written, and so is a page that showed other settings than there are now (`decidedOn`). The
+ * formation date and the reminder days decide the 提醒事項 and their 警示, so a change brings them in line as of today.
+ * Returns the fields that changed.
  */
-export async function saveSettings(db: D1Database, patch: Partial<Settings>, { today, actor = "user" }: { today: string; actor?: Actor }): Promise<(keyof Settings)[]> {
-  if (patch.formation_date && patch.formation_date > today) throw new LedgerError("成立日不能是未來");
+export async function saveSettings(db: D1Database, patch: Partial<Settings>, { today, actor = "user", decidedOn }: { today: string; actor?: Actor; decidedOn?: DecidedOn }): Promise<(keyof Settings)[]> {
+  const problem = SETTING_FIELDS.formation_date.problem(patch.formation_date ?? "", today);
+  if (problem) throw problem;
   const clean = patch.owner_names ? { ...patch, owner_names: patch.owner_names.slice(0, MAX_OWNER_NAMES) } : patch;
   const stored = await storedSettings(db);
   const before = settingsOf(stored);
@@ -141,7 +134,7 @@ export async function saveSettings(db: D1Database, patch: Partial<Settings>, { t
         .bind(k, JSON.stringify(clean[k]), now),
     ),
   ];
-  await commitChange(db, { entity: "settings", statements, changed: (results) => (results[statements.length - 1]?.meta.changes ?? 0) > 0 }, { refuseMeanwhile: true });
+  await commitChange(db, { entity: "settings", statements, changed: (results) => (results[statements.length - 1]?.meta.changes ?? 0) > 0, now: { ...before } }, { refuseMeanwhile: true, decidedOn });
   await checkDeadlines(db, today);
   return changed;
 }

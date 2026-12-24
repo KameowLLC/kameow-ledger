@@ -9,6 +9,7 @@ import { addDays, bizDate, csvCell, fmtDollars, fmtMoney, monthEnd, normalizeDay
 import { conditionHolds } from "../src/alerts";
 import { checkClose } from "../src/ledger/periods";
 import { startSync } from "../src/sync-workflow";
+import { envWith, mercuryWebhook, noSignIn, sandbox, signIn, staging } from "./env";
 import { bankReports, categorise, count, db, fakeWorkflow, freshDb, get, html, jobRun, lock, one, post, scripted, sendMessage, src, syncRequest } from "./helpers";
 
 beforeEach(freshDb);
@@ -17,7 +18,7 @@ beforeEach(freshDb);
 describe("登入", () => {
   it("沒有設定 Access、沒有憑證、憑證亂填都回 403", async () => {
     expect((await get("/", { auth: true })).status).toBe(403);
-    const configured = { ...env, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud" };
+    const configured = envWith(signIn);
     expect((await get("/transactions", { auth: true, env: configured })).status).toBe(403);
     const bad = await app.request("http://localhost/", { headers: { "Cf-Access-Jwt-Assertion": "not.a.jwt" } }, configured);
     expect(bad.status).toBe(403);
@@ -26,7 +27,7 @@ describe("登入", () => {
   it("驗證失敗時講清楚原因：AUD 不符、網域不符、過期；全部正確才放行", async () => {
     const { publicKey, privateKey } = await generateKeyPair("RS256");
     const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256" }] });
-    const E = { ...env, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud-right" };
+    const E = envWith(signIn, { ACCESS_AUD: "aud-right" });
     const sign = (aud: string, iss = "https://team.cloudflareaccess.com", exp = "1h") =>
       new SignJWT({ email: "me@example.com" }).setProtectedHeader({ alg: "RS256", kid: "k1" }).setAudience(aud).setIssuer(iss).setIssuedAt().setExpirationTime(exp).sign(privateKey);
     const check = async (token: string) => verifyAccess(new Request("https://x/", { headers: { "Cf-Access-Jwt-Assertion": token } }), E, keys);
@@ -44,7 +45,7 @@ describe("登入", () => {
   });
 
   it("DEV_NO_AUTH 只在 localhost 有效", async () => {
-    expect((await app.request("https://ledger.example.com/", {}, { ...env, DEV_NO_AUTH: "1" })).status).toBe(403);
+    expect((await app.request("https://ledger.example.com/", {}, envWith(noSignIn))).status).toBe(403);
     expect((await get("/")).status).toBe(200);
   });
 
@@ -57,7 +58,7 @@ describe("登入", () => {
     const routes = app.routes.filter((r) => r.method !== "ALL").map((r) => ({ method: r.method, path: r.path, url: `http://localhost${r.path.replace(/:\w+/g, "x")}` }));
     // A list that lost its routes would make the loops below pass without testing anything.
     expect(routes.length).toBeGreaterThanOrEqual(60);
-    const configured = { ...env, ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com", ACCESS_AUD: "aud" };
+    const configured = envWith(signIn);
     const open: string[] = [];
     for (const r of routes) {
       const res = await app.request(r.url, { method: r.method, headers: { Origin: "http://localhost" } }, configured);
@@ -65,7 +66,7 @@ describe("登入", () => {
     }
     expect(open).toEqual(["POST /webhooks/mercury", "POST /webhooks/stripe/:account"]);
     for (const r of routes.filter((x) => x.method !== "GET" && !x.path.startsWith("/webhooks/"))) {
-      const res = await app.request(r.url, { method: r.method, headers: { Origin: "https://evil.example" } }, { ...env, DEV_NO_AUTH: "1" });
+      const res = await app.request(r.url, { method: r.method, headers: { Origin: "https://evil.example" } }, envWith(noSignIn));
       expect(`${r.method} ${r.path} ${res.status} ${await res.text()}`).toBe(`${r.method} ${r.path} 403 403：來源不符`);
     }
   });
@@ -159,8 +160,20 @@ describe("頁面", () => {
     // 待確認頁：按鈕在確認旁邊，視窗成功時換掉這張卡片
     expect(page).toContain(`data-open="ai-${a.id}"`);
     expect(page).toContain(`hx-target="#r-${a.id}"`);
-    // 交易頁的「待確認」標籤連到待確認頁的那張卡片
-    expect(await (await get("/transactions")).text()).toContain(`href="/review#r-${a.id}"`);
+  });
+
+  it("a 交易's 待確認 chip leads to its card, first on the page: past the 100 the page shows, it would not be there", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 101; i++) ids.push((await upsertSourceTxn(db(), src({ date: "2026-03-01", source_ts: `2026-03-01T18:00:${String(i % 60).padStart(2, "0")}Z` }))).id);
+    const cards = async (path: string) => [...(await html(path)).matchAll(/id="r-([^"]+)"/g)].map((m) => m[1]);
+    const shown = await cards("/review");
+    expect(shown).toHaveLength(100);
+    const [missing] = ids.filter((id) => !shown.includes(id));
+    const chip = (await html(`/transactions?page=3`)).match(new RegExp(`href="(/review[^"]*${missing})"`))?.[1];
+    expect(chip).toBeDefined();
+    const after = await cards(chip!.replaceAll("&amp;", "&"));
+    expect(after).toHaveLength(100);
+    expect(after[0]).toBe(missing);
   });
 
   it("交易明細列出銀行資料：AI 會看的欄位標出來，另外有時間、狀態、Mercury 連結和相關交易", async () => {
@@ -211,7 +224,7 @@ describe("頁面", () => {
     const page = await (await get("/rules")).text();
     expect(page).toContain(`data-open="dlg-rule-${rule.id}"`);
     expect(page).toContain('value="GITHUB"'); // 編輯視窗帶入目前的值
-    expect(page).toContain(`hx-post="/rules/${rule.id}/delete"`);
+    expect(page).toContain(`formaction="/rules/${rule.id}/delete"`);
 
     const confirmed = await upsertSourceTxn(db(), src({ payee_raw: "Slack" }));
     await updateTxnByUser(db(), confirmed.id, { category_code: "6200" });
@@ -253,7 +266,7 @@ describe("頁面", () => {
     const rule = (await db().prepare("SELECT id FROM rules").first<{ id: string }>())!;
     const page = await (await get("/rules")).text();
     expect(page).toContain('<strong>對象等於「GITHUB」</strong><span class="muted">，且 </span><strong>方向是流出</strong><span class="muted">，且 </span><strong>金額不超過 $50.00</strong>');
-    expect(page).toContain('hx-confirm="確定刪除「對象等於「GITHUB」，且 方向是流出，且 金額不超過 $50.00」這條規則？已經分好的交易不會變。"');
+    expect(page).toContain('data-confirm="確定刪除「對象等於「GITHUB」，且 方向是流出，且 金額不超過 $50.00」這條規則？已經分好的交易不會變。"');
     await post(`/rules/${rule.id}`, { ...form, amount_min: "10", amount_max: "60" });
     const [edit] = await auditHistory(db(), "rule", rule.id);
     expect(changeLines(edit)).toEqual(["金額下限：（空） → $10.00", "金額上限：$50.00 → $60.00"]);
@@ -288,20 +301,20 @@ describe("頁面", () => {
     // 操作：新增、停用、刪除規則；改設定；按立刻同步；解除警示
     await post("/rules", { payee_type: "contains", payee_value: "github", category_code: "6200", priority: "100" });
     const rule = (await db().prepare("SELECT id FROM rules").first<{ id: string }>())!;
-    await post(`/rules/${rule.id}/toggle`, {});
+    await post(`/rules/${rule.id}/active`, { active: "0" });
     await post(`/rules/${rule.id}/delete`, {});
     await post("/settings", { theme: "dark", company_name: "Example LLC", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "", reminder_days: "30", email_mode: "attention", large_amount: "2000", owner_names: "" });
     await post("/settings", { theme: "dark", company_name: "Example LLC", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "", reminder_days: "30", email_mode: "attention", large_amount: "2000", owner_names: "" }); // 沒變就不記
     await syncRequest("old", "2026-01-01T00:00:00Z", "done");
-    const SYNC = { create: async () => ({}) }; // 不真的開背景工作
-    await post("/sync", {}, { env: { ...env, SYNC } });
-    await post("/sync", {}, { env: { ...env, SYNC } }); // 已經在跑，不重複記
+    const E = envWith({ SYNC: fakeWorkflow<{ id: string }>().binding }); // starts no background sync
+    await post("/sync", {}, { env: E });
+    await post("/sync", {}, { env: E }); // 已經在跑，不重複記
     await db().prepare("INSERT INTO alerts (id, kind, severity, message, created_at) VALUES ('al1', 'x', 'warning', '測試警示', '2026-01-01')").run();
     await post("/alerts/al1/resolve", {});
     const actions = (await db().prepare("SELECT entity || ':' || action AS k FROM audit_log ORDER BY at").all<{ k: string }>()).results.map((r) => r.k);
     expect(actions).toEqual(["rule:create", "rule:deactivate", "rule:delete", "settings:update", "system:sync", "alert:resolve"]);
     const [settings] = await auditHistory(db(), "settings", "settings");
-    expect(changeLines(settings)).toEqual(["公司名稱：（空） → Example LLC", "外觀：system → dark", "大額門檻：$5,000.00 → $2,000.00"]);
+    expect(changeLines(settings)).toEqual(["公司名稱：（空） → Example LLC", "外觀：跟著系統 → 深色", "大額門檻：$5,000.00 → $2,000.00"]);
 
     await db().prepare("INSERT INTO webhook_events (id, event_type, resource_id, outcome, received_at) VALUES ('w1', 'verify', NULL, '200 驗證請求', ?)").bind(new Date().toISOString()).run();
     await jobRun({ id: "r1", job: "mercury_sync", status: "ok", started: new Date().toISOString(), finished: new Date().toISOString(), stats: { inserted: 3 } });
@@ -320,7 +333,7 @@ describe("頁面", () => {
     // 側邊欄在設定下面
     expect(all).toMatch(/href="\/settings".*href="\/activity"/s);
     // 總覽的 webhook 狀態不把驗證請求算成事件
-    const dash = await (await get("/", { env: { ...env, MERCURY_WEBHOOK_SECRET: "s" } })).text();
+    const dash = await (await get("/", { env: envWith(mercuryWebhook) })).text();
     expect(dash).toContain("已啟用，最近 7 天沒有事件");
   });
 
@@ -369,8 +382,9 @@ describe("頁面", () => {
       expect(detail, line).toContain(line);
       expect(ops, line).toContain(line);
     }
-    expect(detail).not.toContain("&quot;category_code&quot;");
-    expect(detail).not.toContain('{"category_code"');
+    const history = detail.slice(detail.indexOf("<h2>修改紀錄</h2>"));
+    expect(history).not.toContain("&quot;category_code&quot;");
+    expect(history).not.toContain('{"category_code"');
   });
 
   it("htmx 送出的表單被轉址時，改成 HX-Redirect", async () => {
@@ -395,7 +409,9 @@ describe("頁面", () => {
       await inst.waitForStatus("complete");
       const done = await (await get(`/sync/${id}`)).text();
       expect(done).toContain("Mercury 同步失敗：沒有設定 MERCURY_API_TOKEN");
-      expect(done).toContain("全部完成");
+      // The failure above it is not called 全部完成
+      expect(done).toContain("還有沒完成的部分，下次同步會再試。");
+      expect(done).not.toContain("全部完成");
       expect(done).not.toContain("hx-get"); // 跑完就不再輪詢
       expect(await count("sync_requests")).toBe(1);
       expect(await count("audit_log WHERE action = 'sync'")).toBe(1);
@@ -410,7 +426,7 @@ describe("頁面", () => {
 
   it("超過 30 分鐘沒有回報的背景同步顯示失敗（看進度不寫資料庫），可以重新開始；在跑的再按一次沿用同一個", async () => {
     const wf = fakeWorkflow<{ id: string }>();
-    const E = { ...env, SYNC: wf.binding };
+    const E = envWith({ SYNC: wf.binding });
     // A run that started 31 minutes ago and has not reported since.
     const { req: quiet } = await startSync(E, "user", Date.now() - 31 * 60_000);
     const stale = await (await get(`/sync/${quiet.id}`, { env: E })).text();
@@ -431,15 +447,21 @@ describe("頁面", () => {
   });
 
   it("設了 ENV_NAME 就在每一頁標出環境名稱，正式環境不顯示", async () => {
-    const staging = await (await get("/", { env: { ...env, ENV_NAME: "staging" } })).text();
-    expect(staging).toContain('class="env-tag"');
-    expect(staging).toContain("<title>[staging] ");
+    const page = await (await get("/", { env: envWith(staging) })).text();
+    expect(page).toContain('class="env-tag"');
+    expect(page).toContain("<title>[staging] ");
     expect(await (await get("/")).text()).not.toContain("env-tag");
+  });
+
+  it("the tag says the data is the Mercury sandbox's only where it is", async () => {
+    const tag = async (...variations: Parameters<typeof envWith>) => (await (await get("/", { env: envWith(...variations) })).text()).match(/<div class="env-tag"[^>]*>/)?.[0];
+    expect(await tag(staging, sandbox)).toContain("Mercury 沙盒");
+    expect(await tag(staging)).not.toContain("沙盒");
   });
 
   it("列表上改分類：回傳更新後的那一列，並標成已確認", async () => {
     const a = await upsertSourceTxn(db(), src());
-    const res = await post(`/transactions/${a.id}`, { category_code: "6200" }, { method: "PATCH" });
+    const res = await post(`/transactions/${a.id}/category`, { category_code: "6200" });
     expect(res.status).toBe(200);
     const htmlText = await res.text();
     expect(htmlText).toContain(`id="t-${a.id}"`);
@@ -452,7 +474,8 @@ describe("頁面", () => {
     const b = await upsertSourceTxn(db(), src());
     const res = await post(`/transactions/${a.id}/confirm`, { category_code: "6200", make_rule: "1" });
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe("");
+    // Its own card goes, and the other's with it
+    expect(await res.text()).toBe(`<div id="r-${b.id}" hx-swap-oob="delete"></div>`);
     expect(await count("rules WHERE payee_type = 'equals' AND payee_value = 'GITHUB' AND category_code = '6200'")).toBe(1);
     expect(await getTxn(db(), b.id)).toMatchObject({ category_code: "6200", review_status: "confirmed" });
     expect(await count("transactions WHERE review_status = 'needs_review'")).toBe(0);
@@ -462,7 +485,7 @@ describe("頁面", () => {
     const a = await upsertSourceTxn(db(), src());
     await updateTxnByUser(db(), a.id, { category_code: "6200" });
     await lock("2026-03");
-    const res = await post(`/transactions/${a.id}`, { category_code: "6210" }, { method: "PATCH" });
+    const res = await post(`/transactions/${a.id}/category`, { category_code: "6210" });
     expect(res.status).toBe(409);
     expect(await res.text()).toContain("調整");
     expect((await post(`/transactions/${a.id}/adjust`, { category_code: "6210", reason: "更正" })).status).toBe(303);
@@ -494,17 +517,14 @@ describe("頁面", () => {
   it("關帳頁：檢查沒過時列出原因，不關帳；檢查的網址回同一個答案", async () => {
     await upsertSourceTxn(db(), src({ date: "2026-02-10" }));
     const res = await post("/periods/2026-02/lock", {});
-    expect(res.status).toBe(200);
-    const page = await res.text();
-    expect(page).toContain("不能關帳");
+    expect(res.status).toBe(409);
+    const refusal = await res.text();
     expect(await count("period_locks")).toBe(0);
     const check = await (await get("/periods/2026-02/check")).json<{ ok: boolean; problems: string[] }>();
     expect(check.ok).toBe(false);
     // The full list, the month's own and the accounts', in the check and in the refusal alike
     expect(check.problems).toEqual(expect.arrayContaining(["還有 1 筆待確認的交易", "Checking 還沒有銀行餘額"]));
-    const at = page.indexOf("2026-02 不能關帳：");
-    const refusal = page.slice(at, page.indexOf("</ul>", at));
-    for (const p of check.problems) expect(refusal).toContain(`<li>${p}</li>`);
+    expect(refusal.split("\n")).toEqual(["2026-02 不能關帳：", ...check.problems.map((p) => `・${p}`)]);
   });
 
   it("關帳頁 lists, for every month not yet closed, what still stands in the way of closing it, or that it can be closed; the accounts' problems once, above the cards", async () => {
@@ -578,10 +598,11 @@ describe("頁面", () => {
 
     expect(await checkClose(db(), "2025-13", bizDate())).toMatchObject({ ok: false, problems: ["月份格式不對"] });
     const page = await html("/periods");
-    const at = page.indexOf("2025-13");
-    const row = page.slice(at, page.indexOf("</tr>", at));
-    expect(row).toContain("月份格式不對");
-    expect(row).not.toContain("可以關帳");
+    const at = page.indexOf('id="p-2025-13"');
+    expect(at).toBeGreaterThan(-1);
+    const card = page.slice(at, page.indexOf("</article>", at));
+    expect(card).toContain("月份格式不對");
+    expect(card).not.toContain("可以關帳");
   });
 
   it("關帳頁：解除關帳後，總覽馬上出現那個月還沒關帳的警示", async () => {

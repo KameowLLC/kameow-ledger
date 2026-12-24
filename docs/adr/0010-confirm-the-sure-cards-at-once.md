@@ -22,6 +22,9 @@ The owner decided (2026-12-12) to build it, with these limits:
   before it sends. Each is confirmed through `reviewTxn`, so each has the same checks and audit entry as its own 確認.
   A card that changed since the page was opened (another 分類, no longer 有把握, no longer waiting, a closed month, gone)
   is skipped, and the page says how many were.
+  *Note (2026-12-24):* the button sends the day, the amount and the payee each card showed too, and a card on which one
+  of them changed is skipped. One confirmed meanwhile, on its own or by a 規則, is not counted: there is nothing left to
+  look at.
 
 The AI still never confirms anything: the owner presses the button and confirms the dialog. Hard rule 3 holds.
 

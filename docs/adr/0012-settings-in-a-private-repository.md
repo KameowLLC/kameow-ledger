@@ -15,6 +15,14 @@ owner wants one copy of the code: nothing to keep in step by hand, and no second
 - **The settings hold only what differs.** `deploy/deploy.mjs` merges them over `wrangler.jsonc`, matching bindings by
   name, so a new binding, cron or compatibility date arrives with the version that needs it. A binding the code does not
   have, or an example value nobody replaced, stops the deployment before it changes anything.
+  *Note (2026-12-24):* `deploy.mjs` now also fills in what follows from these values, for production and staging alike:
+  `D1_DATABASE_ID` from `database_id`, `SITE_URL` from the custom domain in `routes`, the names of the Workflows from
+  the Worker's `name`, and the mail binding from `STATUS_EMAIL_FROM`. Written twice, two values can differ and nobody
+  notices: after a restore into a new database, the backup went on exporting the old one and reported success. A file
+  that still states `D1_DATABASE_ID` or `SITE_URL` is accepted while it agrees; when it does not, it stops the
+  deployment. So does a site that sends mail but has neither a custom domain nor `SITE_URL`, and a staging that has
+  production's database, bucket, name or Workflow, or whose `routes` take requests of production's (a route goes before
+  a custom domain, so `ledger.example.com/*` on staging would answer for the books), or whose `SITE_URL` leads to them.
 - **The settings file is a wrangler configuration of its own**, without an entry point. Other wrangler commands
   (`secret put`, `d1 time-travel`, `rollback`) work in the private repository, and a plain `wrangler deploy` there fails
   instead of publishing something.

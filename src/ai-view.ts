@@ -2,8 +2,8 @@
 // here, and amounts become US dollars here, at the edge; the callers keep cents. One function per AI use:
 //   - 分類 (src/classify/): `classifierItem`, and `categoryTable` in its system prompt
 //   - the AI 指令's tools (src/command/tools.ts): `commandTxn`, `commandTxnDetail`, `commandSubscription`,
-//     `commandReminder`, `commandDoneReminder`, `commandCoaEntry`, `commandRule`, `commandGlCode`, `commandRecurringCheck`,
-//     and `usd` for the amounts in its other tools; `categoryTable` in its system prompt
+//     `commandReminder`, `commandDoneReminder`, `commandCoaEntry`, `commandRule`, `commandRuleLists`,
+//     `commandRecurringCheck`, and `usd` for the amounts in its other tools; `categoryTable` in its system prompt
 //   - 偵測續約, the AI 指令's list_renewal_candidates (src/reminders-ai.ts): `payeeSummary`
 // Never in these shapes: account or routing numbers, addresses, Mercury's ids and links, attachment file names, raw bank
 // data. The only ids here are this system's own 交易, 提醒事項 and 規則 ids, so the AI can name what it read and propose
@@ -21,8 +21,8 @@ import type { Deadline, OpenDeadline } from "./deadlines";
 import type { Txn } from "./ledger/write";
 import { fmtDateTime, fmtDollars } from "./lib/util";
 import type { Charge, PayeeHistory, RecurringCheck, Subscription } from "./reports/subscriptions";
-import { describeConditions, onlyCondition, type Choice, type RuleChoices } from "./rule-conditions";
-import type { Rule } from "./rules";
+import { AI_CONDITIONS, describeConditions, onlyCondition, type RuleChoices } from "./rule-conditions";
+import type { ActiveRules, Rule } from "./rules";
 import { MERCURY_STATUS_LABEL, mercuryFacts, type MercuryFacts } from "./sync/mercury-facts";
 import { stripeFacts } from "./sync/stripe-facts";
 
@@ -250,15 +250,22 @@ export const commandRule = (r: Rule, choices: RuleChoices, cats: Map<string, Cat
   gl_mapping: onlyCondition(r) === "gl_code",
 });
 
-/** A GL code on the ledger as the 規則 page's GL code 對照 table shows it: how many 交易 carry it, the 會計科目 it maps to. */
-export const commandGlCode = (g: Choice, mapped: Rule | undefined, cats: Map<string, Category>) => ({
-  gl_code: g.value,
-  txns: g.n ?? 0,
-  mapped_to: mapped ? categoryName(mapped.category_code, cats) : null,
-});
-
-/** A Stripe 商品 on the ledger as list_rules gives it: its name and how many payments it is on, not its ID. */
-export const commandStripeProduct = (p: Choice) => ({ name: p.name, txns: p.n ?? 0 });
+/**
+ * What list_rules gives beside the 規則: for each condition whose values the AI is told (`ai.list` in
+ * src/rule-conditions.ts), the ones on the ledger, by name and never by ID, and how many 交易 each is on; a GL code also
+ * with the 會計科目 it maps to, as the 規則 page's GL code 對照 table shows it.
+ */
+export const commandRuleLists = (choices: RuleChoices, active: ActiveRules, cats: Map<string, Category>) => {
+  const mapped = (gl: string) => {
+    const rule = active.glMapping(gl);
+    return { mapped_to: rule ? categoryName(rule.category_code, cats) : null };
+  };
+  return Object.fromEntries(
+    AI_CONDITIONS.lists.map(({ condition, name, item }) => [
+      name, choices[condition].map((c) => ({ [item]: c.name, txns: c.n ?? 0, ...(condition === "gl_code" ? mapped(c.value) : {}) })),
+    ]),
+  );
+};
 
 /**
  * A 會計科目 as list_categories gives it: the fields its edit form has, the inactive ones included, so a 修改會計科目

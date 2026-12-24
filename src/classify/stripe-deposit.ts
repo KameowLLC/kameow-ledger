@@ -2,12 +2,14 @@
 // it can be the other side of, the window and the day it is measured from, and which deposits the 分類 engine files.
 // A Mercury deposit from Stripe whose amount is a Stripe payout not yet paired, arriving within 5 days of the day Stripe
 // said the payout would reach the bank, is filed 8000 by 固定對應 ahead of 規則, and pairTransfers
-// (src/ledger/reconcile.ts) pairs the two by the same window and day (nearPayout). With a Stripe account in the ledger,
-// a deposit from Stripe that matches no payout gets no 規則: an old 「Stripe → income」 規則 must not count a payout as
-// income a second time. What happens once payouts are recorded is src/sync/stripe-deposits.ts (stripeTxnsRecorded).
+// (src/ledger/reconcile.ts) pairs the two by the same window and day (nearPayout). That holds for a payout on its way
+// when its Stripe account was taken out of the settings, too: its income is in the books already. With a Stripe account
+// in use, a deposit from Stripe that matches no payout gets no 規則: an old 「Stripe → income」 規則 must not count a payout
+// as income a second time. What happens once payouts are recorded is src/sync/stripe-deposits.ts (stripeTxnsRecorded).
 import { INTERNAL_TRANSFER } from "../category-roles";
 import { isAi, isAiSql } from "../ledger/provenance";
-import { effectiveCategorySql, type Txn } from "../ledger/write";
+import { countedNow } from "../ledger/readings";
+import type { Txn } from "../ledger/write";
 import { addDays, bizDate } from "../lib/util";
 import { mercuryFacts, mercurySql } from "../sync/mercury-facts";
 import { stripeFacts } from "../sync/stripe-facts";
@@ -39,8 +41,8 @@ export const awaitsFiling = (t: Pick<Txn, "classified_by" | "review_status">) =>
 /** SQL condition: awaitsFiling, on the transactions row `t` */
 export const awaitsFilingSql = (t: string) => `${t}.review_status != 'confirmed' AND (${t}.classified_by IS NULL OR ${isAiSql(`${t}.classified_by`)})`;
 
-/** At least one Stripe account is in the ledger (STRIPE_ACCOUNTS was set and synced). */
-export async function stripeConnected(db: D1Database): Promise<boolean> {
+/** At least one Stripe account is in use (STRIPE_ACCOUNTS is set and was synced). */
+async function stripeConnected(db: D1Database): Promise<boolean> {
   return !!(await db.prepare("SELECT 1 AS x FROM money_accounts WHERE source = 'stripe' AND active = 1 LIMIT 1").first("x"));
 }
 
@@ -57,19 +59,18 @@ export const nearPayout = (depositDay: string, arrives: string) =>
   arrives >= addDays(depositDay, -PAYOUT_ARRIVAL_DAYS) && arrives <= addDays(depositDay, PAYOUT_ARRIVAL_DAYS);
 
 /**
- * The Stripe payouts a deposit can be the Mercury side of: 已入帳, whose effective 分類 is 8000, not yet paired, of the
- * same amount (the payout's is negative), and nearPayout the deposit's own date (the bank's, kept in source_date when it
- * was recorded late). Their ledger ids, oldest first.
+ * The Stripe payouts a deposit can be the Mercury side of: those that count as 8000 now, paired with this deposit
+ * (`id`) or not yet, of the same amount (the payout's is negative), and nearPayout the deposit's own date (the bank's,
+ * kept in source_date when it was recorded late). Their ledger ids, oldest first.
  */
-export async function payoutsForDeposit(db: D1Database, t: Pick<Txn, "amount_cents" | "txn_date" | "source_date">): Promise<string[]> {
+export async function payoutsForDeposit(db: D1Database, t: Pick<Txn, "amount_cents" | "txn_date" | "source_date"> & { id?: string }): Promise<string[]> {
   const { results } = await db
     .prepare(
-      `SELECT t.id, t.source, t.raw_json FROM transactions t
-       WHERE t.source = 'stripe' AND t.status = 'posted' AND t.amount_cents = ? AND ${effectiveCategorySql("t")} = '${INTERNAL_TRANSFER}'
-         AND t.linked_txn_id IS NULL AND t.adjusts_txn_id IS NULL
+      `SELECT t.id, t.source, t.raw_json FROM ${countedNow("t")}
+       WHERE t.source = 'stripe' AND t.amount_cents = ? AND t.category_code = '${INTERNAL_TRANSFER}' AND (t.linked_txn_id IS NULL OR t.linked_txn_id = ?)
        ORDER BY t.txn_date, t.id`,
     )
-    .bind(-t.amount_cents)
+    .bind(-t.amount_cents, t.id ?? null)
     .all<Pick<Txn, "id" | "source" | "raw_json">>();
   const day = t.source_date ?? t.txn_date;
   return results
@@ -81,11 +82,12 @@ export async function payoutsForDeposit(db: D1Database, t: Pick<Txn, "amount_cen
 }
 
 /**
- * What the 分類 engine does with a 交易 as the Mercury side of a payout: null when it is not a deposit from Stripe or no
- * Stripe account is in the ledger (the engine goes on to 規則); "payout" when a payout matches it (filed 8000 by
- * 固定對應); "none" when none does (no 規則 files it).
+ * What the 分類 engine does with a 交易 as the Mercury side of a payout: "payout" when it is a deposit from Stripe and a
+ * payout matches it (filed 8000 by 固定對應); "none" when none does and a Stripe account is in use (no 規則 files it);
+ * null for any other 交易 (the engine goes on to 規則).
  */
 export async function stripeDepositSide(db: D1Database, t: Txn): Promise<"payout" | "none" | null> {
-  if (!isStripeDeposit(t) || !(await stripeConnected(db))) return null;
-  return (await payoutsForDeposit(db, t)).length ? "payout" : "none";
+  if (!isStripeDeposit(t)) return null;
+  if ((await payoutsForDeposit(db, t)).length) return "payout";
+  return (await stripeConnected(db)) ? "none" : null;
 }

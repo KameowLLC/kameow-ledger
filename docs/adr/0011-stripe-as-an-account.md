@@ -45,7 +45,7 @@ Stripe's. A payment with several products stays one 交易: it is not split by l
 
 ### 5. Dates in Wyoming time
 
-A Stripe 交易 is dated by the balance transaction's `created`, in Wyoming time (`BUSINESS_TZ`), as a Mercury 交易 is.
+A Stripe 交易 is dated by the balance transaction's `created`, in Wyoming time (`bizDate`), as a Mercury 交易 is.
 (Chosen by Claude, confirmed by the owner 2026-12-21.)
 
 ### 6. The balance compared is available + pending
@@ -103,6 +103,10 @@ The ±5 days run from the payout's `arrival_date` (not its `created` day) to the
 `pairTransfers` measures a payout the same way, so a deposit filed 8000 against a payout is paired with it; the
 payout's 分類 read is the effective one (after any 調整). A payout recorded by the webhook files a waiting deposit as
 the sync does. One module, `src/classify/stripe-deposit.ts`, holds the rule.
+
+A deposit that matches a payout is 8000 also after its Stripe account was taken out of the settings (added 2026-12-25):
+the last payout is often still on its way then, and its income is in the books. Only a deposit that matches none goes to
+the 規則 again once no Stripe account is in use.
 
 ### 13. Deposits already filed as income
 

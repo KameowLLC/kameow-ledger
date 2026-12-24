@@ -1,11 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { d1, stripeAccount, stripePayment } from "./d1";
+import { saveSettings } from "./settings";
 
 test("a change made through a form reads in Chinese in 紀錄", async ({ page }) => {
   await page.goto("/settings");
   const days = page.getByLabel("到期前幾天開始提醒", { exact: true });
   await days.fill("45");
-  await page.getByRole("button", { name: "儲存", exact: true }).click();
+  await saveSettings(page);
   await expect(days).toHaveValue("45");
 
   await page.goto("/activity?tab=ops");

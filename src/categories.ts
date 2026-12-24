@@ -3,8 +3,8 @@
 // checks; a 提案's card asks them first (`newCategoryProblem`, `categoryEditProblem`).
 import { describeRule, ruleChoices } from "./rule-conditions";
 import { activeRulesUsing } from "./rules";
-import { LedgerError } from "./lib/errors";
-import { optional, str, type Form } from "./lib/form";
+import { LedgerError, allOf } from "./lib/errors";
+import { choiceField, numberField, readForm, readParts, str, textField, type Form } from "./lib/form";
 import { asReadChange, auditEntry, commitChange, newRows, type Actor, type CommitWith } from "./lib/audit";
 import { MARKET_VALUE_CHANGE, OWNER_5472, REFUNDS, UNCATEGORIZED } from "./category-roles";
 import { SYSTEM_ASSIGNED } from "./classify/fixed";
@@ -75,33 +75,45 @@ export interface CategoryEdit {
   sort_order: number;
 }
 
-/** 會計科目表單（新增和修改共用的欄位）。 */
+/** A 會計科目's fields besides its checkboxes, by name: the page's forms, `updateCategory`, `createCategory` and the AI's 提案 take them from here. */
+export const COA_FIELDS = {
+  name: textField("名稱", 50, { required: true }),
+  description: textField("說明", 500, { required: true }),
+  irs_ref: textField("IRS 對應", 100),
+  sort_order: numberField("排序", { min: 0, max: 9999, empty: NEW_SORT_ORDER }),
+};
+const NEW_KIND = choiceField("類型", Object.keys(NEW_KINDS) as NewKind[]);
+
+/** Why a new 會計科目 cannot have 代碼 `code` and 類型 `kind`, or null: the 類型 says how its 代碼 starts. */
+function codeProblem(code: string, kind: string): LedgerError | null {
+  if (!NEW_KIND.has(kind)) return NEW_KIND.problem(kind);
+  const k = NEW_KINDS[kind];
+  return k.pattern.test(code) ? null : new LedgerError(`${k.label}的代碼要是 4 位數、${k.hint}`);
+}
+
+/** The fields every 會計科目 form has, new or edited. Throws LedgerError on a value one cannot take. */
 export function categoryFromForm(b: Form): CategoryEdit {
-  return {
-    name: str(b.name), description: str(b.description), irs_ref: optional(b.irs_ref),
-    always_review: !!b.always_review, active: !!b.active, sort_order: Number(str(b.sort_order) || "0"),
-  };
+  const v = readForm(b, COA_FIELDS);
+  return { ...v, irs_ref: v.irs_ref || null, always_review: !!b.always_review, active: !!b.active };
 }
 
-/** 新增會計科目的表單：代碼、類型和其他欄位。新增的科目一律啟用。 */
-export function newCategoryFromForm(b: Form): { code: string; kind: keyof typeof NEW_KINDS; edit: CategoryEdit } {
-  const kind = str(b.kind);
-  if (!(kind in NEW_KINDS)) throw new LedgerError("類型不對");
-  return { code: str(b.code), kind: kind as keyof typeof NEW_KINDS, edit: { ...categoryFromForm(b), active: true } };
+/** The form of a new 會計科目: its 代碼 and 類型 too. A new one is always active. */
+export function newCategoryFromForm(b: Form): { code: string; kind: NewKind; edit: CategoryEdit } {
+  const code = str(b.code);
+  const [kind, edit] = readParts(
+    () => {
+      const problem = codeProblem(code, str(b.kind));
+      if (problem) throw problem;
+      return str(b.kind) as NewKind;
+    },
+    () => categoryFromForm(b),
+  );
+  return { code, kind, edit: { ...edit, active: true } };
 }
 
-/** The longest name, 說明 and IRS 對應 a 會計科目 takes, and its highest 排序: the page's form, `updateCategory` and the AI's 提案 check these. */
-export const COA_LIMITS = { name: 50, description: 500, irs_ref: 100, sort_order: 9999 } as const;
-
-/** Why these fields cannot be saved, or null: what the 會計科目 page's form asks of each. */
-function textProblem(e: CategoryEdit): LedgerError | null {
-  const max = COA_LIMITS;
-  if (!e.name.trim() || e.name.length > max.name) return new LedgerError(`名稱要填，最多 ${max.name} 字`);
-  if (!e.description.trim() || e.description.length > max.description) return new LedgerError(`說明要填，最多 ${max.description} 字（AI 會照說明分類）`);
-  if ((e.irs_ref ?? "").length > max.irs_ref) return new LedgerError(`IRS 對應最多 ${max.irs_ref} 字`);
-  if (!Number.isInteger(e.sort_order) || e.sort_order < 0 || e.sort_order > max.sort_order) return new LedgerError(`排序要是 0 到 ${max.sort_order} 的整數`);
-  return null;
-}
+/** Why these fields cannot be saved, or null: what `COA_FIELDS` says of each. */
+const fieldProblem = (e: CategoryEdit): LedgerError | null =>
+  allOf([COA_FIELDS.name.problem(e.name), COA_FIELDS.description.problem(e.description), COA_FIELDS.irs_ref.problem(e.irs_ref), COA_FIELDS.sort_order.problem(e.sort_order)]);
 
 /** The fields of a 會計科目 as its edit form starts. */
 export const editOf = (c: Category): CategoryEdit => ({
@@ -131,8 +143,8 @@ export function categoryChanges(before: Category, e: CategoryEdit): Partial<Cate
  * card shows the same, so the two cannot disagree.
  */
 export async function categoryEditProblem(db: D1Database, before: Category, e: CategoryEdit): Promise<LedgerError | null> {
-  const text = textProblem(e);
-  if (text) return text;
+  const wrong = fieldProblem(e);
+  if (wrong) return wrong;
   if (!e.active && before.active) {
     const blocker = deactivationBlocker(before);
     if (blocker) return blocker;
@@ -151,30 +163,23 @@ export const getCategory = (db: D1Database, code: string): Promise<Category | nu
 
 /**
  * Saves the fields of a 會計科目; false when they are as they were, and nothing is written (refused, with statements of
- * the caller's: `commitChange`). Written only if the 會計科目 is still as it was read: one edited meanwhile (another
- * tab, a 提案) is refused (409) with nothing written.
+ * the caller's: `commitChange`). Written only if the 會計科目 is still as it was read, and as the owner saw it
+ * (`decidedOn`): one edited meanwhile (another tab, a 提案) is refused (409) with nothing written.
  */
 export async function updateCategory(db: D1Database, code: string, e: CategoryEdit, actor: Actor = "user", opts: CommitWith = {}): Promise<boolean> {
   const before = await getCategory(db, code);
   if (!before) throw new LedgerError("找不到這個分類", 404);
   const problem = await categoryEditProblem(db, before, e);
   if (problem) throw problem;
-  const g = asReadChange(db, { entity: "category", id: code, read: before, holds: EDITED, next: row(e), audit: { actor, action: "update" } });
+  const g = asReadChange(db, { entity: "category", id: code, read: before, shows: { ...editOf(before) }, holds: EDITED, next: row(e), audit: { actor, action: "update" } });
   return (await commitChange(db, g, { ...opts, refuseMeanwhile: true })) === "changed";
 }
 
 /** Why 會計科目 `code` of `kind` cannot be created with `e` now, or null: the checks `createCategory` runs. */
-export async function newCategoryProblem(db: D1Database, code: string, kind: string, e: CategoryEdit): Promise<LedgerError | null> {
-  if (!Object.hasOwn(NEW_KINDS, kind)) return new LedgerError("類型不對");
-  const k = NEW_KINDS[kind as keyof typeof NEW_KINDS];
-  if (!k.pattern.test(code)) return new LedgerError(`${k.label}的代碼要是 4 位數、${k.hint}`);
-  const text = textProblem(e);
-  if (text) return text;
-  if (await getCategory(db, code)) return new LedgerError(`代碼 ${code} 已經有了`, 409);
-  return null;
-}
+export const newCategoryProblem = async (db: D1Database, code: string, kind: string, e: CategoryEdit): Promise<LedgerError | null> =>
+  allOf([codeProblem(code, kind), fieldProblem(e), (await getCategory(db, code)) ? new LedgerError(`代碼 ${code} 已經有了`, 409) : null]);
 
-export async function createCategory(db: D1Database, code: string, kind: keyof typeof NEW_KINDS, e: CategoryEdit, actor: Actor = "user", opts: CommitWith = {}): Promise<void> {
+export async function createCategory(db: D1Database, code: string, kind: NewKind, e: CategoryEdit, actor: Actor = "user", opts: CommitWith = {}): Promise<void> {
   const problem = await newCategoryProblem(db, code, kind, e);
   if (problem) throw problem;
   const r = row({ ...e, active: true });

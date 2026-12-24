@@ -6,6 +6,7 @@ import { correctCategory, upsertSourceTxn } from "../src/ledger/write";
 import { deadlineView, loadDeadlinesPage } from "../src/pages/deadlines";
 import { loadOverview } from "../src/pages/overview";
 import { loadTxnDetail } from "../src/pages/txn-detail";
+import { STRIPE, envWith, mercuryWebhook } from "./env";
 import { bankReports, categorise, db, freshDb, html, lock, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -39,9 +40,15 @@ describe("總覽", () => {
     await upsertSourceTxn(db(), src({ date: "2026-02-10", amount_cents: 5000 }));
     const now = Date.parse("2026-03-20T12:00:00Z");
     await db().prepare("INSERT INTO webhook_events (id, received_at, event_type, outcome) VALUES ('e1', '2026-03-19T00:00:00Z', 'transaction.created', 'ok'), ('e2', '2026-03-01T00:00:00Z', 'transaction.created', 'ok'), ('v', '2026-03-20T00:00:00Z', 'verify', 'ok')").run();
-    const o = await loadOverview(env, TODAY, { webhookEnabled: true, now });
+    const o = await loadOverview(envWith(mercuryWebhook), TODAY, now);
     expect([o.netMarginPct, o.expenseRatioPct, o.runwayMonths]).toEqual([null, null, null]);
     expect(o.webhook).toEqual({ events: 1, lastAt: "2026-03-19T00:00:00Z" });
+  });
+
+  it("即時同步 is on when Mercury or a Stripe account has its signing secret", async () => {
+    const stripe = (webhookSecret?: string) => envWith({ STRIPE_ACCOUNTS: JSON.stringify([STRIPE, { name: "Example Shop", key: "rk_test_shop", webhookSecret }]) });
+    expect((await loadOverview(stripe(), TODAY)).webhook).toBeNull();
+    expect((await loadOverview(stripe("whsec_example"), TODAY)).webhook).toEqual({ events: 0, lastAt: null });
   });
 
   it("要處理的事 lists the months the close board says can be closed", async () => {

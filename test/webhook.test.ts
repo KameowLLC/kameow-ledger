@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { memoryMercury, type MercurySource, type MercuryTxn } from "../src/sync/mercury-source";
 import { pruneWebhookEvents, signWebhook, MAX_UNPROCESSED_PER_DAY } from "../src/webhook-delivery";
+import { envWith, mercuryWebhook } from "./env";
 import { count, db, freshDb, html, one, withMercury } from "./helpers";
 
-const SECRET = "whsec_test_secret";
+const SECRET = mercuryWebhook.MERCURY_WEBHOOK_SECRET;
 // No MERCURY_API_TOKEN: the site asks the Mercury each test gives it, never the API
-const E = { ...env, MERCURY_WEBHOOK_SECRET: SECRET };
+const E = envWith(mercuryWebhook);
 const WEBHOOK_URL = "https://ledger.example.com/webhooks/mercury";
 
 beforeEach(async () => {
@@ -53,7 +54,7 @@ describe("簽章", () => {
 
   it("沒設定密鑰時回 200 讓 Mercury 的驗證通過，但不處理也不查 Mercury", async () => {
     const m = mercury(mtx("t1"));
-    const r = await deliver(m, event("e1", "t1"), { signature: null, env: { ...E, MERCURY_WEBHOOK_SECRET: undefined } });
+    const r = await deliver(m, event("e1", "t1"), { signature: null, env });
     expect(r.status).toBe(200);
     expect(m.reads).toHaveLength(0);
     // 只記一筆「還沒設密鑰」給紀錄頁看，不算真正的事件
@@ -124,6 +125,16 @@ describe("處理事件（經過 POST /webhooks/mercury）", () => {
     // 簽章對但不是事件（Mercury 的驗證或測試請求）：回 200、不記錄
     expect(await deliver(mercury(), "not json")).toMatchObject({ status: 200 });
     expect(await deliver(mercury(), "{}")).toMatchObject({ status: 200 });
+  });
+
+  it("紀錄 says in words what became of each event: one a closed month kept out does not read as written", async () => {
+    await deliver(mercury(mtx("t1")), event("e1", "t1"));
+    await db().prepare("INSERT INTO period_locks (period, locked_at) VALUES ('2026-03', '2026-04-01T00:00:00Z')").run();
+    expect(await deliver(mercury(mtx("t1", { amount: -59 })), event("e2", "t1", "transaction", "update"))).toEqual({ status: 200, message: "blocked" });
+    const page = await html("/activity?tab=webhook");
+    expect(page).toContain('<span class="chip ok">已寫入</span>');
+    expect(page).toContain('<span class="chip warn">月份已關帳，沒寫入</span>');
+    expect(page).not.toContain("ingested");
   });
 
   it("事件紀錄只留 30 天", async () => {

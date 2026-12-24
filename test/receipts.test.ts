@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/app";
 import { upsertSourceTxn, updateTxnByUser } from "../src/ledger/write";
 import { addReceipts, deleteReceipt, deletedKey, MAX_RECEIPTS_PER_TXN, sameReceipt, tooManyReceipts } from "../src/receipts";
+import { envWith, noSignIn } from "./env";
 import { count, db, freshDb, get, lock, one, post, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -18,7 +19,7 @@ const storedReceipts = async () => (await env.BUCKET.list({ prefix: "receipts/" 
 function upload(txnId: string, files: File[]) {
   const fd = new FormData();
   for (const f of files) fd.append("file", f);
-  return app.request(`http://localhost/transactions/${txnId}/receipts`, { method: "POST", body: fd, headers: { Origin: "http://localhost" } }, { ...env, DEV_NO_AUTH: "1" });
+  return app.request(`http://localhost/transactions/${txnId}/receipts`, { method: "POST", body: fd, headers: { Origin: "http://localhost" } }, envWith(noSignIn));
 }
 
 describe("收據的規則", () => {

@@ -64,6 +64,51 @@ test("確認全部有把握的 confirms the cards marked 有把握 at once, on t
   await expect(page.getByRole("button", { name: /^確認全部有把握的/ })).toHaveCount(0);
 });
 
+test("a card left open says what changed since, and confirms nothing until the page shows it", async ({ page }) => {
+  aiSuggested("e2e-moved", "2025-07-10", "Example Moved Vendor", -700, "6060", 0.4);
+  await page.goto("/review?txn=e2e-moved");
+  const card = page.locator("#r-e2e-moved");
+  const confirm = card.getByRole("button", { name: "確認", exact: true });
+  // The bank changes the amount while the page is open
+  d1(
+    "UPDATE transactions SET amount_cents = -7000 WHERE id = 'e2e-moved';" +
+      "UPDATE money_accounts SET source_balance_cents = source_balance_cents - 6300 WHERE id = 'e2e-checking'",
+  );
+  await confirm.click();
+  await expect(card.getByRole("alert")).toHaveText("這筆交易剛剛有變動（金額：-$7.00 → -$70.00），沒有寫入，請重新整理再看一次");
+
+  await page.reload();
+  await expect(card).toContainText("$70.00");
+  await confirm.click();
+  await expect(card).toHaveCount(0);
+});
+
+test("a 規則 made on a card takes the payee's other cards along: those it confirms go too, a 大額 one stays with its new 分類", async ({ page }) => {
+  syncedFiled("e2e-along-1", "2025-06-01", -300, "6060", 0.5, { payee: "Example Along Vendor" });
+  syncedFiled("e2e-along-2", "2025-06-02", -300, "6060", 0.5, { payee: "Example Along Vendor" });
+  syncedFiled("e2e-along-large", "2025-06-03", -900000, "6060", 0.5, { payee: "Example Along Vendor" });
+  await page.goto("/review?txn=e2e-along-1");
+  const card = page.locator("#r-e2e-along-1");
+  await card.getByRole("combobox", { name: "分類", exact: true }).selectOption("6130");
+  await card.getByRole("checkbox", { name: "這個對象以後都這樣分", exact: true }).check();
+  await card.getByRole("button", { name: "確認", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator("#r-e2e-along-2")).toHaveCount(0);
+  const large = page.locator("#r-e2e-along-large");
+  await expect(large.getByRole("combobox", { name: "分類", exact: true })).toHaveValue("6130");
+  // Without loading the page again
+  await large.getByRole("button", { name: "確認", exact: true }).click();
+  await expect(large).toHaveCount(0);
+});
+
+test("the 待確認 chip in the 交易 list leads to that 交易's card, the first on the page", async ({ page }) => {
+  aiSuggested("e2e-chip-old", "2025-08-01", "Example Chip Vendor", -350, "6060", 0.95);
+  aiSuggested("e2e-chip-new", "2025-08-30", "Example Chip Other", -350, "6060", 0.2);
+  await page.goto("/transactions?q=Example+Chip+Vendor");
+  await page.locator("#t-e2e-chip-old").getByRole("link", { name: "待確認" }).click();
+  await expect(page.locator("div.card[id^='r-']").first()).toHaveAttribute("id", "r-e2e-chip-old");
+});
+
 test("a 交易's page names who filed its 分類 in words, not as the stored code", async ({ page }) => {
   aiSuggested("e2e-provenance", "2026-03-21", "Example Provenance Vendor", -1500, "6060", 0.9);
   await page.goto("/transactions/e2e-provenance");

@@ -90,6 +90,17 @@ export interface SourceAccount {
   createdAt: string;
   /** The balance Mercury reports now, signed as the ledger signs it: what is owed on the card is negative */
   balanceCents: number;
+  /** Closed: Mercury still lists it, and may still have its 交易 */
+  closed: boolean;
+}
+
+export interface AccountList {
+  accounts: SourceAccount[];
+  /**
+   * The kinds Mercury gave no list of: it answered 404 for the card or Treasury (which its documentation does not mention),
+   * or listed no bank account at all. There is none, or something is wrong: whoever knows of one can tell.
+   */
+  notListed: SourceAccount["type"][];
 }
 
 /**
@@ -134,12 +145,13 @@ export interface Page {
 }
 
 export interface MercurySource {
-  /** The accounts the ledger keeps, bank accounts first. Closed accounts and other people's (recipients) are left out. */
-  accounts(): Promise<SourceAccount[]>;
+  /** The accounts the ledger keeps, bank accounts first, closed ones too. Other people's (recipients) are left out. */
+  accounts(): Promise<AccountList>;
   /**
    * One page of an account's 交易, at `at`: `startAt(day)` for the first page, then each page's `next`. A bank account
    * and the card list 交易 created on or after that day, oldest first. Treasury cannot be filtered by day: it lists the
-   * newest first, and the caller decides when it has read far enough back.
+   * newest first, and the caller decides when it has read far enough back. An account Mercury does not know (404) is a
+   * failure, unless it is closed: then it has no more to give.
    */
   page(account: SourceAccount, at: Position): Promise<Page>;
   /** One bank or card 交易 as it is now; null when Mercury has no such 交易 (it answers 404). */
@@ -239,53 +251,70 @@ function treasuryPage(txns: TreasuryTxn[], account: SourceAccount, next: Positio
   return { entries, next, amountCheck };
 }
 
-function sourceAccounts(listed: MercuryAccount[], credit: MercurySubAccount[], treasury: MercurySubAccount[]): SourceAccount[] {
-  const open = (a: { status: string }) => a.status !== "deleted";
-  const cards = credit.filter(open);
-  const funds = treasury.filter(open);
+/** `credit` and `treasury` are undefined when Mercury answered 404 for them. */
+function accountList(listed: MercuryAccount[], credit: MercurySubAccount[] | undefined, treasury: MercurySubAccount[] | undefined): AccountList {
+  const [cards, funds] = [credit ?? [], treasury ?? []];
   // The card and Treasury have listings of their own. When /accounts lists them too, theirs is used, so nothing is
   // imported twice.
   const own = new Set([...cards, ...funds].map((a) => a.id));
-  const banks = listed.filter((a) => a.type === "mercury" && open(a) && !own.has(a.id));
-  return [
-    ...banks.map((a): SourceAccount => ({ id: a.id, type: "deposit", name: a.nickname || a.name, createdAt: a.createdAt, balanceCents: toCents(a.currentBalance) })),
-    ...cards.map((a): SourceAccount => ({ id: a.id, type: "credit", name: null, createdAt: a.createdAt, balanceCents: cardBalanceCents(a) })),
-    ...funds.map((a): SourceAccount => ({ id: a.id, type: "treasury", name: null, createdAt: a.createdAt, balanceCents: toCents(a.currentBalance) })),
-  ];
+  const banks = listed.filter((a) => a.type === "mercury" && !own.has(a.id));
+  const closed = (a: { status: string }) => a.status === "deleted";
+  return {
+    accounts: [
+      ...banks.map((a): SourceAccount => ({ id: a.id, type: "deposit", name: a.nickname || a.name, createdAt: a.createdAt, balanceCents: toCents(a.currentBalance), closed: closed(a) })),
+      ...cards.map((a): SourceAccount => ({ id: a.id, type: "credit", name: null, createdAt: a.createdAt, balanceCents: cardBalanceCents(a), closed: closed(a) })),
+      ...funds.map((a): SourceAccount => ({ id: a.id, type: "treasury", name: null, createdAt: a.createdAt, balanceCents: toCents(a.currentBalance), closed: closed(a) })),
+    ],
+    notListed: [...(banks.length ? [] : ["deposit" as const]), ...(credit ? [] : ["credit" as const]), ...(treasury ? [] : ["treasury" as const])],
+  };
 }
 
 // ---- The HTTP adapter ----
 
+/** The 交易 come from the Mercury sandbox: made up, down to their GL codes. */
+export const usesSandbox = (env: Pick<Env, "MERCURY_API_BASE">): boolean => /sandbox/i.test(env.MERCURY_API_BASE ?? "");
+
 /** Mercury's API with the token in MERCURY_API_TOKEN, at MERCURY_API_BASE when set (staging: the sandbox). */
 export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BASE">, f: typeof fetch = fetch): MercurySource {
   /**
-   * GET a path; null when Mercury answers 404. A failure gives only the status: the path holds Mercury's ids, and the
-   * sync says what was being read, in the ledger's names.
+   * GET a path; null when Mercury answers 404, or another of `none`. A failure gives only the status: the path holds
+   * Mercury's ids, and the sync says what was being read, in the ledger's names.
    */
-  async function get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T | null> {
+  async function get<T>(path: string, query: Record<string, string | number | undefined> = {}, none = [404]): Promise<T | null> {
     if (!env.MERCURY_API_TOKEN) throw new Error("沒有設定 MERCURY_API_TOKEN");
     const base = (env.MERCURY_API_BASE?.trim() || MERCURY_API).replace(/\/+$/, "");
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) q.set(k, String(v));
     const qs = q.toString();
     const res = await f(`${base}${path}${qs ? `?${qs}` : ""}`, { headers: { Authorization: `Bearer ${env.MERCURY_API_TOKEN}`, Accept: "application/json" } });
-    if (res.status === 404) return null;
+    if (none.includes(res.status)) return null;
     if (!res.ok) throw new Error(`Mercury API 回應 ${res.status}`);
     return (await res.json()) as T;
+  }
+  const notFound = () => new Error("Mercury API 回應 404");
+  /**
+   * A page of the account's listing; null once a closed account has none any more. Mercury's documentation does not say how
+   * it refuses one: taken for a failure, it would keep every month from closing for good.
+   */
+  async function listing<T>(account: SourceAccount, path: string, query: Parameters<typeof get>[1]): Promise<T | null> {
+    const body = await get<T>(path, query, account.closed ? [400, 403, 404, 410] : undefined);
+    if (!body && !account.closed) throw notFound();
+    return body;
   }
 
   return {
     async accounts() {
       const listed = await get<{ accounts: MercuryAccount[] }>("/accounts");
+      if (!listed) throw notFound();
       const credit = await get<{ accounts: MercurySubAccount[] }>("/credit");
       const treasury = await get<{ accounts: MercurySubAccount[] }>("/treasury");
-      return sourceAccounts(listed?.accounts ?? [], credit?.accounts ?? [], treasury?.accounts ?? []);
+      return accountList(listed.accounts, credit?.accounts, treasury?.accounts);
     },
 
     async page(account, at) {
       if (account.type === "treasury") {
         // Newest first, with no filter by day; paged by an integer cursor
-        const body = await get<{ cursor?: number | null; transactions: TreasuryTxn[] }>(`/treasury/${account.id}/transactions`, { limit: PAGE, order: "desc", cursor: at.tcursor });
+        const body = await listing<{ cursor?: number | null; transactions: TreasuryTxn[] }>(account, `/treasury/${account.id}/transactions`, { limit: PAGE, order: "desc", cursor: at.tcursor });
         const txns = body?.transactions ?? [];
         return treasuryPage(txns, account, txns.length && body?.cursor != null ? { ...at, tcursor: body.cursor } : null);
       }
@@ -294,8 +323,8 @@ export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BA
       const body =
         account.type === "credit"
           ? // The card has no listing of its own: all 交易, filtered by account, paged by the id of the last one read
-            await get<{ transactions: MercuryTxn[] }>("/transactions", { ...q, accountId: account.id, start_after: at.after })
-          : await get<{ transactions: MercuryTxn[] }>(`/account/${account.id}/transactions`, { ...q, offset: at.offset });
+            await listing<{ transactions: MercuryTxn[] }>(account, "/transactions", { ...q, accountId: account.id, start_after: at.after })
+          : await listing<{ transactions: MercuryTxn[] }>(account, `/account/${account.id}/transactions`, { ...q, offset: at.offset });
       const txns = body?.transactions ?? [];
       const last = txns.at(-1);
       return bankPage(txns, account, txns.length < PAGE || !last ? null : { ...at, offset: at.offset + txns.length, after: last.id });
@@ -314,9 +343,9 @@ export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BA
 export interface MercuryRecords {
   /** GET /accounts */
   accounts?: MercuryAccount[];
-  /** GET /credit */
+  /** GET /credit; left out, it answers 404 */
   credit?: MercurySubAccount[];
-  /** GET /treasury */
+  /** GET /treasury; left out, it answers 404 */
   treasury?: MercurySubAccount[];
   /** Bank accounts' and the card's 交易, each with its accountId, oldest first */
   txns?: MercuryTxn[];
@@ -335,7 +364,7 @@ export function memoryMercury(records: MercuryRecords = {}): MercurySource & { r
   const reads: MercuryRead[] = [];
   return {
     reads,
-    accounts: async () => sourceAccounts(records.accounts ?? [], records.credit ?? [], records.treasury ?? []),
+    accounts: async () => accountList(records.accounts ?? [], records.credit, records.treasury),
     async page(account, at) {
       reads.push({ page: account.id, since: at.start });
       if (account.type === "treasury") {

@@ -1,19 +1,21 @@
 // The Stripe sync: what the ledger does with what each configured Stripe account reports (ADR 0011). Each round of the
 // daily sync and of 立刻同步 runs it before Mercury. Reading Stripe (configuration, paths, paging, currencies, how a
-// balance transaction becomes 交易) is src/sync/stripe-source.ts; this file keeps the ledger's part: one money_accounts
-// row per Stripe account and the balance 餘額核對 compares, how far a listing is read, the write budget it shares with
-// Mercury, where an import cut short goes on, and recording each 交易 (recordStripeTxn, through src/ledger/write.ts).
+// balance transaction becomes 交易) is src/sync/stripe-source.ts, and importing its accounts within the run's writes is
+// src/sync/import.ts; this file is the adapter between them: a Stripe account as an account of the ledger, the balance
+// 餘額核對 compares, and recording each 交易 (recordStripeTxn, through src/ledger/write.ts), which the webhook does too.
 import { conditionChecked, conditionEnded, conditionHolds, eventHappened } from "../alerts";
 import { classifyDeterministic, loadContext, type ClassifyContext } from "../classify/engine";
 import { lockedPeriods } from "../ledger/periods";
 import { sourceTxnsByExternalId, upsertSourceTxn, type SourceTxn, type Txn, type UpsertOpts, type UpsertResult } from "../ledger/write";
 import { bizDate, fmtMoney, nowIso } from "../lib/util";
 import { stripeTxnsRecorded } from "./stripe-deposits";
+import { accountsListed, eventOutcome, importAccounts, importReport, wrote, type AccountListing, type RecordOutcome } from "./import";
 import { MAX_WRITES_PER_RUN, type SourceStats } from "./round";
+import type { WebhookOutcome } from "../webhook-delivery";
 import { carriesSalesTax, stripeFacts } from "./stripe-facts";
 import {
   isLiveKey, isPayment, isPayout, stripeAccounts, stripeExternalIds, stripeSourceTxns, STRIPE_PAGE,
-  type StripeBalanceTxnRecord, type StripeConnect, type StripePosition, type StripeSource,
+  type StripeAccountConfig, type StripeBalanceTxnRecord, type StripeConnect, type StripePosition, type StripeSource,
 } from "./stripe-source";
 
 /** The ledger's id of a Stripe account */
@@ -76,8 +78,7 @@ export async function recordStripeBalanceTxn(db: D1Database, source: StripeSourc
 
 /** What the webhook did with one event */
 export interface StripeEventOutcome {
-  /** ingested (a 交易 written), unchanged, blocked, ignored (no balance transaction), not_found (Stripe has no such event) */
-  outcome: "ingested" | "unchanged" | "blocked" | "ignored" | "not_found";
+  outcome: WebhookOutcome;
   /** The event's type, as Stripe's API gives it */
   type: string | null;
   balanceTxns: string[];
@@ -95,124 +96,74 @@ export async function ingestStripeEvent(db: D1Database, source: StripeSource, ac
   if (!ev.balanceTxns.length) return { outcome: "ignored", type: ev.type, balanceTxns: [] };
   const ctx = await loadContext(db);
   const locked = await lockedPeriods(db);
-  let written = 0;
-  let inserted = 0;
-  let blocked = 0;
+  const outcomes: RecordOutcome[] = [];
   for (const id of ev.balanceTxns) {
     const b = await source.balanceTxn(id);
     if (!b) continue;
     const known = await sourceTxnsByExternalId(db, "stripe", stripeExternalIds(b));
-    for (const r of await recordStripeBalanceTxn(db, source, b, { accountId, livemode, known, ctx, today, locked })) {
-      if (r.outcome === "inserted" || r.outcome === "updated") written++;
-      if (r.outcome === "inserted") inserted++;
-      if (r.outcome === "blocked") blocked++;
-    }
+    for (const r of await recordStripeBalanceTxn(db, source, b, { accountId, livemode, known, ctx, today, locked })) outcomes.push(r.outcome);
   }
-  if (written) await stripeTxnsRecorded(db, ctx, inserted);
-  return { outcome: written ? "ingested" : blocked ? "blocked" : "unchanged", type: ev.type, balanceTxns: ev.balanceTxns };
+  if (outcomes.some(wrote)) await stripeTxnsRecorded(db, ctx, outcomes.filter((o) => o === "inserted").length);
+  return { outcome: eventOutcome(outcomes), type: ev.type, balanceTxns: ev.balanceTxns };
 }
 
 /**
  * Syncs every account STRIPE_ACCOUNTS (`raw`) lists. A value that does not read raises the stripe_config 警示 and
- * reads nothing; one that reads ends it. Each account is created when first seen (kind 'bank', subtype and source
- * 'stripe', opened on the day Stripe created it, in Wyoming time, with an opening balance of 0) and its USD balance kept
- * for 餘額核對; a balance in another currency raises stripe_currency. Then its balance transactions, newest first, until
- * a page changes nothing (an import cut short reads on to the oldest) or the run's writes are spent; a balance
- * transaction already in the ledger is not read again, and only a new payment's products are asked for. An account that
- * cannot be read does not stop the others: the run fails at the end, naming each account by its name (never its key).
+ * reads nothing; one that reads ends it. src/sync/import.ts imports the accounts, from the listings stripeListing gives,
+ * and then follows what recorded Stripe 交易 mean for the Mercury deposits (stripeTxnsRecorded). An account that cannot be
+ * read is named in the failure by its name, never its key.
  */
 export async function syncStripe(db: D1Database, raw: string | undefined, connect: StripeConnect, opts: StripeSyncOpts = {}): Promise<StripeSyncStats> {
-  const stats: StripeSyncStats = { accounts: 0, seen: 0, inserted: 0, updated: 0, blocked: 0, more: false, pending_accounts: 0 };
   const { accounts, problem } = stripeAccounts(raw);
   if (problem) {
     await conditionHolds(db, "stripe_config", null, problem);
-    return stats;
+    return { accounts: 0, seen: 0, inserted: 0, updated: 0, blocked: 0, more: false, pending_accounts: 0 };
   }
   await conditionEnded(db, "stripe_config", null);
 
-  const today = opts.today ?? bizDate();
-  const pageSize = opts.pageSize ?? STRIPE_PAGE;
-  let budget = opts.budget ?? MAX_WRITES_PER_RUN;
-  const ctx = await loadContext(db);
-  const locked = await lockedPeriods(db);
-  const failed: string[] = [];
+  /** Each account read: the stripe_currency 警示's message, or null when it holds US dollars only */
   const currency = new Map<string, string | null>();
-
-  for (const config of accounts) {
-    try {
-      const source = connect(config);
-      const livemode = isLiveKey(config.key);
-      const info = await source.account();
-      const balance = await source.balance();
-      const id = stripeLedgerId(info.id);
-      const now = nowIso();
-      await db
-        .prepare(
-          `INSERT INTO money_accounts (id, name, kind, subtype, source, external_id, opening_balance_cents, opening_date, source_balance_cents, source_balance_at)
-           VALUES (?, ?, 'bank', 'stripe', 'stripe', ?, 0, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, source_balance_cents = excluded.source_balance_cents, source_balance_at = excluded.source_balance_at`,
-        )
-        .bind(id, config.name, info.id, bizDate(info.createdAt), balance.cents, now)
-        .run();
-      currency.set(
-        id,
-        balance.otherCurrencies.length
-          ? `Stripe 帳戶「${config.name}」有美元以外的餘額（${balance.otherCurrencies.join("、")}）。帳上只記美元，餘額核對只比美元的部分；這些款項要另外處理。`
-          : null,
-      );
-      stats.accounts++;
-
-      // The listing: an import cut short goes on after the last balance transaction it recorded
-      const row = await db.prepare("SELECT sync_position FROM money_accounts WHERE id = ?").bind(id).first<{ sync_position: string | null }>();
-      const saved = row?.sync_position ? (JSON.parse(row.sync_position) as StripePosition) : null;
-      let at: StripePosition = saved ?? {};
-      let cut = false;
-      listing: while (true) {
-        if (budget <= 0) {
-          cut = true;
-          break;
-        }
-        const page = await source.page(at, pageSize);
-        const known = await sourceTxnsByExternalId(db, "stripe", page.entries.flatMap(stripeExternalIds));
-        let changed = 0;
-        for (const b of page.entries) {
-          if (budget <= 0) {
-            cut = true;
-            break listing;
-          }
-          stats.seen++;
-          for (const r of await recordStripeBalanceTxn(db, source, b, { accountId: id, livemode, known, ctx, today, locked })) {
-            if (r.outcome === "inserted") stats.inserted++;
-            if (r.outcome === "updated") stats.updated++;
-            if (r.outcome === "blocked") stats.blocked++;
-            if (r.outcome === "inserted" || r.outcome === "updated") {
-              budget--;
-              changed++;
-            }
-          }
-          at = { after: b.id };
-        }
-        // Newest first: once a page changes nothing, the rest is older and in the ledger already
-        if (!page.next || (!saved && changed === 0)) break;
-        at = page.next;
-      }
-
-      if (cut) {
-        await db.prepare("UPDATE money_accounts SET sync_position = ? WHERE id = ?").bind(JSON.stringify(at), id).run();
-        stats.more = true;
-        stats.pending_accounts++;
-      } else {
-        await db.prepare("UPDATE money_accounts SET last_synced_at = ?, sync_position = NULL WHERE id = ?").bind(now, id).run();
-      }
-    } catch (e) {
-      failed.push(`讀 Stripe 帳戶「${config.name}」時，${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
+  const imported = await importAccounts(db, "stripe", accounts.map((config) => ({
+    what: ` Stripe 帳戶「${config.name}」`,
+    open: () => stripeListing(db, connect(config), config, opts.pageSize ?? STRIPE_PAGE, currency),
+  })), { today: opts.today ?? bizDate(), budget: opts.budget ?? MAX_WRITES_PER_RUN, askedAt: nowIso() });
   await conditionChecked(db, "stripe_currency", currency);
-  if (stats.accounts) await stripeTxnsRecorded(db, ctx, stats.inserted);
-  if (failed.length) throw new Error(failed.join("；"));
-  return stats;
+  if (imported.stats.accounts) await stripeTxnsRecorded(db, imported.ctx, imported.stats.inserted);
+  return importReport(imported, imported.stats);
 }
 
-/** STRIPE_ACCOUNTS is not set: nothing is read, and a stripe_config 警示 left from a bad value ends. */
-export const stripeNotConfigured = (db: D1Database) => conditionEnded(db, "stripe_config", null);
+/**
+ * A Stripe account's listing of balance transactions, as the import reads it: an account of the ledger of kind 'bank',
+ * subtype and source 'stripe', opened on the day Stripe created it, in Wyoming time. The balance 餘額核對 compares is its
+ * USD balance; one in another currency goes to `currency`.
+ */
+async function stripeListing(db: D1Database, source: StripeSource, config: StripeAccountConfig, pageSize: number, currency: Map<string, string | null>): Promise<AccountListing<StripeBalanceTxnRecord, StripePosition>> {
+  const askedAt = nowIso();
+  const info = await source.account();
+  const balance = await source.balance();
+  const id = stripeLedgerId(info.id);
+  currency.set(
+    id,
+    balance.otherCurrencies.length
+      ? `Stripe 帳戶「${config.name}」有美元以外的餘額（${balance.otherCurrencies.join("、")}）。帳上只記美元，餘額核對只比美元的部分；這些款項要另外處理。`
+      : null,
+  );
+  return {
+    account: { id, name: config.name, subtype: "stripe", source: "stripe", external_id: info.id, opening_date: bizDate(info.createdAt), balance_cents: balance.cents, balance_at: askedAt },
+    first: () => ({}),
+    page: (at) => source.page(at, pageSize),
+    newestFirst: true,
+    externalIds: stripeExternalIds,
+    record: async (b, known, at) => (await recordStripeBalanceTxn(db, source, b, { accountId: id, livemode: isLiveKey(config.key), known, ...at })).map((r) => r.outcome),
+  };
+}
+
+/**
+ * STRIPE_ACCOUNTS is not set: nothing is read. The 警示 of a bad value and of a sync that failed end, as no sync will end
+ * them, and the Stripe accounts of an installation that had some are 停用.
+ */
+export async function stripeNotConfigured(db: D1Database): Promise<void> {
+  await conditionEnded(db, "stripe_config", null);
+  await conditionEnded(db, "job_failed", "stripe_sync");
+  await accountsListed(db, "stripe", new Map(), nowIso());
+}

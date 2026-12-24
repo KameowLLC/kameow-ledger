@@ -1,9 +1,12 @@
-// Queries on 交易: what a 交易 row looks like, the list's filters, the exports. The 待確認 cards are src/ledger/review.ts.呼叫端不用自己寫 WHERE。
+// Queries on 交易: what a 交易 row looks like, the list's filters, the exports, so that no caller writes a WHERE of its
+// own. The 待確認 cards are src/ledger/review.ts.
 // One 交易 with what surrounds it (`txnWithSurroundings`) is read here once for the 交易明細 page and the AI's get_txn.
 import { auditHistory, type AuditRow } from "../lib/audit";
+import { LedgerError } from "../lib/errors";
 import { listReceipts, type Receipt } from "../receipts";
 import { mercuryFacts } from "../sync/mercury-facts";
 import { accountTypeLabel, type Account } from "./accounts";
+import { countedNow, ownTxnSql } from "./readings";
 import { txnActions, txnStateSql, type Txn, type TxnAction } from "./write";
 
 /**
@@ -21,8 +24,8 @@ const ROW_SQL = `SELECT ${ROW_COLS} ${ROW_FROM}`;
 /** 「待確認」的定義：已入帳、還沒確認分類。t 是 transactions 的別名。 */
 export const NEEDS_REVIEW = "t.status = 'posted' AND t.review_status = 'needs_review'";
 
-/** 一次匯出最多幾筆 */
-export const EXPORT_LIMIT = 20000;
+/** The most 交易 one export from a page holds: a Worker holds them all in memory */
+const EXPORT_LIMIT = 20000;
 export const PAGE_SIZE = 50;
 
 /**
@@ -61,8 +64,10 @@ function whereOf(q: TxnFilter) {
   }
   if (q.direction === "in") add("t.amount_cents > 0");
   if (q.direction === "out") add("t.amount_cents < 0");
-  if (["auto", "needs_review", "confirmed"].includes(q.review ?? "")) add("t.review_status = ?", q.review);
-  if (q.receipt === "missing") add("NOT EXISTS (SELECT 1 FROM receipts r WHERE r.txn_id = t.id)");
+  if (q.review === "needs_review") add(NEEDS_REVIEW);
+  if (["auto", "confirmed"].includes(q.review ?? "")) add("t.review_status = ?", q.review);
+  // Neither of a 調整's two rows can have a 收據 of its own: the 交易 it corrects has it, or misses it
+  if (q.receipt === "missing") add(`NOT EXISTS (SELECT 1 FROM receipts r WHERE r.txn_id = t.id) AND ${ownTxnSql("t")}`);
   if (q.receipt === "has") add("EXISTS (SELECT 1 FROM receipts r WHERE r.txn_id = t.id)");
   if (["pending", "posted", "void"].includes(q.status ?? "")) add("t.status = ?", q.status);
   else if (q.status !== "all") add("t.status != 'void'");
@@ -74,8 +79,12 @@ export const getTxnRow = (db: D1Database, id: string) => db.prepare(`${ROW_SQL} 
 export interface TxnPage {
   rows: TxnRowData[];
   hasNext: boolean;
-  /** 符合條件的全部交易（不只這一頁）：筆數，和已入帳的流入、流出（流出是負數） */
-  totals: { n: number; inflow: number; outflow: number };
+  /**
+   * All the 交易 the filter finds, not only this page: how many, and of the 已入帳 ones the money in, the money out
+   * (negative) and what the 調整 rows add up to. A 調整 moves an amount to another 會計科目, not money, so it is in
+   * neither of the first two; the three together are the sum of the list as booked, which a line of the P&L links to.
+   */
+  totals: { n: number; inflow: number; outflow: number; adjustments: number };
 }
 
 /** 交易列表的一頁，新的在前。 */
@@ -86,14 +95,15 @@ export async function listTxns(db: D1Database, q: TxnFilter, page = 1, pageSize 
     db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date DESC, t.id DESC LIMIT ? OFFSET ?`).bind(...f.binds, pageSize + 1, (pageNo - 1) * pageSize).all<TxnRowData>(),
     db
       .prepare(
-        `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN t.amount_cents > 0 AND t.status = 'posted' THEN t.amount_cents END), 0) AS inflow,
-           COALESCE(SUM(CASE WHEN t.amount_cents < 0 AND t.status = 'posted' THEN t.amount_cents END), 0) AS outflow
+        `SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN ${ownTxnSql("t")} THEN MAX(t.amount_cents, 0) END) FILTER (WHERE t.status = 'posted'), 0) AS inflow,
+           COALESCE(SUM(CASE WHEN ${ownTxnSql("t")} THEN MIN(t.amount_cents, 0) END) FILTER (WHERE t.status = 'posted'), 0) AS outflow,
+           COALESCE(SUM(CASE WHEN ${ownTxnSql("t")} THEN 0 ELSE t.amount_cents END) FILTER (WHERE t.status = 'posted'), 0) AS adjustments
          FROM transactions t ${f.where}`,
       )
       .bind(...f.binds)
       .first<TxnPage["totals"]>(),
   ]);
-  return { rows: rows.results.slice(0, pageSize), hasNext: rows.results.length > pageSize, totals: totals ?? { n: 0, inflow: 0, outflow: 0 } };
+  return { rows: rows.results.slice(0, pageSize), hasNext: rows.results.length > pageSize, totals: totals ?? { n: 0, inflow: 0, outflow: 0, adjustments: 0 } };
 }
 
 /** How many 交易 a filter finds: the figure on a tab of the 交易 page. */
@@ -102,24 +112,29 @@ export async function countTxns(db: D1Database, q: TxnFilter): Promise<number> {
   return (await db.prepare(`SELECT COUNT(*) AS n FROM transactions t ${f.where}`).bind(...f.binds).first<{ n: number }>())?.n ?? 0;
 }
 
-/** 匯出用：符合條件的全部交易，舊的在前。 */
-export async function exportTxns(db: D1Database, q: TxnFilter): Promise<TxnRowData[]> {
+/** All the 交易 a filter finds, oldest first (at most `limit` of them, when given). */
+async function txnsOldestFirst(db: D1Database, q: TxnFilter, limit = -1): Promise<TxnRowData[]> {
   const f = whereOf(q);
-  const { results } = await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ${EXPORT_LIMIT}`).bind(...f.binds).all<TxnRowData>();
-  return results;
+  return (await db.prepare(`${ROW_SQL} ${f.where} ORDER BY t.txn_date, t.id LIMIT ?`).bind(...f.binds, limit).all<TxnRowData>()).results;
 }
 
-/** 期間內已入帳的交易，舊的在前（封存信的附件）。 */
-export const postedBetween = (db: D1Database, from: string, to: string) => exportTxns(db, { from, to, status: "posted" });
+/** All the 交易 a filter finds, oldest first, for an export. Refused when there are more than `limit`: never a part of them. */
+export async function exportTxns(db: D1Database, q: TxnFilter, limit = EXPORT_LIMIT): Promise<TxnRowData[]> {
+  const found = await txnsOldestFirst(db, q, limit + 1);
+  if (found.length > limit) throw new LedgerError(`一次最多匯出 ${limit} 筆，選一段比較短的期間再匯出`);
+  return found;
+}
+
+/** The 已入帳 交易 of a period, oldest first, for its archive: all of them, however many, as no shorter period can be asked for. */
+export const postedBetween = (db: D1Database, from: string, to: string) => txnsOldestFirst(db, { from, to, status: "posted" });
 
 /**
- * SQL condition: `h` (a transactions alias) is a 交易 the owner confirmed for the payee `payee` (an SQL expression),
- * other than the 交易 `self`: 已入帳, confirmed, with a payee, and not a 調整's own row. Count it under its effective
- * 分類 (`effectiveCategorySql(h)`), so a 交易 a 調整 moved counts where the owner moved it. This is the history the AI
- * is sent with a 交易 (src/classify/engine.ts) and the one the 待確認 page's 規則 pre-check counts.
+ * SQL, a FROM with its WHERE: the 交易 `h` the owner confirmed for the payee `payee` (an SQL expression), other than the
+ * 交易 `self`, as they count now (`countedNow`), so one a 調整 moved counts where the owner moved it. This is the
+ * history the AI is sent with a 交易 (src/classify/engine.ts) and the one the 待確認 page's 規則 pre-check counts.
  */
-export const payeeHistorySql = (h: string, payee: string, self: string) =>
-  `${h}.payee_norm = ${payee} AND ${h}.payee_norm != '' AND ${h}.review_status = 'confirmed' AND ${h}.status = 'posted' AND ${h}.adjusts_txn_id IS NULL AND ${h}.id != ${self}`;
+export const confirmedOfPayee = (h: string, payee: string, self: string) =>
+  `${countedNow(h)} WHERE ${h}.payee_norm = ${payee} AND ${h}.payee_norm != '' AND ${h}.review_status = 'confirmed' AND ${h}.id != ${self}`;
 
 /**
  * How many 交易 wait in 待確認 and how much money they move: the whole queue, not only the cards the page shows. Money in

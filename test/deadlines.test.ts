@@ -80,6 +80,11 @@ describe("每日檢查", () => {
     expect(a[0].message).toContain("已經過了");
   });
 
+  it("the 警示 of one due in exactly 7 days does not say there are fewer left", async () => {
+    const id = await addCustomDeadline(db(), { title: "網域續約", due_date: "2026-03-27", note: null, repeat_months: 0 }, "2026-03-20");
+    expect(await openAlerts(id)).toMatchObject([{ kind: "deadline_urgent", message: "網域續約：到期日 2026-03-27，剩 7 天以內。" }]);
+  });
+
   it("提醒天數可以調整", async () => {
     await setSetting(db(), "formation_date", "2024-05-20");
     await setSetting(db(), "reminder_days", 60);
@@ -282,9 +287,10 @@ describe("網頁", () => {
     expect(home).toContain(`hx-post="/deadlines/${d.id}/done"`);
     expect(home).toContain("近期提醒事項");
 
-    const done = await post(`/deadlines/${d.id}/done`, {}, { headers: { "HX-Request": "true" } });
-    expect(done.status).toBe(200);
-    expect(await done.text()).toBe("");
+    // From 總覽 an empty answer removes the 警示; from the 提醒事項 page the page itself comes back
+    const done = await post(`/deadlines/${d.id}/done`, { from: "overview" }, { headers: { "HX-Request": "true" } });
+    expect([done.status, done.headers.get("HX-Redirect"), await done.text()]).toEqual([200, null, ""]);
+    expect((await post(`/deadlines/${d.id}/done`)).headers.get("Location")).toBe("/deadlines");
     expect((await getDeadline(db(), d.id))!.done_at).not.toBeNull();
     expect(await html("/")).not.toContain(`hx-post="/deadlines/${d.id}/done"`);
     expect(await html("/deadlines")).toContain("已完成");

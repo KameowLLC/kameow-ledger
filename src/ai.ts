@@ -14,6 +14,7 @@ import type { CommandAgent } from "./command/run";
 import type { Env } from "./env";
 import { LedgerError } from "./lib/errors";
 import { getSettings } from "./settings";
+import { usesSandbox } from "./sync/mercury-source";
 
 export interface AiPorts {
   /** 分類 (the daily sync, 立刻同步, 請 AI 重新分類) */
@@ -54,10 +55,9 @@ const commandAgent =
  */
 export function aiPorts(env: Env): AiPorts {
   const primary: AskAi = async (q) => primaryAi((await getSettings(env.DB)).ai_provider).ask(env)(q);
-  // The Mercury sandbox's GL codes are made up, so the classifier weighs them less there
-  const glTrusted = !/sandbox/i.test(env.MERCURY_API_BASE ?? "");
   return {
-    classifier: aiClassifier(primary, glTrusted),
+    // The Mercury sandbox's GL codes are made up, so the classifier weighs them less there
+    classifier: aiClassifier(primary, !usesSandbox(env)),
     commandAgent: commandAgent(env),
   };
 }

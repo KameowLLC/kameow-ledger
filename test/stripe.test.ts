@@ -5,7 +5,8 @@ import { checkClose } from "../src/ledger/periods";
 import { bookBalances } from "../src/ledger/reconcile";
 import { syncStripe } from "../src/sync/stripe";
 import { httpStripe, memoryStripes, stripeAccounts, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
-import { count, db, fakeAi, freshDb, html, one, urlOf } from "./helpers";
+import { envWith } from "./env";
+import { bankReports, count, db, fakeAi, freshDb, html, one, urlOf } from "./helpers";
 import { memoryMercury } from "../src/sync/mercury-source";
 
 beforeEach(freshDb);
@@ -29,12 +30,12 @@ const noAi = fakeAi({ classifier: async () => ({ model: "m", results: [] }) });
 const untouched: StripeConnect = () => {
   throw new Error("Stripe read without STRIPE_ACCOUNTS");
 };
-const E = (STRIPE_ACCOUNTS?: string) => ({ ...env, STRIPE_ACCOUNTS });
 
 describe("Stripe accounts", () => {
   it("without STRIPE_ACCOUNTS nothing changes: no Stripe run, account or 警示", async () => {
+    await db().prepare("DELETE FROM money_accounts WHERE source = 'mercury'").run();
     const before = await count("money_accounts");
-    const r = await runSync(E(), { mercury: memoryMercury(), stripe: untouched, ai: noAi });
+    const r = await runSync(env, { mercury: memoryMercury(), stripe: untouched, ai: noAi });
     expect(r.stripe).toBeNull();
     expect(await count("money_accounts")).toBe(before);
     expect(await count("sync_runs WHERE job = 'stripe_sync'")).toBe(0);
@@ -42,7 +43,7 @@ describe("Stripe accounts", () => {
   });
 
   it("each configured account appears as a bank account of the ledger, with the balance Stripe reports", async () => {
-    const r = await runSync(E(TWO), { mercury: memoryMercury(), stripe: stripes, ai: noAi });
+    const r = await runSync(envWith({ STRIPE_ACCOUNTS: TWO }), { mercury: memoryMercury(), stripe: stripes, ai: noAi });
     expect(r.stripe).toMatchObject({ ok: true, stats: { accounts: 2 } });
     const { results } = await db()
       .prepare("SELECT id, name, kind, subtype, source, external_id, opening_balance_cents, opening_date, source_balance_cents, active FROM money_accounts WHERE source = 'stripe' ORDER BY id")
@@ -63,11 +64,11 @@ describe("Stripe accounts", () => {
   });
 
   it("a Stripe balance the book does not have blocks 關帳, as a Mercury account's does", async () => {
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = 0, source_balance_at = '2026-04-01T00:00:00Z' WHERE source = 'mercury'").run();
+    for (const id of ["chk", "sav"]) await bankReports(id, 0);
     await syncStripe(db(), TWO, stripes);
     const balances = await bookBalances(db());
-    expect(balances.find((b) => b.account_id === "stripe_acct_test1")).toMatchObject({ book_cents: 0, source_cents: 1912, matched: false });
-    expect(balances.find((b) => b.account_id === "stripe_acct_test2")).toMatchObject({ book_cents: 0, source_cents: 0, matched: true });
+    expect(balances.find((b) => b.account_id === "stripe_acct_test1")).toMatchObject({ book_cents: 0, source_cents: 1912, result: "mismatched" });
+    expect(balances.find((b) => b.account_id === "stripe_acct_test2")).toMatchObject({ book_cents: 0, source_cents: 0, result: "matched" });
     const check = await checkClose(db(), "2026-03", "2026-04-02");
     expect(check.ok).toBe(false);
     expect(check.accounts.join("\n")).toContain("Example Sponsor");
@@ -96,7 +97,7 @@ describe("Stripe accounts", () => {
     await syncStripe(db(), TWO, stripes);
     expect(await count("alerts WHERE kind = 'stripe_config' AND resolved_at IS NULL")).toBe(0);
     await syncStripe(db(), "[", untouched);
-    await runSync(E(), { mercury: memoryMercury(), stripe: untouched, ai: noAi });
+    await runSync(env, { mercury: memoryMercury(), stripe: untouched, ai: noAi });
     expect(await count("alerts WHERE kind = 'stripe_config' AND resolved_at IS NULL")).toBe(0);
   });
 
@@ -118,7 +119,7 @@ describe("Stripe accounts", () => {
 
   it("an account Stripe will not read fails the run with its name, not its key; the other accounts still sync", async () => {
     const broken: StripeConnect = (a) => (a.key === "rk_test_sponsor" ? httpStripe(a.key, (async () => new Response("{}", { status: 401 })) as typeof fetch) : stripes(a));
-    const r = await runSync(E(TWO), { mercury: memoryMercury(), stripe: broken, ai: noAi });
+    const r = await runSync(envWith({ STRIPE_ACCOUNTS: TWO }), { mercury: memoryMercury(), stripe: broken, ai: noAi });
     expect(r.stripe!.ok).toBe(false);
     expect(r.stripe!.error).toContain("Example Sponsor");
     expect(r.stripe!.error).toContain("401");

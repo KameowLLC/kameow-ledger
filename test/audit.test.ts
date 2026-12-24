@@ -53,7 +53,7 @@ describe("how a change reads (紀錄 and the 交易 page's 修改紀錄)", () =>
     const after = { company_name: "Example LLC", theme: "dark", owner_names: ["Jane Doe", "JD Holdings"], large_amount_cents: 200000, confidence_threshold: 0.9, reminder_days: 45, archive_email: false };
     expect(changeLines(stored("settings", before, after))).toEqual([
       "公司名稱：（空） → Example LLC",
-      "外觀：system → dark",
+      "外觀：跟著系統 → 深色",
       "股東姓名：（空） → Jane Doe、JD Holdings",
       "大額門檻：$5,000.00 → $2,000.00",
       "「AI 沒把握」的信心度門檻：0.85 → 0.9",
@@ -70,7 +70,7 @@ describe("how a change reads (紀錄 and the 交易 page's 修改紀錄)", () =>
 
   it("a 新增 lists what is set, without the empty fields or the internal ones", () => {
     const row = { id: "d1", key: null, kind: "custom", title: "Registered agent", due_date: "2030-06-01", note: null, repeat_months: 12, category: "renewal", payee_norm: null };
-    expect(changeLines(stored("deadline", null, row))).toEqual(["項目：Registered agent", "到期日：2030-06-01", "類別：renewal", "重複（月）：12"]);
+    expect(changeLines(stored("deadline", null, row))).toEqual(["項目：Registered agent", "到期日：2030-06-01", "類別：續約", "重複：每年"]);
     const txn = { account_id: "owner", txn_date: "2026-03-10", amount_cents: -4900, payee: "Example Supplies", description: null, category_code: "6200", note: null };
     expect(changeLines(stored("transaction", null, txn))).toEqual(["帳戶：owner", "記帳日：2026-03-10", "金額：-$49.00", "對象：Example Supplies", "分類：6200"]);
   });

@@ -5,7 +5,7 @@ import { confirmProposal, getProposal } from "../src/command/proposals";
 import { systemPrompt } from "../src/command/run";
 import { commandTools } from "../src/command/tools";
 import { confirmTxn, correctCategory, getTxn, updateTxnByUser, upsertSourceTxn, type Txn } from "../src/ledger/write";
-import { categorise, count, db, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
+import { categorise, count, db, fieldsOf, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -69,7 +69,7 @@ describe("提案 for 交易: proposing", () => {
     const { tools, proposals } = commandTools(db(), { today: TODAY });
     const change = (input: object) => call(tools, "propose_txn_change", input);
     expect(await change({ txn_id: "nope", action: "confirm" })).toEqual({ error: "找不到這筆交易" });
-    expect(await change({ txn_id: done.id, action: "confirm" })).toEqual({ error: "這筆交易已經確認過了" });
+    expect(await change({ txn_id: done.id, action: "confirm" })).toEqual({ error: "這筆交易已經確認過了（分類 6200）" });
     expect(await change({ txn_id: raw.id, action: "confirm" })).toEqual({ error: "還沒選分類，不能確認" });
     expect(await change({ txn_id: done.id, action: "reclassify" })).toEqual({ error: "這筆已經確認過了，要改分類請直接改或用調整" });
     expect(await change({ txn_id: a.id, action: "edit", note: "" })).toEqual({ error: "備註已經是這樣了" });
@@ -255,7 +255,7 @@ describe("提案 for 交易: the card and its confirmation", () => {
     await updateTxnByUser(db(), c.id, { note: "年費" });
     const card = await html(`/command/${conversationId}`);
     expect(card).toContain("2026-02 已關帳，不能確認，確認時會失敗；要先解除關帳");
-    expect(card).toContain("這筆交易已經確認過了，確認不會有變更");
+    expect(card).toContain("這筆交易已經確認過了（分類 6200），確認不會有變更");
     expect(card).toContain("備註已經是這樣了，確認不會有變更");
     expect(card).toContain("這筆已經確認過了，要改分類請直接改或用調整，確認時會失敗");
 
@@ -264,7 +264,7 @@ describe("提案 for 交易: the card and its confirmation", () => {
     const r1 = await post(`/command/proposals/${closed.id}/confirm`, { category_code: "6200" });
     expect([r1.status, await r1.text()]).toEqual([409, "2026-02 已關帳，不能確認"]);
     const r2 = await post(`/command/proposals/${confirmed.id}/confirm`, { category_code: "6200" });
-    expect([r2.status, await r2.text()]).toEqual([409, "這筆交易已經確認過了，沒有變更"]);
+    expect([r2.status, await r2.text()]).toEqual([409, "這筆交易已經確認過了（分類 6200），沒有變更"]);
     const r3 = await post(`/command/proposals/${noted.id}/confirm`, { note: "年費" });
     expect([r3.status, await r3.text()]).toEqual([409, "備註已經是這樣了，沒有變更"]);
     const r4 = await post(`/command/proposals/${again.id}/confirm`, {}, { ai: { classifier: ai.classify } });
@@ -274,13 +274,13 @@ describe("提案 for 交易: the card and its confirmation", () => {
     for (const p of [closed, confirmed, noted, again]) expect((await getProposal(db(), p.id))!.status).toBe("open");
   });
 
-  it("a 確認 sends the 分類 its card showed: one the AI or a 規則 changed since is not confirmed unseen", async () => {
+  it("a 確認 sends what its card showed: a 分類 the AI or a 規則 changed since is not confirmed unseen", async () => {
     const a = await waiting();
     const { conversationId, proposals: [p] } = await proposed(["propose_txn_change", { txn_id: a.id, action: "confirm" }]);
-    expect(await html(`/command/${conversationId}`)).toContain('<input type="hidden" name="category_code" value="6200"/>');
+    const card = await fieldsOf(await html(`/command/${conversationId}`), `/command/proposals/${p.id}/confirm`);
     await categorise(a.id, "6210", { review: "needs_review", confidence: 0.7 });
-    const res = await post(`/command/proposals/${p.id}/confirm`, { category_code: "6200" });
-    expect([res.status, await res.text()]).toEqual([409, "這筆交易的分類剛剛變成 6210 AI 服務，請重新整理再確認"]);
+    const res = await post(`/command/proposals/${p.id}/confirm`, card);
+    expect([res.status, await res.text()]).toEqual([409, "這筆交易剛剛有變動（分類：6200 → 6210），沒有寫入，請重新整理再看一次"]);
     expect(await txn(a.id)).toMatchObject({ category_code: "6210", review_status: "needs_review" });
     expect((await getProposal(db(), p.id))!.status).toBe("open");
   });

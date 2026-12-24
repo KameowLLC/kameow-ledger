@@ -1,5 +1,10 @@
 // The Worker's configuration. Every hostname and ID here is an example: an installation's own are in its private
-// repository, and deploy/deploy.mjs merges them over this file (docs/deployment.md).
+// repository, and deploy/deploy.mjs merges them over this file (docs/deployment.md). It also fills in what follows from
+// them, for production and staging alike:
+//   vars.D1_DATABASE_ID   the database_id of DB: the daily backup exports it
+//   vars.SITE_URL         the custom domain in routes (of several the first, unless SITE_URL names one): the links in mails
+//   workflows[].name      the installation's Worker name in place of the one here
+//   send_email            the binding EMAIL, when STATUS_EMAIL_FROM is set
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ledger",
@@ -31,30 +36,23 @@
     // AI 指令的每一則訊息在背景回答，關掉頁面也會做完
     { "name": "ledger-command", "binding": "COMMAND", "class_name": "CommandWorkflow" }
   ],
-  // Mail is optional. An installation that sends it adds "send_email": [{ "name": "EMAIL" }] and STATUS_EMAIL_FROM
-  // (docs/deployment.md, Mail)
   "vars": {
-    "BUSINESS_TZ": "America/Denver",
     "AI_MODEL": "claude-opus-5-5",
     // 設定頁選 OpenAI 時，AI 分類和偵測續約用的模型
     "OPENAI_MODEL": "gpt-6.2-sol",
     // Cloudflare Access：例如 yourteam.cloudflareaccess.com 與應用程式的 AUD
     "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
     "ACCESS_AUD": "",
-    // 每日備份用：帳號 ID 與 D1 資料庫 ID
+    // For the daily backup
     "CF_ACCOUNT_ID": "",
-    "D1_DATABASE_ID": "",
-    // 每日狀態信（選用）：寄件人要在已啟用 Email Service 的網域上。收件人（你自己的信箱）是 secret STATUS_EMAIL_TO，
-    // 不寫在這裡，信箱才不會進 git
-    "STATUS_EMAIL_FROM": "",
-    // 網站網址（狀態信裡的連結）
-    "SITE_URL": "https://ledger.example.com"
+    // Mail is optional (docs/deployment.md, Mail). The sender must be on a domain with Email Service. The recipient, your
+    // own mailbox, is the secret STATUS_EMAIL_TO and not written here, so that it does not get into git
+    "STATUS_EMAIL_FROM": ""
   },
   // The API keys are secrets of the Worker: deploy/template/secrets.example lists them
 
   // ---- staging：接 Mercury 沙盒，用自己的 Worker、D1、R2，不會碰到正式資料 ----
-  // Without CF_API_TOKEN, CF_ACCOUNT_ID and D1_DATABASE_ID, staging does not back up: it skips the daily backup, with no
-  // 警示.
+  // Without the secret CF_API_TOKEN, staging does not back up: it skips the daily backup, with no 警示.
   // vars、D1、R2、workflows 不會沿用上面的設定，所以全部重寫一次。
   "env": {
     "staging": {
@@ -70,7 +68,8 @@
         }
       ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-staging-backups" }],
-      // staging 也寄信，用來驗證寄信。收件人是 secret STATUS_EMAIL_TO
+      // For `npm run dev:sandbox`, which reads this file as it is, as is the sender below. A mail sent there is only
+      // written to a local file
       "send_email": [{ "name": "EMAIL" }],
       "workflows": [
         { "name": "ledger-staging-sync", "binding": "SYNC", "class_name": "SyncWorkflow" },
@@ -79,15 +78,12 @@
       "vars": {
         "ENV_NAME": "staging",
         "MERCURY_API_BASE": "https://api-sandbox.mercury.com/api/v1",
-        "BUSINESS_TZ": "America/Denver",
         "AI_MODEL": "claude-opus-5-5",
         "OPENAI_MODEL": "gpt-6.2-sol",
         "ACCESS_TEAM_DOMAIN": "yourteam.cloudflareaccess.com",
         "ACCESS_AUD": "",
         "CF_ACCOUNT_ID": "",
-        "D1_DATABASE_ID": "",
-        "STATUS_EMAIL_FROM": "ledger-staging@example.com",
-        "SITE_URL": "https://ledger-staging.example.com"
+        "STATUS_EMAIL_FROM": "ledger-staging@example.com"
       }
     }
   }

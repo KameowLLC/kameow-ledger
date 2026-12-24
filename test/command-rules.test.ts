@@ -278,6 +278,20 @@ describe("提案 for 規則: the card and its confirmation", () => {
     for (const p of [add, edit, off, map]) expect((await getProposal(db(), p.id))!.status).toBe("open");
   });
 
+  it("a 啟用 card says so when its 規則's 會計科目 was turned off: it cannot be confirmed, nor proposed", async () => {
+    const id = await saveRule(db(), GITHUB);
+    await setRuleActive(db(), id, false);
+    const { conversationId, proposals: [on] } = await proposed(["propose_rule_switch", { id, active: true }]);
+    expect(await html(`/command/${conversationId}`)).not.toContain("確認時會失敗");
+    await db().prepare("UPDATE categories SET active = 0 WHERE code = '6200'").run();
+    const card = await html(`/command/${conversationId}`);
+    expect(card).toContain("分類不存在或已停用，確認時會失敗");
+    expect(card).not.toContain("確認後：啟用");
+    const res = await post(`/command/proposals/${on.id}/confirm`, {});
+    expect([res.status, await res.text()]).toEqual([400, "分類不存在或已停用"]);
+    expect(await call(commandTools(db(), { today: TODAY }).tools, "propose_rule_switch", { id, active: true })).toEqual({ error: "分類不存在或已停用" });
+  });
+
   it("a GL code 對照 card whose 會計科目 was turned off keeps it chosen, so confirming fails as the card says and the 對照 in place stays", async () => {
     await mapGlCode(db(), "500 - Office", "6990");
     const { conversationId, proposals: [map] } = await proposed(["propose_gl_mapping", { gl_code: "500 - Office", category_code: "6060" }]);

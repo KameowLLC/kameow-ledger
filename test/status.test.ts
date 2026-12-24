@@ -7,6 +7,7 @@ import { addCustomDeadline, completeDeadline } from "../src/deadlines";
 import { upsertSourceTxn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { lastRun, loadStatus, syncSummary } from "../src/status";
+import { envWith, staging } from "./env";
 import { count, db, freshDb, jobRun, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -87,6 +88,7 @@ describe("警示", () => {
       period_unclosed: "/periods",
       archive_not_stored: "/periods",
       setup_formation_date: "/settings",
+      account_gone: "/accounts",
       balance_mismatch: "/reconciliation",
       treasury_amount_check: "/reconciliation",
       stripe_currency: "/reconciliation",
@@ -111,7 +113,7 @@ describe("警示", () => {
 
   it("事件只有這幾種，其他都是系統會自己解除的情況", () => {
     const events = Object.entries(ALERT_KINDS).filter(([, k]) => k.lifecycle === "event").map(([kind]) => kind);
-    expect(events.sort()).toEqual(["amount_changed", "bad_source_date", "late_arrival", "locked_change", "stripe_deposit_adjust", "stripe_sales_tax"]);
+    expect(events.sort()).toEqual(["account_gone", "amount_changed", "bad_source_date", "late_arrival", "locked_change", "stripe_deposit_adjust", "stripe_sales_tax"]);
   });
 
   it("種類決定有沒有對象、是情況還是事件、嚴重度由誰給：寫錯編譯不過", () => {
@@ -151,8 +153,8 @@ describe("警示", () => {
 describe("系統狀態", () => {
   it("什麼都還沒發生", async () => {
     expect(await loadStatus(env, "2026-03-17")).toEqual({ alerts: [], review: 0, upcoming: [], lastSync: [], backup: { off: null, last: null } });
-    // Staging without its backup settings says so in place of the last backup (test/backup.test.ts has the rest).
-    expect((await loadStatus({ ...env, ENV_NAME: "staging", CF_API_TOKEN: undefined }, "2026-03-17")).backup.off).toMatch(/^staging 不備份（沒有設定 CF_API_TOKEN/);
+    // Staging without CF_API_TOKEN says so in place of the last backup (test/backup.test.ts has the rest).
+    expect((await loadStatus(envWith(staging), "2026-03-17")).backup.off).toBe("staging 不備份（沒有設定 CF_API_TOKEN）");
     expect(syncSummary([])).toBe("還沒同步過");
   });
 
@@ -186,8 +188,8 @@ describe("系統狀態", () => {
     const ok = await lastRun(db(), "mercury_sync");
     expect(ok?.stats).toBeNull();
     expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("2026-03-09（成功）");
-    await run("r2", "mercury_sync", "running", "2026-03-10T12:00:00Z", null);
-    expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("執行中（執行中）");
+    await run("r2", "mercury_sync", "running", new Date().toISOString(), null);
+    expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toBe("執行中");
     expect((await lastRun(db(), "mercury_sync", true))?.started_at).toBe("2026-03-09T12:00:00Z");
     expect(syncSummary([{ job: "mercury_sync", started_at: "", finished_at: "2026-03-10T18:00:00Z", status: "failed", error: null, stats: null }])).toBe("2026-03-10（失敗：）");
     await run("b1", "daily_backup", "ok", "2026-03-08T12:00:00Z", "2026-03-08T18:05:00Z", "null");

@@ -8,7 +8,7 @@ import { commandTools } from "../src/command/tools";
 import { upsertSourceTxn } from "../src/ledger/write";
 import { NO_CONDITIONS } from "../src/rule-conditions";
 import { saveRule } from "../src/rules";
-import { count, db, freshDb, html, one, post, scripted, sendMessage, src } from "./helpers";
+import { count, db, freshDb, get, html, one, post, scripted, sendMessage, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -120,7 +120,7 @@ describe("提案 for 會計科目: the card and its confirmation", () => {
     expect(res.status).toBe(200);
     const decided = await res.text();
     expect(decided).toContain("已新增");
-    expect(decided).toContain('<a href="/categories#cat-6220">看會計科目</a>');
+    expect(decided).toContain('<a href="/categories/6220">看會計科目</a>');
 
     expect(await getCategory("6220")).toMatchObject({ kind: "expense", name: "線上課程與教材", irs_ref: "Schedule C 第 27a 行", always_review: 1, active: 1, is_5472: 0, sort_order: 500 });
     expect(await getProposal(db(), p.id)).toMatchObject({ status: "confirmed", result_id: "6220" });
@@ -160,7 +160,12 @@ describe("提案 for 會計科目: the card and its confirmation", () => {
     expect((await getCategory("6065"))!.active).toBe(1);
     expect(await audit("6120")).toEqual([{ actor: "user", action: "update" }]);
     for (const [p, code] of [[rename, "6120"], [off, "6200"], [on, "6065"]] as const) expect(await getProposal(db(), p.id)).toMatchObject({ status: "confirmed", result_id: code });
-    expect(await html(`/command/${conversationId}`)).toContain('<a href="/categories#cat-6200">看會計科目</a>');
+    expect(await html(`/command/${conversationId}`)).toContain('<a href="/categories/6200">看會計科目</a>');
+    // The link leads to where it is listed now: the 停用 ones are off the list until asked for
+    const listed = async (code: string) => (await get(`/categories/${code}`)).headers.get("Location");
+    expect(await listed("6200")).toBe("/categories?inactive=1#cat-6200");
+    expect(await listed("6065")).toBe("/categories#cat-6065");
+    expect((await get("/categories/0000")).status).toBe(404);
   });
 
   it("a card made stale says so: the code was taken since, a 規則 now uses the 會計科目, or it is so already; confirming changes nothing", async () => {

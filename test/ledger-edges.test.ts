@@ -8,7 +8,6 @@
 // out by hand above each block and written as literals. Every amount is in cents unless it is a
 // Mercury amount (dollars, as the API sends them); a negative amount is money leaving. Payees and
 // amounts are made up.
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { lockPeriod } from "../src/ledger/periods";
 import { reconcileBalances } from "../src/ledger/reconcile";
@@ -20,8 +19,6 @@ import { buildOwner5472, buildReport, type Report } from "../src/reports/report"
 import { syncMercury } from "../src/sync/mercury";
 import { httpMercury, type MercuryTxn } from "../src/sync/mercury-source";
 import { count, db, freshDb, html, one, urlOf } from "./helpers";
-
-const E = { ...env, MERCURY_API_TOKEN: "secret-token:test" };
 
 /** A Mercury transaction as the API sends it, with fields the sync keeps only in raw_json (merchant, currencyExchangeInfo). */
 type Raw = MercuryTxn & Record<string, unknown>;
@@ -53,7 +50,7 @@ function mercury(bank: Bank): typeof fetch {
   }) as typeof fetch;
 }
 
-const sync = (bank: Bank, today: string) => syncMercury(db(), httpMercury(E, mercury(bank)), today);
+const sync = (bank: Bank, today: string) => syncMercury(db(), httpMercury({ MERCURY_API_TOKEN: "secret-token:test" }, mercury(bank)), today);
 
 /** A Mercury transaction posted at `at` (UTC). A debit card transaction unless `over` says otherwise. */
 const posted = (id: string, amount: number, at: string, payee: string, over: Partial<Raw> = {}): Raw => ({
@@ -213,7 +210,7 @@ describe("refunds", () => {
       { period: "2026-03", cash_in_cents: 104500, cash_out_cents: 75000, income_cents: 100000, expense_cents: 82500 },
       { period: "2026-04", cash_in_cents: 55500, cash_out_cents: 0, income_cents: 0, expense_cents: -67500 },
     ]);
-    expect(await reconcileBalances(db(), "2026-04-10")).toMatchObject([{ account_id: "mercury_A1", book_cents: 85000, source_cents: 85000, matched: true }]);
+    expect(await reconcileBalances(db(), "2026-04-10")).toMatchObject([{ account_id: "mercury_A1", book_cents: 85000, source_cents: 85000, result: "matched" }]);
   });
 });
 
@@ -306,9 +303,9 @@ describe("foreign currency", () => {
   it("when the balances are checked, then the books agree with Mercury's dollar balances to the cent", async () => {
     const rows = await reconcileBalances(db(), "2026-06-15");
 
-    expect(Object.fromEntries(rows.map((r) => [r.account_id, [r.book_cents, r.source_cents, r.matched]]))).toEqual({
-      mercury_A1: [44562, 44562, true],
-      mercury_C1: [-1405, -1405, true],
+    expect(Object.fromEntries(rows.map((r) => [r.account_id, [r.book_cents, r.source_cents, r.result]]))).toEqual({
+      mercury_A1: [44562, 44562, "matched"],
+      mercury_C1: [-1405, -1405, "matched"],
     });
   });
 

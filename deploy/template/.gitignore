@@ -1,8 +1,13 @@
 # API keys on their way to the Worker
 .secrets.*
 
+# Keys and settings that wrangler and other tools read from this folder
+.env*
+.dev.vars*
+
 # A backup downloaded for a restore holds the whole ledger
 *.sql*
 
 .wrangler
 node_modules
+.DS_Store

@@ -1,14 +1,16 @@
 // 所有對交易的寫入都經過這個檔案：去重、關帳檢查、修改紀錄。
-import { asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith, type GuardedChange, type GuardedStatements } from "../lib/audit";
+import { CHANGED_SQL, asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith, type GuardedChange, type GuardedStatements } from "../lib/audit";
 import { UNCATEGORIZED, ownerReviewStatus } from "../category-roles";
 import type { Category } from "../categories";
-import { eventHappened } from "../alerts";
-import { LedgerError, changedMeanwhile } from "../lib/errors";
+import { eventHappened, eventSettled } from "../alerts";
+import { STATUS_LABEL } from "../labels";
+import { LedgerError, allOf, changedMeanwhile } from "../lib/errors";
 import { acceptsManualTxns, getAccount } from "./accounts";
 import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPeriodSql } from "./periods";
-import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, parseDollars, periodOf, ulid } from "../lib/util";
-import { DAY, optional, str, type Form } from "../lib/form";
-import { z } from "zod";
+import { effectiveCategorySql, ownTxnSql } from "./readings";
+import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, periodOf, ulid } from "../lib/util";
+import { choiceField, dayField, moneyField, pickField, readForm, textField, type Form } from "../lib/form";
+import { carriesSalesTax } from "../sync/stripe-facts";
 import { classifiedBy, isAi, type ClassifiedBy } from "./provenance";
 
 /** A row of `transactions`, as this file writes it and everything else reads it. */
@@ -60,9 +62,11 @@ export interface SourceTxn {
 
 export interface UpsertOpts {
   today?: string;
-  /** 已關帳月份；批次同步時先查好傳進來，省掉每筆一次查詢 */
+  /** The closed months, read once for a whole run, to save a query per 交易; without it they are read here */
   locked?: Set<string>;
-  /** 已經查好的既有資料（null = 確定不存在）；不傳就自己查 */
+  /** The 交易 (ids) a closed month keeps a change of the source out of, read once likewise: their locked_change 警示 is open */
+  keptOut?: Set<string>;
+  /** Its row as already read (null: there was none); without it, it is read here */
   existing?: Txn | null;
 }
 
@@ -86,98 +90,185 @@ export async function sourceTxnsByExternalId(db: D1Database, source: SourceTxn["
   return new Map(results.map((t) => [t.external_id!, t]));
 }
 
+/** How the writing of a source's 交易 is decided: today, and whether a day is in a closed month. */
+interface SourceWrite extends Pick<UpsertOpts, "keptOut"> {
+  today: string;
+  isLocked: (day: string) => Promise<boolean>;
+}
+
+/** How many times a source's 交易 is decided again when its row keeps changing meanwhile, before giving up. */
+const SOURCE_TRIES = 5;
+
 /**
- * 寫入或更新一筆來自外部的交易。
- * - 用 (source, external_id) 去重。
- * - 已關帳月份裡的已入帳交易不改，改記警示。
- * - 新入帳的交易日期落在已關帳月份時，記到今天，原始日期保留在 source_date。
- * - 你確認過的分類和備註不會被覆寫。
+ * Records one 交易 as its source reports it, or changes the row it already has.
+ * - (source, external_id) names it, so it is recorded once, whoever records it first: the sync or the webhook.
+ * - A 已入帳 交易 in a closed month does not change: a 警示 says what the source wanted, until a sync after 解除關帳 writes it.
+ * - One newly 已入帳 whose day is in a closed month is recorded today, its own day kept in `source_date`.
+ * - What the owner decided stays: its 分類, its 備註, its 確認. A new amount asks for the 確認 again, and one that passed
+ *   without it (自動) now waits for it; a 警示 says so. One a 調整 moved to another 分類 stays under that one
+ *   (`changeSourceTxn`).
+ * It is decided on the row as it was read (`opts.existing`, read for a whole page of the listing) and written only if
+ * the row and its month are still so: what changed meanwhile (the owner confirmed it, the webhook recorded it, its month
+ * was closed) is read, and it is decided again.
  */
 export async function upsertSourceTxn(db: D1Database, t: SourceTxn, opts: UpsertOpts = {}): Promise<UpsertResult> {
   if (normalizeDay(t.date) !== t.date) throw new LedgerError(`交易日期格式不對：${t.date}`);
-  const now = nowIso();
   const today = opts.today ?? bizDate();
-  const isLocked = async (period: string) => (opts.locked ? opts.locked.has(period) : isLockedDb(db, period));
-  const existing = opts.existing !== undefined ? opts.existing : ((await sourceTxnsByExternalId(db, t.source, [t.external_id])).get(t.external_id) ?? null);
-  const payeeNorm = normPayee(t.payee_raw);
-
-  // 已入帳的交易要記在哪一天：原始日期所在月份已關帳，就改記今天。
-  const bookDate = async (): Promise<{ date: string; late: boolean }> => {
-    if (t.status === "posted" && (await isLocked(periodOf(t.date)))) return { date: today, late: true };
-    return { date: t.date, late: false };
-  };
-  const lateAlert = (id: string) =>
-    eventHappened(db, "late_arrival", id, `交易 ${t.payee_raw ?? ""} ${fmtMoney(t.amount_cents)} 的原始日期 ${t.date} 所在月份已關帳，改記在 ${today}。`);
-
-  if (!existing) {
-    const id = ulid();
-    const { date, late } = await bookDate();
-    await db
-      .prepare(
-        `INSERT INTO transactions (id, account_id, source, external_id, txn_date, source_date, source_ts, amount_cents,
-           payee_raw, payee_norm, description, category_code, status, review_status, raw_json, created_at, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '${UNCATEGORIZED}', ?, ?, ?, ?, ?, 'system')`,
-      )
-      .bind(id, t.account_id, t.source, t.external_id, date, t.date, t.source_ts, t.amount_cents, t.payee_raw, payeeNorm, t.description,
-        t.status, t.status === "posted" ? "needs_review" : "auto", t.raw_json, now, now)
-      .run();
-    if (late) await lateAlert(id);
-    return { id, outcome: "inserted", becamePosted: t.status === "posted" };
+  const read = async () => (await sourceTxnsByExternalId(db, t.source, [t.external_id])).get(t.external_id) ?? null;
+  const { keptOut } = opts;
+  let existing = opts.existing !== undefined ? opts.existing : await read();
+  let isLocked: SourceWrite["isLocked"] = async (day) => (opts.locked ? opts.locked.has(periodOf(day)) : isLockedDb(db, periodOf(day)));
+  for (let i = 0; i < SOURCE_TRIES; i++) {
+    const r = existing ? await changeSourceTxn(db, t, existing, { today, isLocked, keptOut }) : await insertSourceTxn(db, t, { today, isLocked });
+    if (r) return r;
+    existing = await read();
+    isLocked = (day) => isLockedDb(db, periodOf(day));
   }
+  throw changedMeanwhile("這筆交易");
+}
 
-  const changedMoney = existing.amount_cents !== t.amount_cents || existing.status !== t.status;
+/** The day a source's 交易 is booked on: its own, or today when it is 已入帳 and its own is in a closed month (`late`). */
+async function bookDay(t: SourceTxn, at: SourceWrite): Promise<{ date: string; late: boolean }> {
+  const late = t.status === "posted" && (await at.isLocked(t.date));
+  return { date: late ? at.today : t.date, late };
+}
+const lateArrival = (db: D1Database, id: string, t: SourceTxn, today: string) =>
+  eventHappened(db, "late_arrival", id, `交易 ${t.payee_raw || "（無對象）"} ${fmtMoney(t.amount_cents)} 的原始日期 ${t.date} 所在月份已關帳，改記在 ${today}。`);
 
-  if (existing.status === "posted" && (await isLocked(periodOf(existing.txn_date)))) {
-    if (!changedMoney) return { id: existing.id, outcome: "unchanged", becamePosted: false };
-    await eventHappened(db, "locked_change", existing.id,
-      `來源想修改已關帳的交易（${existing.txn_date} ${existing.payee_raw ?? ""}）：金額 ${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，狀態 ${existing.status} → ${t.status}。沒有寫入；請解除關帳後重新同步。`);
-    return { id: existing.id, outcome: "blocked", becamePosted: false };
+/** A 交易 the ledger did not have; null, with nothing written, when it has it by now, or its month was closed since. */
+async function insertSourceTxn(db: D1Database, t: SourceTxn, at: SourceWrite): Promise<UpsertResult | null> {
+  const id = ulid();
+  const now = nowIso();
+  const posted = t.status === "posted";
+  const { date, late } = await bookDay(t, at);
+  const r = await db
+    .prepare(
+      `INSERT INTO transactions (id, account_id, source, external_id, txn_date, source_date, source_ts, amount_cents,
+         payee_raw, payee_norm, description, category_code, status, review_status, raw_json, created_at, updated_at, updated_by)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '${UNCATEGORIZED}', ?, ?, ?, ?, ?, 'system'
+       WHERE NOT EXISTS (SELECT 1 FROM transactions WHERE source = ? AND external_id = ?) AND (? OR ${openPeriodSql("?")})`,
+    )
+    .bind(id, t.account_id, t.source, t.external_id, date, t.date, t.source_ts, t.amount_cents, t.payee_raw, normPayee(t.payee_raw), t.description,
+      t.status, posted ? "needs_review" : "auto", t.raw_json, now, now, t.source, t.external_id, posted ? 0 : 1, date)
+    .run();
+  if (!r.meta.changes) return null;
+  if (late) await lateArrival(db, id, t, at.today);
+  return { id, outcome: "inserted", becamePosted: posted };
+}
+
+/** What a source's change is decided on, held as read: what it may set, and what the owner may have decided meanwhile. */
+const SOURCE_HOLDS = ["status", "amount_cents", "txn_date", "source_date", "payee_raw", "description", "category_code", "review_status", "classified_by"] as const satisfies (keyof Txn)[];
+
+/** A 調整 of a 交易: the day it is dated, and the 會計科目 it took the amount out of and booked it in. */
+interface Adjustment {
+  day: string;
+  from: string;
+  to: string;
+}
+
+/** The 調整 of a 交易 as its rows stand: how many rows there are, and the 調整 not taken back, the latest first. */
+async function adjustmentsOf(db: D1Database, id: string): Promise<{ rows: number; standing: Adjustment[] }> {
+  const { results } = await db
+    .prepare("SELECT txn_date, category_code, updated_by FROM transactions WHERE adjusts_txn_id = ? ORDER BY created_at, rowid")
+    .bind(id)
+    .all<Pick<Txn, "txn_date" | "category_code" | "updated_by">>();
+  // The system takes back all there are at once, so what stands is what the owner recorded since. A 調整's two rows are
+  // written one after the other: the reversal, then the rebook.
+  const standing: Adjustment[] = [];
+  for (let i = results.length - 2; i >= 0 && results[i].updated_by === "user"; i -= 2) {
+    standing.push({ day: results[i].txn_date, from: results[i].category_code, to: results[i + 1].category_code });
   }
-
-  const becamePosted = existing.status !== "posted" && t.status === "posted";
-  let txnDate = existing.txn_date;
-  let late = false;
-  if (becamePosted || existing.status !== "posted") ({ date: txnDate, late } = await bookDate());
-
-  const amountChangedAfterConfirm = existing.review_status === "confirmed" && existing.amount_cents !== t.amount_cents;
-  let reviewStatus = existing.review_status;
-  if (amountChangedAfterConfirm) reviewStatus = "needs_review";
-  else if (becamePosted && !existing.classified_by) reviewStatus = "needs_review";
-
-  const unchanged = !changedMoney && txnDate === existing.txn_date && existing.payee_raw === t.payee_raw &&
-    existing.description === t.description && existing.source_date === t.date && reviewStatus === existing.review_status;
-  if (unchanged) return { id: existing.id, outcome: "unchanged", becamePosted: false };
-
-  const stmts = [
-    db
-      .prepare(
-        `UPDATE transactions SET status = ?, amount_cents = ?, txn_date = ?, source_date = ?, source_ts = ?, payee_raw = ?, payee_norm = ?,
-           description = ?, raw_json = ?, review_status = ?, updated_at = ?, updated_by = 'system' WHERE id = ?`,
-      )
-      .bind(t.status, t.amount_cents, txnDate, t.date, t.source_ts, t.payee_raw, payeeNorm, t.description, t.raw_json, reviewStatus, now, existing.id),
-  ];
-  if (changedMoney) {
-    stmts.push(auditEntry(db, { actor: "system", action: "source_update", entity: "transaction", id: existing.id, before: { status: existing.status, amount_cents: existing.amount_cents, txn_date: existing.txn_date }, after: { status: t.status, amount_cents: t.amount_cents, txn_date: txnDate } }));
-  }
-  await db.batch(stmts);
-  if (late) await lateAlert(existing.id);
-  if (amountChangedAfterConfirm) {
-    await eventHappened(db, "amount_changed", existing.id, `已確認的交易金額被來源改動：${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，已改回待確認。`);
-  }
-  return { id: existing.id, outcome: "updated", becamePosted };
+  return { rows: results.length, standing };
 }
 
 /**
- * SQL: the effective 分類 of the 交易 `t` (the transactions alias), the 會計科目 its amount sits in once its 調整 are
- * counted: its own 分類 until a 調整 moves it, then the latest 調整's. A 調整 reverses the effective 分類 and books the
- * new one, so corrections chain, and over the 交易 and its 調整 the effective 分類 is the one 會計科目 whose amounts do
- * not sum to 0. It is found from those sums, as the P&L adds them, not from the 調整's times, which two 調整 in the same
- * millisecond would share. A $0 交易 has no 調整 (`txnBlockers`), so the sums never have to tell its 會計科目 apart.
+ * The source's change to a 交易 the ledger has; null, with nothing written, when the row or its month is no longer as
+ * read. A 調整 is only for a closed month, so when the source changes the amount or the status of one that was adjusted,
+ * its month open again, each 調整 is taken back (another pair: 調整 rows are added, never changed) and the 交易 is booked
+ * in the 分類 they left it in. Left as they were, the 調整's rows would no longer be the 交易's amount: it would count in
+ * part under each 分類, and no 調整 could correct it any more. Each is taken back on the day it is dated, so that its
+ * month, and its tax year, are as if it had not been made; one in a closed month, which does not change, today.
  */
-export const effectiveCategorySql = (t: string) =>
-  `COALESCE((SELECT a.category_code FROM transactions a
-     WHERE a.adjusts_txn_id = ${t}.id AND a.status = 'posted' AND a.category_code != ${t}.category_code
-     GROUP BY a.category_code HAVING SUM(a.amount_cents) = ${t}.amount_cents), ${t}.category_code)`;
+async function changeSourceTxn(db: D1Database, t: SourceTxn, existing: Txn, at: SourceWrite): Promise<UpsertResult | null> {
+  const { id } = existing;
+  const wasPosted = existing.status === "posted";
+  // An answer from before it was posted: the webhook recorded it between the sync's page and here
+  if (wasPosted && t.status === "pending") return { id, outcome: "unchanged", becamePosted: false };
+  const changedMoney = existing.amount_cents !== t.amount_cents || existing.status !== t.status;
+  /** The source says what the books have: a change of its a closed month kept out before is not asked for any more */
+  const unchanged = async (): Promise<UpsertResult> => {
+    if (wasPosted && (!at.keptOut || at.keptOut.has(id))) await eventSettled(db, "locked_change", id);
+    return { id, outcome: "unchanged", becamePosted: false };
+  };
+  if (wasPosted && (await at.isLocked(existing.txn_date))) {
+    if (!changedMoney) return unchanged();
+    await eventHappened(db, "locked_change", id,
+      `來源想修改已關帳的交易（${existing.txn_date} ${existing.payee_raw || "（無對象）"}）：金額 ${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，狀態 ${STATUS_LABEL[existing.status]} → ${STATUS_LABEL[t.status]}。沒有寫入；請解除關帳後重新同步。`);
+    return { id, outcome: "blocked", becamePosted: false };
+  }
+
+  const becamePosted = !wasPosted && t.status === "posted";
+  const { date, late } = wasPosted ? { date: existing.txn_date, late: false } : await bookDay(t, at);
+  if (!changedMoney && date === existing.txn_date && existing.payee_raw === t.payee_raw && existing.description === t.description && existing.source_date === t.date) return unchanged();
+
+  /** Its 調整, when this change touches what their rows add up to, and the 分類 they left it in */
+  const adjusted = wasPosted && changedMoney ? await adjustmentsOf(db, id) : null;
+  const standing = adjusted?.standing ?? [];
+  const movedTo = standing[0]?.to ?? null;
+  const amountChanged = existing.amount_cents !== t.amount_cents;
+  // Confirmed by the owner, or by the 調整 they recorded
+  const amountChangedAfterConfirm = amountChanged && (existing.review_status === "confirmed" || !!movedTo);
+  const passedBefore = amountChanged && existing.review_status === "auto" && wasPosted && !movedTo;
+  const review = amountChangedAfterConfirm || (wasPosted && amountChanged) || (becamePosted && !existing.classified_by) ? "needs_review" : existing.review_status;
+
+  const now = nowIso();
+  const takenBack: { day: string; ids: string[]; statements: D1PreparedStatement[] }[] = [];
+  for (const a of standing) {
+    const day = (await at.isLocked(a.day)) ? at.today : a.day;
+    takenBack.push({ day, ...adjustmentPair(db, existing, a.to, a.from, { day, reason: `來源改了這筆交易，月份已重新打開：沖回之前的調整，直接記在 ${movedTo}`, by: "system", when: CHANGED_SQL }) });
+  }
+  const recorded = (row: Pick<Txn, "status" | "amount_cents" | "txn_date" | "review_status" | "category_code">) => ({
+    status: row.status, amount_cents: row.amount_cents, txn_date: row.txn_date,
+    ...(review !== existing.review_status ? { review_status: row.review_status } : {}),
+    ...(movedTo ? { category_code: row.category_code } : {}),
+  });
+  const g = guardedChange(db, {
+    entity: "transaction",
+    id,
+    guard: [
+      ...SOURCE_HOLDS.map((k) => `${k} IS ?`),
+      `(status != 'posted' OR ${openPeriodSql()})`,
+      `(? OR ${openPeriodSql("?")})`,
+      // No 調整 was recorded meanwhile, and no month one is taken back in was closed
+      ...(adjusted ? ["(SELECT COUNT(*) FROM transactions a WHERE a.adjusts_txn_id = transactions.id) = ?"] : []),
+      ...takenBack.map(() => openPeriodSql("?")),
+    ].join(" AND "),
+    binds: [...SOURCE_HOLDS.map((k) => existing[k]), t.status === "posted" ? 0 : 1, date, ...(adjusted ? [adjusted.rows] : []), ...takenBack.map((x) => x.day)],
+    ...(takenBack.length ? { before: takenBack.flatMap((x) => x.statements), chained: true } : {}),
+    set: `status = ?, amount_cents = ?, txn_date = ?, source_date = ?, source_ts = ?, payee_raw = ?, payee_norm = ?, description = ?, raw_json = ?, review_status = ?,
+      ${movedTo ? `category_code = ?, classified_by = '${classifiedBy.user}', ` : ""}updated_at = ?, updated_by = 'system'`,
+    setBinds: [t.status, t.amount_cents, date, t.date, t.source_ts, t.payee_raw, normPayee(t.payee_raw), t.description, t.raw_json, review, ...(movedTo ? [movedTo] : []), now],
+    audit: changedMoney
+      ? {
+          actor: "system",
+          action: "source_update",
+          before: recorded(existing),
+          after: { ...recorded({ ...t, txn_date: date, review_status: review, category_code: movedTo ?? existing.category_code }), ...(takenBack.length ? { entries: takenBack.flatMap((x) => x.ids) } : {}) },
+        }
+      : [],
+  });
+  if ((await commitChange(db, g)) !== "changed") return null;
+  if (late) await lateArrival(db, id, t, at.today);
+  if (wasPosted && changedMoney) await eventSettled(db, "locked_change", id);
+  if (amountChangedAfterConfirm) {
+    await eventHappened(db, "amount_changed", id,
+      `已確認的交易金額被來源改動：${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，已改回待確認。${movedTo ? `之前的調整已沖回，這筆直接記在 ${movedTo}。` : ""}`);
+  }
+  if (passedBefore) {
+    await eventHappened(db, "amount_changed", id, `自動分類的交易金額被來源改動：${fmtMoney(existing.amount_cents)} → ${fmtMoney(t.amount_cents)}，已改到待確認。`);
+  }
+  return { id, outcome: "updated", becamePosted };
+}
 
 /**
  * SQL select-list: the columns `TxnState` adds to the transactions row `t`: `locked` (its month is closed) and
@@ -209,7 +300,7 @@ const CANNOT_EDIT = "不能修改。要更正分類請用「調整」。";
  */
 export type TxnAction = "edit" | "void" | "adjust" | "reclassify";
 /** What the action rules read of a 交易: its own columns, and those `txnStateSql` adds. */
-export type TxnState = Pick<Txn, "status" | "source" | "review_status" | "txn_date" | "amount_cents" | "category_code" | "adjusts_txn_id"> & {
+export type TxnState = Pick<Txn, "status" | "source" | "review_status" | "txn_date" | "amount_cents" | "category_code" | "adjusts_txn_id" | "raw_json"> & {
   /** Its month is closed */
   locked: number | boolean;
   /** Its effective 分類: its own, or the one its latest 調整 booked */
@@ -221,7 +312,9 @@ export type TxnState = Pick<Txn, "status" | "source" | "review_status" | "txn_da
  * check the same, so the two never disagree. `confirm` is not a button of its own: it says whether the 交易 can end
  * confirmed with the 分類 it has (only 已入帳, never 待分類, not in a closed month, ADR 0003); the owner's write
  * (`ownerChangeStatements`) checks it whenever a change confirms the 交易, and the AI 指令's 確認交易 提案 reads it. A 交易
- * already confirmed is not refused by it: confirming it again changes nothing.
+ * already confirmed is not refused by it: confirming it again changes nothing. Under which 會計科目 a 交易 can be filed
+ * is `correctionTo`'s to say.
+ * A Stripe payment that carries sales tax is never sent to the AI (ADR 0011 §11), so `reclassify` is refused for it.
  * A 調整 is changed only by adjusting its original 交易 again, so neither of its two 交易 can be edited, voided or
  * adjusted: each would leave the pair not summing to 0 or reversing a 分類 the original no longer has. For the same
  * reason a 交易 its 調整 moved to another 分類 is corrected only by another 調整, also once its month is reopened.
@@ -257,7 +350,7 @@ export function txnBlockers(t: TxnState): Record<TxnAction | "confirm", LedgerEr
           ? lockedError(period, "不能重新分類")
           : t.adjusts_txn_id
             ? new LedgerError("調整分錄不能重新分類")
-            : adjusted("不能重新分類"),
+            : (adjusted("不能重新分類") ?? (carriesSalesTax(t) ? new LedgerError("這筆 Stripe 收款含銷售稅，不送 AI 分類，請自己選分類（見 ADR 0011）") : null)),
     confirm: !posted
       ? new LedgerError("只有已入帳的交易可以確認")
       : t.category_code === UNCATEGORIZED
@@ -293,7 +386,7 @@ const NEEDS = {
   unconfirmed: (t: string) => `${t}.review_status != 'confirmed'`,
   notOwnerFiled: (t: string) => `${t}.classified_by IS NOT '${classifiedBy.user}'`,
   uncategorized: (t: string) => `${t}.category_code = '${UNCATEGORIZED}'`,
-  notAdjusted: (t: string) => `${t}.adjusts_txn_id IS NULL AND ${effectiveCategorySql(t)} = ${t}.category_code`,
+  notAdjusted: (t: string) => `${ownTxnSql(t)} AND ${effectiveCategorySql(t)} = ${t}.category_code`,
 } as const;
 type Need = keyof typeof NEEDS;
 const needsSql = (needs: readonly Need[], t: string) => needs.map((n) => NEEDS[n](t)).join(" AND ");
@@ -301,11 +394,20 @@ const needsSql = (needs: readonly Need[], t: string) => needs.map((n) => NEEDS[n
 /** Open to automatic 分類: 已入帳, not confirmed, in a month that is not closed, and not filed by the owner. */
 const AUTO_CLASSIFIABLE = ["posted", "unconfirmed", "open", "notOwnerFiled"] as const satisfies Need[];
 
-/** The longest 備註 a 交易 takes: every write of a 備註 checks it (`noteProblem`), and the forms type it. */
-export const NOTE_MAX = 500;
-
-/** Why `note` cannot be a 交易's 備註, or null. */
-const noteProblem = (note: string | null | undefined): LedgerError | null => ((note ?? "").length > NOTE_MAX ? new LedgerError(`備註最多 ${NOTE_MAX} 個字`) : null);
+/** What the owner writes on a 交易, by the field's name in a form: every write here checks it, whoever asks for it. */
+export const TXN_FIELDS = {
+  account_id: pickField("帳戶"),
+  txn_date: dayField("日期", { past: true }),
+  /** In dollars, over zero: the direction is asked beside it */
+  amount: moneyField("金額"),
+  direction: choiceField("方向", ["out", "in"]),
+  payee: textField("對象", 200, { required: true }),
+  description: textField("說明", 500),
+  category_code: pickField("分類"),
+  note: textField("備註", 500),
+  /** Why a 調整 is made; both its 交易 keep it as their 備註 */
+  reason: textField("調整原因", 500, { required: true }),
+};
 
 /**
  * Why the owner cannot change this 交易's 備註 now; null when they can. The 備註 is commentary, not an accounting
@@ -331,34 +433,20 @@ interface OwnerChange {
   reason?: string;
 }
 
-/** What the owner's writes are decided on: the columns they hold as read. A caller may name some it decided on earlier. */
-export type DecidedOn = Partial<Pick<Txn, (typeof OWNER_HOLDS)[number]>>;
+/** What every page shows of a 交易 the owner decides on, for its form to send along (`shown` of a `Send`), under its effective 分類. */
+export const txnShown = (t: Pick<StatedTxn, "txn_date" | "amount_cents" | "payee_raw" | "effective_category_code">) =>
+  ({ txn_date: t.txn_date, amount_cents: t.amount_cents, payee: t.payee_raw, category_code: t.effective_category_code });
 
 /**
  * What the owner's writes hold as read (`asReadChange`): the state the action rules judge (`txnBlockers`: its status,
- * month, amount, 分類 and effective 分類), its review status and 備註, and who filed it with what confidence (what
- * makes a card 有把握). The month and the effective 分類 are not columns: `stateAsRead` holds them.
+ * month, amount, 分類 and effective 分類), the payee, its review status and 備註, and who filed it with what confidence
+ * (what makes a card 有把握). The month and the effective 分類 are not columns: `stateAsRead` holds them.
  */
-const OWNER_HOLDS = ["status", "txn_date", "amount_cents", "category_code", "review_status", "note", "classified_by", "ai_confidence"] as const satisfies (keyof Txn)[];
+const OWNER_HOLDS = ["status", "txn_date", "amount_cents", "payee_raw", "category_code", "review_status", "note", "classified_by", "ai_confidence"] as const satisfies (keyof Txn)[];
 const stateAsRead = (t: StatedTxn) => ({
   guard: `${lockedFlagSql()} = ? AND (${effectiveCategorySql("transactions")}) = ?`,
   binds: [t.locked ? 1 : 0, t.effective_category_code],
 });
-
-/**
- * The 交易 as read, refused (409, nothing written) when it is no longer as the caller decided (`decidedOn`); a 分類
- * that changed is named, so the owner sees what they would have confirmed.
- */
-async function requireTxnAsDecided(db: D1Database, id: string, decidedOn: DecidedOn = {}): Promise<StatedTxn> {
-  const t = await requireTxn(db, id);
-  for (const [k, v] of Object.entries(decidedOn)) {
-    if (t[k as keyof DecidedOn] === v) continue;
-    if (k !== "category_code") throw changedMeanwhile("這筆交易");
-    const cat = await db.prepare("SELECT name FROM categories WHERE code = ?").bind(t.category_code).first<{ name: string }>();
-    throw new LedgerError(`這筆交易的分類剛剛變成 ${t.category_code}${cat ? ` ${cat.name}` : ""}，請重新整理再確認`, 409);
-  }
-  return t;
-}
 
 /**
  * The owner's change to one 交易, held as it was read (`asReadChange`): one UPDATE and one audit entry, after all of
@@ -383,13 +471,14 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
   if (review !== t.review_status && t.locked) throw lockedError(periodOf(t.txn_date), "不能確認");
   const note = ch.note === undefined ? t.note : ch.note || null;
   if (note !== t.note) {
-    const why = noteBlocker(t) ?? noteProblem(note);
+    const why = noteBlocker(t) ?? TXN_FIELDS.note.problem(note);
     if (why) throw why;
   }
   return asReadChange(db, {
     entity: "transaction",
     id: t.id,
     read: t,
+    shows: txnShown(t),
     holds: OWNER_HOLDS,
     ...stateAsRead(t),
     next: { category_code: code, review_status: review, note },
@@ -404,20 +493,21 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
  * read, and, with statements of the caller's, when it changes nothing. Otherwise a change that changes nothing writes
  * nothing.
  */
-async function ownerChange(db: D1Database, id: string, ch: OwnerChange, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
-  const txn = await requireTxnAsDecided(db, id, opts.decidedOn);
-  if ((await commitChange(db, await ownerChangeStatements(db, txn, ch), { commitWith: opts.commitWith, refuseMeanwhile: true })) === "nothing_to_change") return txn;
+async function ownerChange(db: D1Database, id: string, ch: OwnerChange, opts: CommitWith = {}): Promise<Txn> {
+  const txn = await requireTxn(db, id);
+  if ((await commitChange(db, await ownerChangeStatements(db, txn, ch), { ...opts, refuseMeanwhile: true })) === "nothing_to_change") return txn;
   return (await getTxn(db, id))!;
 }
 
-/** The owner changes a 交易's 分類 or note. Filing it under any 會計科目 but 待分類 confirms it. */
+/** The owner changes a 交易's 分類 or note. Filing it under any 會計科目 but 待分類 confirms it. `decidedOn` as in `confirmTxn`. */
 export async function updateTxnByUser(db: D1Database, id: string, patch: { category_code?: string; note?: string | null }, opts: CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, patch, opts);
 }
 
 /**
  * The owner changes only a 交易's 備註 ("" clears it): one UPDATE of the note and one audit entry, never its 分類 or
- * review status, so a 交易 in a closed month takes it too. Refused where `noteBlocker` says so.
+ * review status, so a 交易 in a closed month takes it too. Refused where `noteBlocker` says so. `decidedOn` as in
+ * `confirmTxn`.
  */
 export async function updateTxnNote(db: D1Database, id: string, note: string, opts: CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, { note }, opts);
@@ -425,9 +515,9 @@ export async function updateTxnNote(db: D1Database, id: string, note: string, op
 
 /**
  * The owner confirms the current 分類. Refused while it is 待分類, and in a closed month (ADR 0003). `decidedOn`: what
- * the owner saw when deciding (the AI 指令's 確認交易 card: its 分類); a 交易 no longer so is refused (409).
+ * the owner saw when deciding (`txnShown`); a 交易 no longer so is refused (409), unless it is confirmed already.
  */
-export async function confirmTxn(db: D1Database, id: string, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
+export async function confirmTxn(db: D1Database, id: string, opts: CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, { confirm: true }, opts);
 }
 
@@ -439,7 +529,7 @@ export type Correction = "edit" | "adjust";
 
 /**
  * How a correction of this 交易's 分類 would be made now, or why it cannot be (it is not 已入帳, it is one of a 調整's
- * two 交易, or it is $0 in a closed month).
+ * two 交易, or it is $0 in a closed month), whatever the 會計科目: `correctionTo` judges that too.
  */
 export function correctionFor(t: TxnState): Correction | LedgerError {
   const b = txnBlockers(t);
@@ -447,6 +537,27 @@ export function correctionFor(t: TxnState): Correction | LedgerError {
   if (!b.adjust) return "adjust";
   // In a closed month the edit's refusal only says to use a 調整, so the 調整's own refusal says why
   return (t.locked ? b.adjust : b.edit)!;
+}
+
+/** The 會計科目 a correction names: not `active` when it was turned off or there is none by that code. */
+export interface CorrectionTarget {
+  code: string;
+  active: boolean;
+}
+const targetOf = async (db: D1Database, code: string): Promise<CorrectionTarget> => ({ code, active: await isActiveCategory(db, code) });
+
+/**
+ * What correcting this 交易 to a 會計科目 would be now: an edit, a 調整, "unchanged" (it counts there already), or why
+ * it cannot be. Either way the 交易 ends confirmed, so never on 待分類: a 調整 to it would wait where no page lists it,
+ * and the month it is dated in could not be closed. The one answer: `correctCategory` writes by it, and the AI 指令's
+ * 改分類 提案 is made, shown and confirmed by it.
+ */
+export function correctionTo(t: TxnState, to: CorrectionTarget): Correction | "unchanged" | LedgerError {
+  const how = correctionFor(t);
+  if (how instanceof LedgerError) return how;
+  if (to.code === t.effective_category_code) return "unchanged";
+  if (to.code === UNCATEGORIZED) return how === "adjust" ? new LedgerError("調整要選一個分類，不能調整成待分類") : txnBlockers({ ...t, category_code: to.code }).confirm!;
+  return to.active ? how : inactiveCategory(to.code);
 }
 
 /**
@@ -458,33 +569,38 @@ export function correctionFor(t: TxnState): Correction | LedgerError {
  *   refused.
  * A caller with no reason to give (no `reason` at all, like the 儲存並確認 form) always edits, and an edit is refused
  * where a 調整 is needed. One commit, with `commitWith` in it. An edit holds the 交易 as it was read, and
- * `decidedOn` names what the caller decided on before that (確認全部有把握的: the card it judged 有把握): a 交易 that
- * changed meanwhile is refused (409) with nothing written.
+ * `decidedOn` names what the caller decided on before that (what a page showed; 確認全部有把握的: the card it judged
+ * 有把握): a 交易 that changed meanwhile is refused (409) with nothing written, unless it is as corrected already.
  */
 export async function correctCategory(
   db: D1Database,
   id: string,
   change: { category_code?: string; note?: string | null; reason?: string },
-  opts: { today?: string; decidedOn?: DecidedOn } & CommitWith = {},
+  { today, ...opts }: { today?: string } & CommitWith = {},
 ): Promise<{ via: Correction; txn: Txn }> {
-  const t = await requireTxnAsDecided(db, id, opts.decidedOn);
-  const now = correctionFor(t);
-  if (now instanceof LedgerError) throw now;
-  const via = change.reason === undefined ? "edit" : now;
-  if (via === "edit") {
-    await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }), { commitWith: opts.commitWith, refuseMeanwhile: true });
-    return { via, txn: (await getTxn(db, id))! };
+  const t = await requireTxn(db, id);
+  const to = await targetOf(db, change.category_code ?? t.effective_category_code);
+  const how = correctionTo(t, to);
+  if (how instanceof LedgerError) throw how;
+  const { reason } = change;
+  // An edit takes a reason but does not need one
+  const tooLong = reason?.trim() ? TXN_FIELDS.reason.problem(reason) : null;
+  if (tooLong) throw tooLong;
+  if (reason === undefined || correctionFor(t) === "edit") {
+    await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }), { ...opts, refuseMeanwhile: true });
+    return { via: "edit", txn: (await getTxn(db, id))! };
   }
-  const stmts = await adjustStatements(db, t, change.category_code ?? t.effective_category_code, change.reason ?? "", opts.today ?? bizDate());
+  if (how === "unchanged") throw new LedgerError(`新分類和目前的分類 ${to.code} 相同`);
+  const stmts = await adjustStatements(db, t, to.code, reason, today ?? bizDate());
   try {
-    await commitChange(db, newRows("transaction", stmts), { commitWith: opts.commitWith });
+    await commitChange(db, newRows("transaction", stmts, { ...t, ...txnShown(t) }), opts);
   } catch (e) {
     // Another 調整 of this 交易 was recorded after it was read here (a form sent twice, say): this one would reverse a
     // 分類 the 交易 no longer has, so trg_txn_adjust_chain aborted the whole batch
     if (e instanceof Error && e.message.includes("adjusted meanwhile")) throw new LedgerError("這筆交易剛剛已經調整過了，請重新整理再看一次", 409);
     throw e;
   }
-  return { via, txn: (await getTxn(db, id))! };
+  return { via: "adjust", txn: (await getTxn(db, id))! };
 }
 
 /**
@@ -493,14 +609,11 @@ export async function correctCategory(
  */
 export const MAX_MANUAL_CENTS = 100_000_000_000;
 
-/** 新增交易表單：金額是正數，方向另選；日期不能是未來。格式不對丟 LedgerError 或 ZodError（400）。 */
+/** The 新增交易 form: a positive amount, with its direction beside it. Throws LedgerError on a value a field cannot take. */
 export function manualTxnFromForm(b: Form): ManualTxnInput {
-  const cents = parseDollars(str(b.amount));
-  if (cents == null || cents <= 0) throw new LedgerError("金額格式不對，請輸入正數，例如 49.00");
-  const v = z
-    .object({ account_id: z.string().min(1), txn_date: DAY, payee: z.string().min(1).max(200), category_code: z.string().min(1) })
-    .parse({ account_id: str(b.account_id), txn_date: str(b.txn_date), payee: str(b.payee), category_code: str(b.category_code) });
-  return { ...v, amount_cents: str(b.direction) === "in" ? cents : -cents, description: optional(b.description), note: optional(b.note) };
+  const { reason: _, ...fields } = TXN_FIELDS;
+  const { amount, direction, ...v } = readForm(b, fields);
+  return { ...v, amount_cents: direction === "in" ? amount : -amount, description: v.description || null, note: v.note || null };
 }
 
 export interface ManualTxnInput {
@@ -514,8 +627,8 @@ export interface ManualTxnInput {
 }
 
 /**
- * Why a 手動交易 cannot be recorded now: every reason, in the order createManualTxn refuses with them; empty when it can
- * be. A closed month is the only 409 among them, the one the owner can lift (by unlocking the month) before recording.
+ * Why a 手動交易 cannot be recorded now: every reason, in the order createManualTxn gives them; empty when it can be.
+ * A closed month is the only 409 among them, the one the owner can lift (by unlocking the month) before recording.
  * A 手動交易 is a 股東代墊, what the owner bought with their own money, so its 會計科目 is an expense or an asset (the
  * owner's decision): never 股東往來, income or 待分類. The 新增交易 form and the AI 指令's 股東代墊 提案 (when
  * proposed, shown and confirmed) ask this same question instead of restating the checks.
@@ -534,9 +647,11 @@ export async function manualTxnProblems(db: D1Database, input: ManualTxnInput, t
       : Math.abs(input.amount_cents) > MAX_MANUAL_CENTS
         ? new LedgerError(`金額太大，一筆最多 ${fmtMoney(MAX_MANUAL_CENTS)}`)
         : null,
-    noteProblem(input.note),
+    TXN_FIELDS.payee.problem(input.payee),
+    TXN_FIELDS.description.problem(input.description),
+    TXN_FIELDS.note.problem(input.note),
     // A day that does not exist is in no month, so in no report
-    !isDay(input.txn_date) ? new LedgerError(`沒有 ${input.txn_date} 這一天`) : input.txn_date > today ? new LedgerError("日期不能是未來") : null,
+    !isDay(input.txn_date) ? new LedgerError(`沒有 ${input.txn_date} 這一天`) : TXN_FIELDS.txn_date.problem(input.txn_date, today),
     locked ? lockedError(period, "不能新增交易到這個月") : null,
     !cat?.active
       ? inactiveCategory(input.category_code)
@@ -548,30 +663,50 @@ export async function manualTxnProblems(db: D1Database, input: ManualTxnInput, t
 }
 
 /**
- * The INSERT of a 交易 the owner records by hand: a 手動交易, or either of a 調整's two 交易. Always manual, 已入帳 and
- * filed by the owner, dated `txn_date` both in the books and at its source.
+ * The INSERT of a 交易 no source reports: a 手動交易, or either of a 調整's two. Always manual, 已入帳 and filed by the
+ * owner, dated `txn_date` both in the books and at its source. `by`: who writes it (the system only takes a 調整 back);
+ * `when`: written only if this SQL condition holds as the batch runs (constants).
  */
 function ownerTxnInsert(
   db: D1Database,
   r: Pick<Txn, "id" | "account_id" | "txn_date" | "amount_cents" | "payee_raw" | "payee_norm" | "description" | "category_code" | "review_status" | "adjusts_txn_id" | "note">,
-  now = nowIso(),
+  { by = "user", when = "1" }: { by?: "user" | "system"; when?: string } = {},
 ): D1PreparedStatement {
+  const now = nowIso();
   return db
     .prepare(
       `INSERT INTO transactions (id, account_id, source, txn_date, source_date, amount_cents, payee_raw, payee_norm, description,
          category_code, status, review_status, classified_by, adjusts_txn_id, note, created_at, updated_at, updated_by)
-       VALUES (?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, 'posted', ?, '${classifiedBy.user}', ?, ?, ?, ?, 'user')`,
+       SELECT ?, ?, 'manual', ?, ?, ?, ?, ?, ?, ?, 'posted', ?, '${classifiedBy.user}', ?, ?, ?, ?, ? WHERE ${when}`,
     )
-    .bind(r.id, r.account_id, r.txn_date, r.txn_date, r.amount_cents, r.payee_raw, r.payee_norm, r.description, r.category_code, r.review_status, r.adjusts_txn_id, r.note, now, now);
+    .bind(r.id, r.account_id, r.txn_date, r.txn_date, r.amount_cents, r.payee_raw, r.payee_norm, r.description, r.category_code, r.review_status, r.adjusts_txn_id, r.note, now, now, by);
 }
 
 /**
- * Records a 手動交易, refused with the first of `manualTxnProblems`. Only on a manual account (股東代墊): a bank
+ * The two 交易 of a 調整 of `t`, dated `day`, of opposite amounts, on its account, so they sum to 0 and its balance
+ * does not change: one takes the amount out of the 會計科目 `from`, one books it in `to`. Both keep the reason as their
+ * 備註. The reversal is written first: trg_txn_adjust_chain (migration 0019) checks each against the 交易 as it stands then.
+ */
+function adjustmentPair(db: D1Database, t: Txn, from: string, to: string, at: { day: string; reason: string; by?: "user" | "system"; when?: string }): { ids: string[]; statements: D1PreparedStatement[] } {
+  const mk = (amount: number, code: string, what: string) => {
+    const id = ulid();
+    const stmt = ownerTxnInsert(db, {
+      id, account_id: t.account_id, txn_date: at.day, amount_cents: amount, payee_raw: t.payee_raw, payee_norm: t.payee_norm,
+      description: `調整 ${t.txn_date} 的交易：${what}`, category_code: code, review_status: "confirmed", adjusts_txn_id: t.id, note: at.reason,
+    }, at);
+    return { id, stmt };
+  };
+  const pair = [mk(-t.amount_cents, from, `沖回 ${from}`), mk(t.amount_cents, to, `改記 ${to}`)];
+  return { ids: pair.map((x) => x.id), statements: pair.map((x) => x.stmt) };
+}
+
+/**
+ * Records a 手動交易, refused with all of `manualTxnProblems`. Only on a manual account (股東代墊): a bank
  * account's 交易 come from the bank, and one added by hand would break the balance check.
  * `id`: the 交易's id, for a caller that needs it before the write (a 收據 stored first is filed under it).
  */
 export async function createManualTxn(db: D1Database, input: ManualTxnInput, today = bizDate(), opts: { id?: string } & CommitWith = {}): Promise<Txn> {
-  const [problem] = await manualTxnProblems(db, input, today);
+  const problem = allOf(await manualTxnProblems(db, input, today));
   if (problem) throw problem;
   const id = opts.id ?? ulid();
   await commitChange(
@@ -590,10 +725,10 @@ export async function createManualTxn(db: D1Database, input: ManualTxnInput, tod
 }
 
 /**
- * Voids a 手動交易; a bank's 交易 cannot be voided. Written only if the 交易 is still as it was read: one voided or
- * changed meanwhile is refused (409) with nothing written.
+ * Voids a 手動交易; a bank's 交易 cannot be voided. Written only if the 交易 is still as it was read, and as the owner
+ * saw it (`decidedOn`): one voided or changed meanwhile is refused (409) with nothing written.
  */
-export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
+export async function voidManualTxn(db: D1Database, id: string, opts: CommitWith = {}): Promise<void> {
   const txn = await requireTxn(db, id);
   if (txn.source === "manual" && txn.status === "void") return;
   assertTxnAction(txn, "void");
@@ -601,6 +736,7 @@ export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
     entity: "transaction",
     id,
     read: txn,
+    shows: txnShown(txn),
     holds: OWNER_HOLDS,
     ...stateAsRead(txn),
     next: { status: "void" },
@@ -608,43 +744,21 @@ export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
     alsoBinds: [nowIso()],
     audit: { actor: "user", action: "void" },
   });
-  await commitChange(db, g, { refuseMeanwhile: true });
+  await commitChange(db, g, { ...opts, refuseMeanwhile: true });
 }
 
 /**
- * A 調整: the correction of a 交易's 分類 once its month is closed, or once an earlier 調整 moved it. Two 交易 dated
- * `today`, of opposite amounts, on the 交易's account, so they sum to 0 and its balance does not change: one reverses
- * the effective 分類, one books the new one. Starting from the effective 分類 is what makes corrections chain: a
- * second 調整 reverses the first one's 分類, never the 交易's own a second time, and one to the 分類 the 交易 already
- * has is refused. Its two statements, then the audit entry, after its checks.
+ * A 調整: the correction of a 交易's 分類 once its month is closed, or once an earlier 調整 moved it. Its pair
+ * (`adjustmentPair`) reverses the effective 分類, which is what makes corrections chain: a second 調整 reverses the
+ * first one's 分類, never the 交易's own a second time. Its two statements, then the audit entry, after the checks
+ * `correctionTo` (which allowed it) does not make: the reason, and today's month.
  */
 async function adjustStatements(db: D1Database, t: StatedTxn, newCategory: string, reason: string, today: string): Promise<D1PreparedStatement[]> {
-  assertTxnAction(t, "adjust");
   const from = t.effective_category_code;
-  if (newCategory === from) throw new LedgerError(`新分類和目前的分類 ${from} 相同`);
-  if (!reason.trim()) throw new LedgerError("請填寫調整原因");
-  // Both entries keep the reason as their 備註
-  const tooLong = noteProblem(reason.trim());
-  if (tooLong) throw tooLong;
+  const why = TXN_FIELDS.reason.read(reason);
   await assertOpen(db, today, "無法記調整");
-  await requireActiveCategory(db, newCategory);
-  const now = nowIso();
-  const mk = (amount: number, code: string, what: string) => {
-    const id = ulid();
-    const stmt = ownerTxnInsert(db, {
-      id, account_id: t.account_id, txn_date: today, amount_cents: amount, payee_raw: t.payee_raw, payee_norm: t.payee_norm,
-      description: `調整 ${t.txn_date} 的交易：${what}`, category_code: code, review_status: "confirmed", adjusts_txn_id: t.id, note: reason.trim(),
-    }, now);
-    return { id, stmt };
-  };
-  // The reversal is written first: trg_txn_adjust_chain (migration 0019) checks each against the 交易 as it stands then
-  const reversal = mk(-t.amount_cents, from, `沖回 ${from}`);
-  const rebook = mk(t.amount_cents, newCategory, `改記 ${newCategory}`);
-  return [
-    reversal.stmt,
-    rebook.stmt,
-    auditEntry(db, { actor: "user", action: "adjust", entity: "transaction", id: t.id, before: { category_code: from }, after: { category_code: newCategory, reason: reason.trim(), entries: [reversal.id, rebook.id] } }),
-  ];
+  const { ids, statements } = adjustmentPair(db, t, from, newCategory, { day: today, reason: why });
+  return [...statements, auditEntry(db, { actor: "user", action: "adjust", entity: "transaction", id: t.id, before: { category_code: from }, after: { category_code: newCategory, reason: why, entries: ids } })];
 }
 
 export interface Classification {
@@ -757,9 +871,9 @@ export async function returnToReview(db: D1Database, from: ClassifiedFrom, c: { 
 
 /**
  * Hands a 交易 on 待分類 back to the AI's queue: its classified_by goes back to NULL, as for a 交易 nobody has
- * classified, with an audit entry that says why. For one an earlier version marked "fixed" without a 固定對應 (a
- * Treasury type). Written only if at that moment the 交易 is still open to automatic 分類, on 待分類, and as
- * the caller read it (`from`); returns whether it wrote.
+ * classified, with an audit entry that says why. For one an earlier version kept there as filed: by a 固定對應 it does not
+ * have (a Treasury type), or by a 規則 that filed nothing. Written only if at that moment the 交易 is still open to
+ * automatic 分類, on 待分類, and as the caller read it (`from`); returns whether it wrote.
  */
 export async function releaseToAiQueue(db: D1Database, from: ClassifiedFrom, reason: string): Promise<boolean> {
   const g = systemChange(db, {

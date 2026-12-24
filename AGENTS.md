@@ -28,12 +28,12 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
   check; the rules.
 - `src/ai/` — the calls to Claude and OpenAI. `src/ai-view.ts` decides what an
   AI sees.
-- `src/sync/` — reading Mercury and Stripe (their APIs, and in-memory versions
-  for tests).
+- `src/sync/` — importing from Mercury and Stripe: what both do alike
+  (`import.ts`), and each one's API, with an in-memory version for tests.
 - `src/command/` — the AI command: conversations, read-only tools, proposals,
   the tool loop.
 - `src/pages/` — one module per page: data, view and routes. `src/views/` —
-  parts shared by pages.
+  parts shared by pages; `send.tsx` is the form every write is sent with.
 - `src/reports/`, `src/backup/`, `src/lib/` — reports and CSV; backups; shared
   helpers.
 - `public/` — static files. `htmx.min.js` is vendored: do not edit.
@@ -68,6 +68,10 @@ To run against the Mercury sandbox, put `MERCURY_API_TOKEN=…` and
 
 The AI is replaced by a fake in tests (`withAi` in `test/helpers.ts`); no test
 calls Claude, OpenAI, Mercury or Stripe.
+
+The tests' environment is the production settings of `wrangler.jsonc` and
+nothing of your own: `vitest.config.ts` keeps `.dev.vars` and `.env` out. What
+a test needs on top of that has a name in `test/env.ts`.
 
 CI (`.github/workflows/ci.yml`) runs `make check`, `make e2e` and a scan of the
 whole history for secrets (gitleaks) on every pull request, on every push to
@@ -135,6 +139,19 @@ Also:
   purpose.
 - A bug starts with a failing test that reproduces it. A change visible on a
   page gets a test in `e2e/`.
+- A form's field is described once, beside the rule it states (`textField`,
+  `numberField` and the others in `src/lib/form.ts`): the page's control, the
+  server's check, the refusal and the AI tool's schema take its name and its
+  limits from there.
+- A form that writes is a `Send` (`src/views/send.tsx`). Its route answers a
+  redirect or the part of the page that changed, or throws a `LedgerError`; what
+  the owner sees while it is sent, when it is refused and when no answer comes is
+  that module's, and never handled on a page. A form that decides on something
+  the page shows, such as an amount, sends that along (`shown`). Its route passes
+  it on as `decidedOn`, and `commitChange` (`src/lib/audit.ts`) refuses the write
+  once it has changed.
+- A code the database stores (a status, a 類型) is never shown as it is stored:
+  `src/labels.ts` has its words.
 - No front-end build step. New dependencies need a strong reason.
 - Add a line to `docs/CHANGELOG.md` under *Unreleased* for every user-visible
   change. When a change affects setup or behavior, update `docs/` and both

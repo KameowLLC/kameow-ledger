@@ -1,26 +1,46 @@
-// htmx 請求失敗時，把伺服器回的訊息顯示出來。
-document.addEventListener("htmx:responseError", function (e) {
-  // 彈出視窗裡的表單：錯誤寫在視窗裡（視窗在最上層，蓋住底下的 toast）
-  var dlg = e.detail.elt && e.detail.elt.closest && e.detail.elt.closest("dialog.modal");
-  if (dlg) {
-    var box = dlg.querySelector(".modal-error");
-    box.textContent = e.detail.xhr.responseText || "操作失敗（" + e.detail.xhr.status + "）";
-    box.hidden = false;
-    return;
+// ---- A form after it is sent (its server half and what it promises: src/views/send.tsx) ----
+// Every form htmx sends is one. Its reason stands where the form has a place for it (.reason), or at its end.
+function sayWhy(form, text) {
+  var box = form.querySelector(".reason");
+  if (!box) {
+    if (!text) return;
+    box = document.createElement("div");
+    box.className = "reason";
+    box.setAttribute("role", "alert");
+    form.appendChild(box);
   }
-  var t = document.getElementById("toast");
-  if (!t) return;
-  t.textContent = e.detail.xhr.responseText || "操作失敗（" + e.detail.xhr.status + "）";
-  t.style.display = "block";
-  clearTimeout(t._h);
-  t._h = setTimeout(function () { t.style.display = "none"; }, 6000);
+  box.textContent = text;
+  box.hidden = !text;
+  if (text) box.scrollIntoView({ block: "nearest" });
+}
+function sentForm(e) { return e.detail.elt && e.detail.elt.tagName === "FORM" ? e.detail.elt : null; }
+function refused(e, text) {
+  var form = sentForm(e);
+  if (!form) return; // A progress that reads itself again: the next read says how it stands
+  if (form.getAttribute("hx-trigger") === "change") form.reset(); // Back to the value that is saved
+  sayWhy(form, text);
+}
+document.addEventListener("htmx:beforeRequest", function (e) { var form = sentForm(e); if (form) sayWhy(form, ""); });
+document.addEventListener("htmx:responseError", function (e) {
+  var x = e.detail.xhr;
+  // The server's own reasons are plain text; anything else is a page of Cloudflare's
+  var own = /^text\/plain/.test(x.getResponseHeader("Content-Type") || "") && x.responseText;
+  refused(e, own || document.body.getAttribute("data-no-reason"));
 });
+["htmx:sendError", "htmx:timeout"].forEach(function (name) {
+  document.addEventListener(name, function (e) { refused(e, document.body.getAttribute("data-no-answer")); });
+});
+document.addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-confirm]");
+  if (b && !window.confirm(b.getAttribute("data-confirm"))) e.preventDefault();
+});
+// A page the browser kept as it was left (the back button) has its buttons locked and its figures old: load it again
+window.addEventListener("pageshow", function (e) { if (e.persisted) location.reload(); });
 
-// ---- 彈出視窗：[data-open="id"] 打開，[data-close] 或點視窗外關閉 ----
+// ---- Dialogs: [data-open="id"] opens one, [data-close] or a click outside it closes it ----
 function openDialog(dlg) {
   if (!dlg || dlg.open) return;
-  var box = dlg.querySelector(".modal-error");
-  if (box) { box.hidden = true; box.textContent = ""; }
+  sayWhy(dlg, "");
   dlg.showModal();
   var first = dlg.querySelector(".modal-body input:not([type=hidden]):not([type=checkbox]), .modal-body select, .modal-body textarea");
   if (first) first.focus();
@@ -29,12 +49,12 @@ document.addEventListener("click", function (e) {
   var opener = e.target.closest("[data-open]");
   if (opener) {
     var target = document.getElementById(opener.getAttribute("data-open"));
-    if (target) { e.preventDefault(); openDialog(target); } // 連結形式的開啟鈕：有視窗就不跳頁
+    if (target) { e.preventDefault(); openDialog(target); } // A link that opens one: no page load when it is here
     return;
   }
   var closer = e.target.closest("[data-close]");
   if (closer) { var d = closer.closest("dialog"); if (d) d.close(); return; }
-  // 點在視窗外（backdrop）：事件的目標是 dialog 本身
+  // A click outside it (the backdrop) has the dialog itself as its target
   if (e.target.tagName === "DIALOG" && e.target.classList.contains("modal")) {
     var r = e.target.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.target.close();
@@ -44,7 +64,7 @@ document.addEventListener("DOMContentLoaded", function () {
   document.querySelectorAll("dialog.modal[data-autoopen]").forEach(openDialog);
 });
 
-// ---- 選單、月份或勾選框改了就送出（[data-autosubmit]）；選到「自訂」（value=custom）時先讓你填日期 ----
+// ---- A filter that applies as it changes ([data-autosubmit]); 自訂 (value=custom) waits for its dates ----
 document.addEventListener("change", function (e) {
   var sel = e.target.closest && e.target.closest("select[data-autosubmit], input[data-autosubmit]");
   if (!sel || !sel.form) return;
@@ -59,7 +79,8 @@ document.addEventListener("change", function (e) {
   sel.form.requestSubmit ? sel.form.requestSubmit() : sel.form.submit();
 });
 
-// ---- AI 指令：Enter 送出（輸入法選字中不算）、顯示選了哪些檔案、送出時先顯示你的訊息、捲到最新 ----
+// ---- AI 指令: Enter sends (not while an input method is choosing), the chosen files are named, a message shows while it is on
+// its way, and the newest is in view ----
 // Not on a new conversation's start page, which has nothing to scroll to yet
 function chatBottom() { var c = document.getElementById("chat"); if (c && c.children.length) window.scrollTo(0, document.body.scrollHeight); }
 document.addEventListener("DOMContentLoaded", chatBottom);
@@ -88,7 +109,7 @@ document.addEventListener("htmx:beforeRequest", function (e) {
   mine.textContent = text + (files ? (text ? "\n" : "") + "📎 " + files : "");
   var wait = document.createElement("div");
   wait.className = "msg msg-ai muted";
-  wait.textContent = "AI 正在查資料…";
+  wait.textContent = form.getAttribute("data-wait");
   pending.appendChild(mine);
   pending.appendChild(wait);
   chat.appendChild(pending);
@@ -101,7 +122,7 @@ document.addEventListener("htmx:afterRequest", function (e) {
   if (e.detail.successful) { form.reset(); form.querySelector(".composer-files").textContent = ""; }
   chatBottom();
 });
-// AI 回覆從「回答中」換成結果時捲到最新
+// The AI's reply took the place of its progress
 document.addEventListener("htmx:afterSwap", function (e) {
   if (e.detail.target && e.detail.target.classList && e.detail.target.classList.contains("thinking")) chatBottom();
 });

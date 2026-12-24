@@ -18,10 +18,10 @@ export interface SourceStats {
   inserted: number;
   updated: number;
   blocked: number;
-  /** 交易 are left to read (an import cut short): another run is needed */
-  more: boolean;
-  /** Accounts whose import is not finished (accounts - pending_accounts are done) */
+  /** Accounts not read to the end: the run's writes ran out, or the reading failed. The next run goes on with them */
   pending_accounts: number;
+  /** There is one: another run is needed */
+  more: boolean;
 }
 
 export type SourceJob = "stripe_sync" | "mercury_sync";
@@ -46,7 +46,10 @@ export interface RoundResult {
   error: string | null;
 }
 
-/** Runs the sources in order, each with what the ones before it left of the budget, and sums what they did. */
+/**
+ * Runs the sources in order, each with what the ones before it left of the budget, and sums what they did, a source that
+ * failed in part included (PartialFailure in src/job-runs.ts).
+ */
 export async function syncRound(db: D1Database, sources: RoundSource[]): Promise<RoundResult> {
   const r: RoundResult = { runs: {}, inserted: 0, updated: 0, accounts: 0, pending_accounts: 0, more: false, error: null };
   const failed: string[] = [];

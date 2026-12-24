@@ -89,13 +89,21 @@ export async function noteUnprocessed(db: D1Database, kind: Unprocessed, r: Webh
   return r;
 }
 
+/**
+ * What became of an event's 交易: written (ingested), as it was already (unchanged), kept out by a closed month
+ * (blocked), or not looked at: the event is not about a 交易 (ignored), the sender has none by that id (not_found), its
+ * account is not in the ledger (unknown_account) or not the one it was recorded on (other_account), its date does not
+ * read (bad_date).
+ */
+export type WebhookOutcome = "ingested" | "unchanged" | "blocked" | "ignored" | "not_found" | "unknown_account" | "other_account" | "bad_date";
+
 /** What an ingest did with an event, as it is recorded */
 export interface Ingested {
   /** The event's type, as the sender names it */
   type: string;
   /** The sender's ids of the 交易 the event is about (Mercury's transaction id, Stripe's balance transaction ids) */
   txnIds: string[];
-  outcome: string;
+  outcome: WebhookOutcome;
 }
 
 /** One sender's part of a delivery: `K` is what a secret is the secret of, `E` the sender's event. */

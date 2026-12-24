@@ -3,10 +3,12 @@
 import type { FC } from "hono/jsx";
 import { FORM_DEFAULT, UNCATEGORIZED } from "../category-roles";
 import { getCategories, type Category } from "../categories";
+import { shownBy } from "../lib/audit";
 import { str } from "../lib/form";
 import { fmtDollars } from "../lib/util";
 import { RULE_CONDITIONS, describeConditions, describeRule, ruleChoices, sameValue, type Choice, type Condition, type ConditionKey, type RuleChoices } from "../rule-conditions";
-import { GL_RULE_PRIORITY, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, toggleRule, type ActiveRules, type Rule, type RuleInput } from "../rules";
+import { GL_RULE_PRIORITY, RULE_FIELDS, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, ruleShown, saveRule, setRuleActive, type ActiveRules, type Rule, type RuleInput } from "../rules";
+import { Send, SendButton } from "../views/send";
 import { CategorySelect, Dialog, Field, OpenDialog, PageHead } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
@@ -40,8 +42,6 @@ const OptSelect = ({ id, name, value, items }: { id: string; name: string; value
  */
 export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: RuleChoices; r?: RuleInput; id: string }) => {
   const dollars = (c: number | null | undefined) => (c == null ? "" : fmtDollars(c));
-  // An inactive 會計科目 cannot be picked, but the one the 規則 uses now stays, or opening the form would replace it
-  const choices = cats.filter((k) => (k.active && k.code !== UNCATEGORIZED) || k.code === r?.category_code);
   const TypeSel = ({ name, v, label }: { name: string; v: string | null | undefined; label: string }) => (
     <select name={name} style="max-width:6em" aria-label={label}><option value="contains" selected={v !== "equals"}>包含</option><option value="equals" selected={v === "equals"}>等於</option></select>
   );
@@ -52,7 +52,7 @@ export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: Rule
     ...conds.flatMap(([k, c]) =>
       c.input.kind === "pick" ? [<Field label={c.input.hint ? `${c.label}（${c.input.hint}）` : c.label} id={`${id}-${c.input.name}`}><OptSelect id={`${id}-${c.input.name}`} name={c.input.name} value={r?.[c.input.name]} items={opts[k]} /></Field>] : [],
     ),
-    <Field label="優先順序（小的先）" id={`${id}-priority`}><input id={`${id}-priority`} type="number" name="priority" value={String(r?.priority ?? 100)} min="1" max="999" /></Field>,
+    <Field label={`${RULE_FIELDS.priority.label}（小的先）`} id={`${id}-priority`}><input id={`${id}-priority`} name="priority" value={r ? String(r.priority) : RULE_FIELDS.priority.input.placeholder} {...RULE_FIELDS.priority.input} /></Field>,
   ];
   return (
     <>
@@ -71,7 +71,7 @@ export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: Rule
           <div class="row">{c.input.bounds.map((b) => <Field label={b.label} id={`${id}-${b.name}`}><input id={`${id}-${b.name}`} type="text" name={b.name} inputmode="decimal" value={dollars(r?.[b.column])} /></Field>)}</div>
         ),
       )}
-      <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={choices} value={r?.category_code ?? FORM_DEFAULT} /></Field>
+      <Field label={RULE_FIELDS.category_code.label} id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats} value={r?.category_code ?? FORM_DEFAULT} /></Field>
       <div class="field"><label><input type="checkbox" name="auto_confirm" value="1" checked={r ? !!r.auto_confirm : true} /> 命中後直接確認</label></div>
     </>
   );
@@ -109,13 +109,18 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
                   <td>
                     <div class="row" style="flex-wrap:nowrap">
                       <OpenDialog target={`dlg-rule-${r.id}`} ghost>編輯</OpenDialog>
-                      <form method="post" action={`/rules/${r.id}/toggle`}><button class="ghost" type="submit">{r.active ? "停用" : "啟用"}</button></form>
+                      <Send to={`/rules/${r.id}/active`} shown={ruleShown(r)}>
+                        <input type="hidden" name="active" value={r.active ? "0" : "1"} />
+                        <button class="ghost" type="submit">{r.active ? "停用" : "啟用"}</button>
+                      </Send>
                     </div>
-                    <Dialog id={`dlg-rule-${r.id}`} title="編輯規則" action={`/rules/${r.id}`} submit="儲存">
+                    <Dialog
+                      id={`dlg-rule-${r.id}`} title="編輯規則" action={`/rules/${r.id}`} submit="儲存" shown={ruleShown(r)}
+                      also={<SendButton to={`/rules/${r.id}/delete`} class="danger" confirm={`確定刪除「${describeRule(r, opts)}」這條規則？已經分好的交易不會變。`}>刪除這條規則</SendButton>}
+                    >
                       <RuleFields cats={cats} opts={opts} r={r} id={`rule-${r.id}`} />
                       {isGlMapping(r) && <p class="small muted">這條是 GL code 對照：加上其他條件就變成一般規則，下方對照表的這個 GL code 會改成「不對照」。</p>}
                       <p class="small muted">已命中 {r.hit_count} 次。改完會重新套用到還沒確認的交易；已經確認的交易不會變。</p>
-                      <button type="button" class="danger" hx-post={`/rules/${r.id}/delete`} hx-confirm={`確定刪除「${describeRule(r, opts)}」這條規則？已經分好的交易不會變。`}>刪除這條規則</button>
                     </Dialog>
                   </td>
                 </tr>
@@ -142,14 +147,16 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
                   <td>{g.value}</td>
                   <td class="num">{g.n} 筆</td>
                   <td>
-                    <form method="post" action="/rules/gl" class="row" style="flex-wrap:nowrap">
+                    <Send to="/rules/gl" shown={{ category_code: cur?.category_code ?? null }}>
                       <input type="hidden" name="gl_code" value={g.value} />
-                      <select name="category_code" aria-label={`${g.value} 對照的科目`}>
-                        <option value="">不對照</option>
-                        {choices.map((k) => <option value={k.code} selected={cur?.category_code === k.code}>{k.code} {k.name}</option>)}
-                      </select>
-                      <button class="ghost" type="submit">儲存</button>
-                    </form>
+                      <div class="row" style="flex-wrap:nowrap">
+                        <select name="category_code" aria-label={`${g.value} 對照的科目`}>
+                          <option value="">不對照</option>
+                          {choices.map((k) => <option value={k.code} selected={cur?.category_code === k.code}>{k.code} {k.name}</option>)}
+                        </select>
+                        <button class="ghost" type="submit">儲存</button>
+                      </div>
+                    </Send>
                   </td>
                 </tr>
               );
@@ -174,19 +181,22 @@ rulesRoutes.post("/rules", async (c) => {
 // GL code 對照: 不對照 (no 會計科目) turns its 規則 off
 rulesRoutes.post("/rules/gl", async (c) => {
   const b = await c.req.parseBody();
-  await mapGlCode(c.env.DB, str(b.gl_code), str(b.category_code) || null);
+  await mapGlCode(c.env.DB, str(b.gl_code), str(b.category_code) || null, { decidedOn: shownBy(b) });
   return c.redirect("/rules", 303);
 });
 // Editing a 規則 applies it again to the 交易 not yet confirmed; confirmed ones stay as they are
 rulesRoutes.post("/rules/:id", async (c) => {
-  await saveRule(c.env.DB, ruleFromForm(await c.req.parseBody()), c.req.param("id"));
+  const b = await c.req.parseBody();
+  await saveRule(c.env.DB, ruleFromForm(b), c.req.param("id"), { decidedOn: shownBy(b) });
   return c.redirect("/rules", 303);
 });
 rulesRoutes.post("/rules/:id/delete", async (c) => {
-  await removeRule(c.env.DB, c.req.param("id"));
+  await removeRule(c.env.DB, c.req.param("id"), { decidedOn: shownBy(await c.req.parseBody()) });
   return c.redirect("/rules", 303);
 });
-rulesRoutes.post("/rules/:id/toggle", async (c) => {
-  await toggleRule(c.env.DB, c.req.param("id"));
+// 停用 and 啟用: the button says which, so pressed on two pages it does the same twice
+rulesRoutes.post("/rules/:id/active", async (c) => {
+  const b = await c.req.parseBody();
+  await setRuleActive(c.env.DB, c.req.param("id"), str(b.active) === "1", undefined, { decidedOn: shownBy(b) });
   return c.redirect("/rules", 303);
 });

@@ -9,7 +9,8 @@ integer cents (`amount_cents`), positive when money comes in. Its `status` is
 `pending`, `posted` (已入帳) or `void` (作廢).
 
 **帳戶** (account, `money_accounts`): where money sits. `kind = 'bank'` for
-Mercury and Stripe accounts, `'owner'` for 股東代墊.
+Mercury and Stripe accounts, `'owner'` for 股東代墊. One that Mercury or Stripe no
+longer lists is 已停用: its 交易 stay, and nothing is synced or compared.
 
 **會計科目** (category, `categories`): what a 交易 is filed under, by a
 four-digit code. 9999 is 待分類.
@@ -30,7 +31,8 @@ the owner. Every 分類 by an AI waits here.
 **待分類** (uncategorized, 9999): a 交易 with no 分類 yet.
 
 **對帳, 餘額核對** (reconciliation): comparing an account's 帳上餘額, the sum of
-its 已入帳 交易, with the balance the bank reports.
+its 已入帳 交易, with the balance the bank reports. It waits until every 交易
+behind that balance has been read (交易還沒讀完 until then).
 
 **內部轉帳** (transfer, 8000): money moved between the company's own accounts.
 Its two sides are paired by `linked_txn_id`.
@@ -42,6 +44,12 @@ Its two sides are paired by `linked_txn_id`.
 month: a pair of 交易 that sums to zero, reversing the 分類 as it stands and
 filing the new one.
 
+**照記的** (as booked) and **現在算在哪** (as it counts now): the two ways the
+books are read ([ADR 13](adr/0013-two-readings-of-the-books.md)). As booked,
+every row counts in its month, a 調整's two included: the P&L. As it counts now,
+each 交易 counts once, on its own date, under the 會計科目 its 調整 left it in:
+股東往來, the cash flow and the rest.
+
 **股東代墊** (owner-paid expense): a company expense the owner paid personally,
 recorded by hand on the owner account.
 
@@ -52,7 +60,7 @@ and the company, which Form 5472 reports.
 store a 提案.
 
 **提案** (proposal, `command_proposals`): a change the AI 指令 suggests. Nothing
-happens until the owner confirms it.
+happens until the owner confirms it, and only as its card showed it.
 
 **提醒事項** (reminder, `deadlines`): a due date: a filing, the state's annual
 report, a renewal.

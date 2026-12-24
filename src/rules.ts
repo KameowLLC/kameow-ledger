@@ -4,14 +4,14 @@
 // A caller's own statements (`commitWith`: the AI 指令 claims its 提案 there) go in the same batch as the write.
 // Matching: activeRules answers which 規則 applies to a transaction (the order they are matched in is kept here), and
 // recordHit counts it. What each condition is: src/rule-conditions.ts.
-import { z } from "zod";
+import { UNCATEGORIZED } from "./category-roles";
 import { reapplyRules } from "./classify/engine";
-import { asReadChange, auditEntry, commitChange, newRows, type CommitWith } from "./lib/audit";
-import { LedgerError } from "./lib/errors";
-import { str, type Form } from "./lib/form";
+import { asReadChange, auditEntry, commitChange, guardedChange, newRows, type CommitWith } from "./lib/audit";
+import { LedgerError, allOf } from "./lib/errors";
+import { numberField, pickField, readForm, readParts, type Form } from "./lib/form";
 import { nowIso, ulid } from "./lib/util";
 import {
-  NO_CONDITIONS, checkConditions, conditionsForm, conditionsFromForm, conditionsMatch, onlyCondition, ruleFacts, sameConditions, sameValue, type Matchable, type RuleConditions,
+  NO_CONDITIONS, conditionsForm, conditionsFromForm, conditionsMatch, conditionsProblem, onlyCondition, ruleFacts, sameConditions, sameValue, type Matchable, type RuleConditions,
   type RuleFacts,
 } from "./rule-conditions";
 
@@ -30,6 +30,8 @@ export interface Rule extends RuleConditions {
 export type RuleInput = RuleConditions & Pick<Rule, "priority" | "category_code" | "auto_confirm">;
 const COLS = ["priority", ...(Object.keys(NO_CONDITIONS) as (keyof RuleConditions)[]), "category_code", "auto_confirm"] satisfies (keyof RuleInput)[];
 const pick = (r: RuleInput): RuleInput => Object.fromEntries(COLS.map((k) => [k, r[k]])) as RuleInput;
+/** What a page shows of a 規則 the owner decides on (`shown` of a `Send`). */
+export const ruleShown = (r: Rule) => ({ ...pick(r), active: r.active });
 
 /** GL code 對照 come after ordinary 規則: a 規則 about a particular payee is the better guess. */
 export const GL_RULE_PRIORITY = 200;
@@ -43,13 +45,16 @@ export const isGlMapping = (r: RuleConditions) => onlyCondition(r) === "gl_code"
 /** The 待確認 page's 「這個對象以後都這樣分」: 對象 equals the payee, and nothing else. */
 const isPayeeRule = (r: RuleConditions) => onlyCondition(r) === "payee" && r.payee_type === "equals";
 
-/** A 規則 from the form. Throws LedgerError on a value it cannot take. */
+/** A 規則's fields besides its conditions (RULE_CONDITIONS), by name. */
+export const RULE_FIELDS = {
+  priority: numberField("優先順序", { min: 1, max: 999, empty: 100 }),
+  category_code: pickField("分類"),
+};
+
+/** A 規則 from the form. Throws LedgerError on the values it cannot take. */
 export function ruleFromForm(b: Form): RuleInput {
-  const p = z
-    .object({ priority: z.coerce.number().int().min(1).max(999), category_code: z.string().min(1) })
-    .safeParse({ priority: str(b.priority) || "100", category_code: str(b.category_code) });
-  if (!p.success) throw new LedgerError(`規則格式不對：${p.error.issues.map((i) => i.path.join(".")).join("、")}`);
-  return { priority: p.data.priority, ...conditionsFromForm(b), category_code: p.data.category_code, auto_confirm: b.auto_confirm ? 1 : 0 };
+  const [fields, conditions] = readParts(() => readForm(b, RULE_FIELDS), () => conditionsFromForm(b));
+  return { ...fields, ...conditions, auto_confirm: b.auto_confirm ? 1 : 0 };
 }
 
 /** The page's form showing 規則 r: what ruleFromForm reads back to the same 規則. */
@@ -59,15 +64,23 @@ export const ruleForm = (r: RuleInput): Record<string, string> => ({
 
 /**
  * Why a 規則 cannot use 會計科目 `code`, or null: it must exist and be active. `keep` is the one the 規則 has now, which
- * it may keep even once inactive.
+ * it may keep even once inactive. Never 待分類: a 規則 is what files a 交易, and one that files nothing would still take
+ * the 交易 it matches out of the AI's queue.
  */
 async function categoryProblem(db: D1Database, code: string, keep?: string): Promise<LedgerError | null> {
+  if (code === UNCATEGORIZED) return new LedgerError("規則要選一個分類，不能是待分類");
   const ok = await db.prepare("SELECT 1 FROM categories WHERE code = ? AND (active = 1 OR code = ?)").bind(code, keep ?? "").first();
   return ok ? null : new LedgerError("分類不存在或已停用");
 }
 
-async function requireCategory(db: D1Database, code: string, keep?: string) {
-  const problem = await categoryProblem(db, code, keep);
+/**
+ * Why 規則 `r`, which is off, cannot be turned on now, or null: its 會計科目 is one it cannot use (turned off since, or
+ * 待分類). setRuleActive refuses with it, and the AI 指令's 啟用 提案 shows it.
+ */
+export const switchOnProblem = async (db: D1Database, r: Rule): Promise<LedgerError | null> => (r.active ? null : categoryProblem(db, r.category_code));
+
+async function requireCategory(db: D1Database, code: string) {
+  const problem = await categoryProblem(db, code);
   if (problem) throw problem;
 }
 
@@ -75,15 +88,8 @@ async function requireCategory(db: D1Database, code: string, keep?: string) {
  * Why `r` cannot be saved now, or null: the checks saveRule runs (its conditions, an active 會計科目; `keep` as in
  * categoryProblem). The AI 指令's 規則 提案 card shows the same, so the two cannot disagree.
  */
-export async function ruleProblem(db: D1Database, r: RuleInput, keep?: string): Promise<LedgerError | null> {
-  try {
-    checkConditions(r);
-  } catch (e) {
-    if (e instanceof LedgerError) return e;
-    throw e;
-  }
-  return categoryProblem(db, r.category_code, keep);
-}
+export const ruleProblem = async (db: D1Database, r: RuleInput, keep?: string): Promise<LedgerError | null> =>
+  allOf([conditionsProblem(r), await categoryProblem(db, r.category_code, keep)]);
 
 /** The fields saving `after` over 規則 `before` would change, as saved; empty when it would change nothing. */
 export function ruleChanges(before: RuleInput, after: RuleInput): Partial<RuleInput> {
@@ -109,8 +115,8 @@ const HOLDS = [...COLS, "active"] as const satisfies (keyof Rule)[];
 
 /**
  * A change to 規則 `old` as it was read, committed with the caller's own statements (`commitChange`): refused (409)
- * with nothing written when the 規則 changed since it was read, and, with statements of the caller's, when nothing
- * changes. Returns whether it changed the 規則.
+ * with nothing written when the 規則 changed since it was read or since the owner saw it (`decidedOn`), and, with
+ * statements of the caller's, when nothing changes. Returns whether it changed the 規則.
  */
 async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit: { action: "update" | "activate" | "deactivate"; from?: string }, opts: CommitWith): Promise<boolean> {
   const g = asReadChange(db, { entity: "rule", id: old.id, read: old, holds: HOLDS, next, audit: { actor: "user", action: audit.action, ...(audit.from ? { after: { from: audit.from } } : {}) } });
@@ -119,53 +125,55 @@ async function changeRule(db: D1Database, old: Rule, next: Partial<Rule>, audit:
 
 /**
  * Creates a 規則 (no `id`; `opts.newId` names it, for a caller that needs its id before the write) or edits one, then
- * applies the 規則 again to the 交易 still awaiting confirmation. Returns the 規則's id. An edit is written only if the
- * 規則 is still as it was read: one changed meanwhile is refused (409) with nothing written. An edit that changes
- * nothing writes nothing, and is refused with statements of the caller's (`commitChange`).
+ * applies the 規則 again to the 交易 still awaiting confirmation. Returns the 規則's id. An edit is written as
+ * `changeRule` does: one that changes nothing writes nothing.
  */
 export async function saveRule(db: D1Database, input: RuleInput, id?: string, opts: { newId?: string } & CommitWith = {}): Promise<string> {
   const r = pick(input);
-  checkConditions(r);
-  if (id) {
-    const old = await mustGet(db, id);
-    await requireCategory(db, r.category_code, old.category_code);
-    await changeRule(db, old, r, { action: "update" }, opts);
-  } else {
-    await requireCategory(db, r.category_code);
-    id = opts.newId ?? ulid();
-    await commitChange(db, newRows("rule", [insertStmt(db, id, r), auditEntry(db, { actor: "user", action: "create", entity: "rule", id, after: r })]), opts);
-  }
+  const old = id ? await mustGet(db, id) : null;
+  const problem = await ruleProblem(db, r, old?.category_code);
+  if (problem) throw problem;
+  const saved = old?.id ?? opts.newId ?? ulid();
+  if (old) await changeRule(db, old, r, { action: "update" }, opts);
+  else await commitChange(db, newRows("rule", [insertStmt(db, saved, r), auditEntry(db, { actor: "user", action: "create", entity: "rule", id: saved, after: r })]), opts);
   await reapplyRules(db);
-  return id;
+  return saved;
 }
 
-/** Deletes a 規則. The 交易 it already filed stay as they are. */
-export async function removeRule(db: D1Database, id: string): Promise<void> {
+/** Deletes a 規則, held as `changeRule` holds it. The 交易 it already filed stay as they are. */
+export async function removeRule(db: D1Database, id: string, opts: CommitWith = {}): Promise<void> {
   const old = await mustGet(db, id);
-  await db.batch([db.prepare("DELETE FROM rules WHERE id = ?").bind(id), auditEntry(db, { actor: "user", action: "delete", entity: "rule", id, before: pick(old) })]);
+  const g = guardedChange(db, {
+    entity: "rule",
+    id,
+    guard: HOLDS.map((k) => `${k} IS ?`).join(" AND "),
+    binds: HOLDS.map((k) => old[k]),
+    set: null,
+    audit: { actor: "user", action: "delete", before: pick(old) },
+  });
+  await commitChange(db, { ...g, now: { ...old } }, { ...opts, refuseMeanwhile: true });
 }
 
 /**
  * Turns a 規則 on or off; false when it is so already, and nothing is written. Turning it on applies it again to the
- * 交易 awaiting confirmation; turning it off leaves the 交易 it filed as they are. Written only if the 規則 is still
- * as it was read: one changed meanwhile is refused (409) with nothing written.
+ * 交易 awaiting confirmation, and is refused while its 會計科目 is one it cannot use (turned off since, or 待分類); turning
+ * it off leaves the 交易 it filed as they are. Held as `changeRule` holds it.
  */
 export async function setRuleActive(db: D1Database, id: string, active: boolean, from?: string, opts: CommitWith = {}): Promise<boolean> {
   const old = await mustGet(db, id);
+  const problem = active ? await switchOnProblem(db, old) : null;
+  if (problem) throw problem;
   if (!(await changeRule(db, old, { active: active ? 1 : 0 }, { action: active ? "activate" : "deactivate", from }, opts))) return false;
   if (active) await reapplyRules(db);
   return true;
 }
 
-/** Turns an active 規則 off, an inactive one on (the 規則 page's button). */
-export async function toggleRule(db: D1Database, id: string): Promise<void> {
-  const r = await mustGet(db, id);
-  await setRuleActive(db, id, !r.active);
-}
-
-/** The active 規則, in the order they are matched: by priority, then the oldest first. */
+/**
+ * The active 規則, in the order they are matched: by priority, then the oldest first. Not one whose 會計科目 is off: that
+ * is refused on both sides (setRuleActive, categoryEditProblem), but both can be asked for at the same moment.
+ */
 const loadActive = async (db: D1Database) =>
-  (await db.prepare("SELECT * FROM rules WHERE active = 1 ORDER BY priority, created_at").all<Rule>()).results;
+  (await db.prepare("SELECT r.* FROM rules r JOIN categories c ON c.code = r.category_code AND c.active = 1 WHERE r.active = 1 ORDER BY r.priority, r.created_at").all<Rule>()).results;
 
 /** The first of rules, in matching order, of a kind (a GL code 對照, a 待確認 page 規則) for a value, by the case rule. */
 const firstOfKind = (rules: Rule[], is: (r: Rule) => boolean, column: "gl_code" | "payee_value", value: string) =>
@@ -231,7 +239,8 @@ async function upsertSingle(db: D1Database, existing: Rule | null, draft: RuleIn
     await changeRule(db, existing, { category_code: draft.category_code }, { action: "update", from }, opts);
   } else {
     const id = ulid();
-    await commitChange(db, newRows("rule", [insertStmt(db, id, draft), auditEntry(db, { actor: "user", action: "create", entity: "rule", id, after: { ...draft, from } })]), opts);
+    const insert = [insertStmt(db, id, draft), auditEntry(db, { actor: "user", action: "create", entity: "rule", id, after: { ...draft, from } })];
+    await commitChange(db, newRows("rule", insert, { category_code: null }), opts);
   }
   await reapplyRules(db);
   return true;

@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { assertOpen, checkClose, checkUnclosedPeriods, closeBoard, listPeriods, lockedPeriods, lockPeriod, unclosedPeriods, unlockPeriod } from "../src/ledger/periods";
 import { reconcileBalances } from "../src/ledger/reconcile";
 import { conditionHolds } from "../src/alerts";
-import { MAX_MANUAL_CENTS, NOTE_MAX, confirmTxn, correctCategory, createManualTxn, getTxn, manualTxnProblems, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
+import { MAX_MANUAL_CENTS, TXN_FIELDS, confirmTxn, correctCategory, createManualTxn, getTxn, manualTxnProblems, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { buildReport } from "../src/reports/report";
-import { bankReports, categorise, count, db, freshDb, lock, one, post, src } from "./helpers";
+import { bankReports, categorise, count, db, freshDb, lock, one, post, racing, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -237,6 +237,36 @@ describe("關帳", () => {
     expect(await lockPeriod(db(), "2026-02", "2026-03-05")).toMatchObject({ ok: true, justLocked: true });
   });
 
+  it("a balance the bank reported before the month was over says nothing of its last days: the month waits for the next sync", async () => {
+    await bankReports("chk", 0, "2026-04-01T05:59:00Z"); // 31 March, 23:59 in Wyoming
+    await bankReports("sav", 0, "2026-04-01T06:00:00Z");
+    const problem = "Checking 的銀行餘額是 2026-03-31 的，這個月結束後還沒同步過";
+    expect(await checkClose(db(), "2026-03", "2026-04-02")).toEqual({ ok: false, month: [problem], accounts: [], problems: [problem] });
+    expect((await checkClose(db(), "2026-02", "2026-04-02")).ok).toBe(true);
+    expect((await lockPeriod(db(), "2026-03", "2026-04-02")).justLocked).toBe(false);
+    await bankReports("chk", 0, "2026-04-02T12:00:00Z");
+    expect((await lockPeriod(db(), "2026-03", "2026-04-02")).justLocked).toBe(true);
+  });
+
+  it("two 關帳 at once close the month once, and both are told it is closed", async () => {
+    await bankReports("chk", 0);
+    await bankReports("sav", 0);
+    const both = await Promise.all([lockPeriod(db(), "2026-02", "2026-03-05"), lockPeriod(db(), "2026-02", "2026-03-05")]);
+    expect(both.map((r) => r.ok)).toEqual([true, true]);
+    expect(both.filter((r) => r.justLocked)).toHaveLength(1);
+    expect(await count("audit_log WHERE action = 'lock'")).toBe(1);
+  });
+
+  it("a 交易 that arrives while the month is being closed leaves it open, with the reason", async () => {
+    await bankReports("chk", 0);
+    await bankReports("sav", 0);
+    const r = await lockPeriod(racing({ batch: true }, () => upsertSourceTxn(db(), src({ date: "2026-02-10" }))), "2026-02", "2026-03-05");
+    expect(r).toMatchObject({ ok: false, justLocked: false });
+    expect(r.problems.join()).toContain("1 筆待確認");
+    expect(await count("period_locks")).toBe(0);
+    expect(await count("audit_log WHERE action = 'lock'")).toBe(0);
+  });
+
   it("月份要在給的那一天已經結束才能關帳", async () => {
     await bankReports("chk", 0);
     await bankReports("sav", 0);
@@ -441,7 +471,7 @@ describe("手動交易", () => {
       expect((await createManualTxn(db(), t, "2026-03-20")).id).toBeTruthy();
       return;
     }
-    await expect(createManualTxn(db(), t, "2026-03-20")).rejects.toMatchObject({ message: problems[0].message, status: problems[0].status });
+    await expect(createManualTxn(db(), t, "2026-03-20")).rejects.toMatchObject({ message: problems.map((p) => p.message).join("；"), status: problems[0].status });
     expect(await count("transactions")).toBe(0);
   });
 
@@ -520,11 +550,11 @@ describe("a 交易's 備註 is commentary, not an accounting field: it changes i
 });
 
 describe("the write module owns a 交易's 備註 limit and the 分類 a 確認 was decided on", () => {
-  const LONG = "x".repeat(NOTE_MAX + 1);
-  const TOO_LONG = { status: 400, message: `備註最多 ${NOTE_MAX} 個字` };
+  const LONG = "x".repeat(501);
+  const TOO_LONG = { status: 400, message: "備註最多 500 字" };
 
   it("a 備註 longer than 500 is refused by every write of a 備註, with nothing written; 500 is taken", async () => {
-    expect(NOTE_MAX).toBe(500);
+    expect(TXN_FIELDS.note.max).toBe(500);
     const t = await upsertSourceTxn(db(), src());
     await categorise(t.id, "6200", { review: "needs_review", confidence: 0.6 });
     const entries = await count("audit_log WHERE entity_id = ?", t.id);
@@ -532,22 +562,22 @@ describe("the write module owns a 交易's 備註 limit and the 分類 a 確認 
     await expect(updateTxnByUser(db(), t.id, { category_code: "6210", note: LONG })).rejects.toMatchObject(TOO_LONG);
     await expect(createManualTxn(db(), { account_id: "owner_paid", txn_date: "2026-03-05", amount_cents: -4200, payee: "Example Paper Co", category_code: "6200", note: LONG }, "2026-03-20")).rejects.toMatchObject(TOO_LONG);
     expect([(await getTxn(db(), t.id))!.note, await count("audit_log WHERE entity_id = ?", t.id), await count("transactions WHERE source = 'manual'")]).toEqual([null, entries, 0]);
-    expect((await updateTxnNote(db(), t.id, "x".repeat(NOTE_MAX))).note).toHaveLength(NOTE_MAX);
+    expect((await updateTxnNote(db(), t.id, "x".repeat(500))).note).toHaveLength(500);
   });
 
   it("a 調整's reason, which both its entries keep as their 備註, is held to the same limit", async () => {
     const a = await upsertSourceTxn(db(), src({ amount_cents: -4900 }));
     await updateTxnByUser(db(), a.id, { category_code: "6200" });
     await lock("2026-03");
-    await expect(correctCategory(db(), a.id, { category_code: "6210", reason: LONG }, { today: "2026-04-08" })).rejects.toMatchObject(TOO_LONG);
+    await expect(correctCategory(db(), a.id, { category_code: "6210", reason: LONG }, { today: "2026-04-08" })).rejects.toMatchObject({ status: 400, message: "調整原因要填，最多 500 字" });
     expect(await count("transactions WHERE adjusts_txn_id = ?", a.id)).toBe(0);
-    expect((await correctCategory(db(), a.id, { category_code: "6210", reason: "x".repeat(NOTE_MAX) }, { today: "2026-04-08" })).via).toBe("adjust");
+    expect((await correctCategory(db(), a.id, { category_code: "6210", reason: "x".repeat(500) }, { today: "2026-04-08" })).via).toBe("adjust");
   });
 
   it("the 交易明細 page's 備註 form is refused on the server too", async () => {
     const t = await upsertSourceTxn(db(), src());
     const res = await post(`/transactions/${t.id}/note`, { note: LONG });
-    expect([res.status, await res.text()]).toEqual([400, `備註最多 ${NOTE_MAX} 個字`]);
+    expect([res.status, await res.text()]).toEqual([400, "備註最多 500 字"]);
     expect((await getTxn(db(), t.id))!.note).toBeNull();
   });
 
@@ -555,7 +585,7 @@ describe("the write module owns a 交易's 備註 limit and the 分類 a 確認 
     const t = await upsertSourceTxn(db(), src());
     await categorise(t.id, "6210", { review: "needs_review", confidence: 0.7 });
     const entries = await count("audit_log WHERE entity_id = ?", t.id);
-    await expect(confirmTxn(db(), t.id, { decidedOn: { category_code: "6200" } })).rejects.toMatchObject({ status: 409, message: "這筆交易的分類剛剛變成 6210 AI 服務，請重新整理再確認" });
+    await expect(confirmTxn(db(), t.id, { decidedOn: { category_code: "6200" } })).rejects.toMatchObject({ status: 409, message: "這筆交易剛剛有變動（分類：6200 → 6210），沒有寫入，請重新整理再看一次" });
     expect([(await getTxn(db(), t.id))!.review_status, await count("audit_log WHERE entity_id = ?", t.id)]).toEqual(["needs_review", entries]);
     expect((await confirmTxn(db(), t.id, { decidedOn: { category_code: "6210" } })).review_status).toBe("confirmed");
   });

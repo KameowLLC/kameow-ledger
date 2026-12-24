@@ -1,3 +1,4 @@
+/** Wyoming's, where the company is: the day a 交易, a month and a 提醒事項 are counted by, wherever the owner is */
 const TZ = "America/Denver";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 

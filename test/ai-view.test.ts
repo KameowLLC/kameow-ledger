@@ -194,7 +194,7 @@ describe("what leaves for the AI", () => {
 
     const search = await call("search_txns", {});
     expect(keyPaths(search)).toEqual([
-      "count", "inflow_usd", "more", "outflow_usd", "rows",
+      "adjustments_usd", "count", "inflow_usd", "more", "outflow_usd", "rows",
       "rows[].account", "rows[].amount_usd", "rows[].category", "rows[].date", "rows[].description", "rows[].id",
       "rows[].note", "rows[].payee", "rows[].receipts", "rows[].review", "rows[].status", "shown",
     ]);

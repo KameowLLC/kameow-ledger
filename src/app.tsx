@@ -2,10 +2,9 @@
 // its own (src/pages/), mounted below the middleware so none of its routes can answer before the sign-in and Origin
 // checks; the only routes that skip sign-in are the Mercury and Stripe webhooks, which check their sender's signature instead.
 import { Hono } from "hono";
-import { z } from "zod";
 import { aiPorts } from "./ai";
 import { verifyAccess } from "./auth";
-import { LedgerError } from "./lib/errors";
+import { LedgerError, forLog } from "./lib/errors";
 import { accountsRoutes } from "./pages/accounts";
 import { activityRoutes } from "./pages/activity";
 import { categoriesRoutes } from "./pages/categories";
@@ -24,6 +23,7 @@ import { txnDetailRoutes } from "./pages/txn-detail";
 import { httpMercury } from "./sync/mercury-source";
 import { httpStripes } from "./sync/stripe-source";
 import { handleStripeWebhook } from "./stripe-webhook";
+import { sendRedirects } from "./views/send";
 import { handleMercuryWebhook } from "./webhook";
 
 export const app = new Hono<AppEnv>();
@@ -51,17 +51,14 @@ app.use("*", async (c, next) => {
 // Security headers, on every answer
 app.use("*", async (c, next) => {
   await next();
-  // A form htmx sent (a dialog): a redirect becomes HX-Redirect, so the browser loads the whole page instead of htmx
-  // putting the new page inside the current one
-  const loc = c.res.headers.get("Location");
-  if (c.req.header("HX-Request") && loc && c.res.status >= 300 && c.res.status < 400) {
-    c.res = new Response(null, { status: 200, headers: { "HX-Redirect": loc } });
-  }
   c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "same-origin");
   c.header("Cache-Control", "no-store");
 });
+
+// A redirect answered to a form the script sent (src/views/send.tsx)
+app.use("*", sendRedirects);
 
 // Sign-in (Cloudflare Access, or DEV_NO_AUTH on localhost only: src/auth.ts), then the site's own Origin on every
 // request that is not GET or HEAD. The Mercury and Stripe webhooks skip sign-in and check their sender's signature
@@ -82,8 +79,8 @@ app.use("*", async (c, next) => {
 
 app.onError((e, c) => {
   if (e instanceof LedgerError) return c.text(e.message, e.status);
-  if (e instanceof z.ZodError) return c.text("輸入格式不對：" + e.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；"), 400);
-  console.error(e);
+  // Never the error itself: its message can name a payee and an amount
+  console.error(forLog(e));
   return c.text("伺服器發生錯誤", 500);
 });
 

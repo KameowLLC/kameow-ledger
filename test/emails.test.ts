@@ -11,11 +11,10 @@ import { addDays } from "../src/lib/util";
 import { addCustomDeadline, checkDeadlines, completeDeadline, extendDeadline } from "../src/deadlines";
 import { buildReminderMail, sendReminderEmail } from "../src/reminder-email";
 import { buildStatus } from "../src/status-email";
-import { bankReports, brokenMailer, categorise, count, db, fakeAi, freshDb, html, lock, mailer, one, post, setSetting, src } from "./helpers";
+import { brokenMail, envWith, mailer } from "./env";
+import { bankReports, categorise, count, db, fakeAi, freshDb, html, lock, one, post, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
-
-const broken = brokenMailer;
 
 const T0 = "2026-06-01";
 /** A custom 提醒事項 added on T0 (or the given day) the way the site adds one. Returns its ID. */
@@ -84,7 +83,7 @@ describe("提醒事項通知信", () => {
     const { sent, E } = mailer();
     await setSetting(db(), "company_name", "Acme LLC");
     await reminder("年報", addDays(T0, 10));
-    await expect(sendReminderEmail(broken(E), T0)).rejects.toThrow("E_SENDER_NOT_VERIFIED");
+    await expect(sendReminderEmail(envWith(brokenMail), T0)).rejects.toThrow("E_SENDER_NOT_VERIFIED");
     expect(await sendReminderEmail(E, T0)).toMatchObject({ sent: true, count: 1 }); // 沒寄出的不算寄過
     expect(sent[0].subject).toBe("Acme LLC 提醒：年報（還有 10 天）");
   });
@@ -196,12 +195,11 @@ describe("關帳封存信", () => {
   });
 
   it("寄信失敗不影響關帳，會記一筆警示", async () => {
-    const { E } = mailer();
     await seed();
-    expect((await post("/periods/2026-03/lock", {}, { env: broken(E) })).status).toBe(303);
+    expect((await post("/periods/2026-03/lock", {}, { env: envWith(brokenMail) })).status).toBe(303);
     expect(await isLocked(db(), "2026-03")).toBe(true);
     expect(await count("alerts WHERE kind = 'job_failed' AND ref = 'archive_email' AND resolved_at IS NULL")).toBe(1);
-    expect(await (await post("/periods/2026-03/archive-email", {}, { env: broken(E) })).text()).toContain("E_SENDER_NOT_VERIFIED");
+    expect(await (await post("/periods/2026-03/archive-email", {}, { env: envWith(brokenMail) })).text()).toContain("E_SENDER_NOT_VERIFIED");
   });
 
   it("a resend runs as the archive_email job: a failed one leaves its 紀錄 row and 警示, a sent one ends the 警示; the page's message is unchanged", async () => {
@@ -212,7 +210,7 @@ describe("關帳封存信", () => {
     const openAlerts = () => all("SELECT message, severity FROM alerts WHERE kind = 'job_failed' AND ref = 'archive_email' AND resolved_at IS NULL");
     const runs = () => all("SELECT status, error FROM sync_runs WHERE job = 'archive_email' ORDER BY rowid");
 
-    expect(await (await post("/periods/2026-03/archive-email", {}, { env: broken(E) })).text()).toBe('<span class="neg">寄信失敗：E_SENDER_NOT_VERIFIED</span>');
+    expect(await (await post("/periods/2026-03/archive-email", {}, { env: envWith(brokenMail) })).text()).toBe('<span class="neg">寄信失敗：E_SENDER_NOT_VERIFIED</span>');
     expect(await runs()).toEqual([{ status: "ok", error: null }, { status: "failed", error: "E_SENDER_NOT_VERIFIED" }]);
     expect(await openAlerts()).toEqual([{ message: "關帳封存信執行失敗：E_SENDER_NOT_VERIFIED", severity: "warning" }]);
 
@@ -310,13 +308,15 @@ describe("關帳封存信", () => {
     expect(await stored("archives/2025-12/")).toEqual(asStored("2025-12", (await buildArchiveMail(db(), "2025-12")).attachments));
   });
 
+  /** The request that closed the month ended a while ago */
+  const minutesLater = () => db().prepare("UPDATE alerts SET created_at = ? WHERE kind = 'archive_not_stored'").bind(new Date(Date.now() - 2 * 60_000).toISOString()).run();
   const openArchiveAlerts = async () =>
     (await db().prepare("SELECT kind, ref, severity, message FROM alerts WHERE resolved_at IS NULL ORDER BY ref").all()).results;
 
   it("when R2 refuses the write, then the month stays closed, the email still goes and an alert names the month to close again", async () => {
     const { sent, E } = mailer();
     await seed();
-    expect((await post("/periods/2026-03/lock", {}, { env: { ...E, BUCKET: brokenBucket } })).status).toBe(303);
+    expect((await post("/periods/2026-03/lock", {}, { env: envWith(E, { BUCKET: brokenBucket }) })).status).toBe(303);
     expect(await isLocked(db(), "2026-03")).toBe(true);
     expect(sent).toHaveLength(1);
     expect(await openArchiveAlerts()).toEqual([
@@ -328,15 +328,71 @@ describe("關帳封存信", () => {
 
   it("when another month is stored after a failed store, then the failed month's alert stays open until that month is stored", async () => {
     await seed();
-    await post("/periods/2026-03/lock", {}, { env: { ...env, BUCKET: brokenBucket } });
+    await post("/periods/2026-03/lock", {}, { env: envWith({ BUCKET: brokenBucket }) });
     expect((await post("/periods/2026-04/lock")).status).toBe(303);
     expect(Object.keys(await stored("archives/"))).toEqual(["archives/2026-04/pnl-2026-04.csv", "archives/2026-04/transactions-2026-04.csv"]);
     expect((await openArchiveAlerts()).map((a) => [a.kind, a.ref])).toEqual([["archive_not_stored", "2026-03"]]);
 
+    // Reopened, the month owes no files: its 警示 would ask to reopen it
     await post("/periods/2026-03/unlock", { reason: "R2 was down" });
+    expect(await count("alerts WHERE kind = 'archive_not_stored' AND resolved_at IS NULL")).toBe(0);
     expect((await post("/periods/2026-03/lock")).status).toBe(303);
     expect(Object.keys(await stored("archives/2026-03/"))).toHaveLength(2);
     expect(await openArchiveAlerts()).toEqual([]);
+  });
+
+  it("when the request ends after the month is closed and before its files are stored, then the 警示 is already there; 關帳 sent again finishes it", async () => {
+    const { sent, E } = mailer();
+    await seed();
+    // What the database holds when the first file is about to be written: what a request that dies there leaves behind
+    let left: unknown[] = [];
+    const dies = { put: async () => { left = await openArchiveAlerts(); throw new Error("the request ended"); } } as unknown as R2Bucket;
+    await post("/periods/2026-03/lock", {}, { env: envWith(E, { BUCKET: dies }) });
+    expect(left).toEqual([
+      { kind: "archive_not_stored", ref: "2026-03", severity: "warning", message: "2026-03 的關帳封存檔沒有存進 R2（關帳時沒有存完）。解除這個月再關一次就會重存。" },
+    ]);
+
+    // At first the request that closed the month may still be storing them: 關帳 pressed twice stores and mails once
+    await post("/periods/2026-03/lock", {}, { env: E });
+    expect([Object.keys(await stored("archives/2026-03/")), sent.length]).toEqual([[], 1]);
+    await minutesLater();
+    // Pressed twice then, too, one of the two finishes it
+    const again = await Promise.all([0, 1].map(async () => post("/periods/2026-03/lock", {}, { env: E })));
+    expect(again.map((r) => r.status)).toEqual([303, 303]);
+    expect([Object.keys(await stored("archives/2026-03/")).length, sent.length]).toEqual([2, 2]);
+    expect(await openArchiveAlerts()).toEqual([]);
+    expect(await count("audit_log WHERE action = 'lock'")).toBe(1);
+    // Finished: sent once more, it does nothing
+    const mails = sent.length;
+    await post("/periods/2026-03/lock", {}, { env: E });
+    expect(sent).toHaveLength(mails);
+    expect(await count("sync_runs WHERE job = 'archive_files'")).toBe(2);
+  });
+
+  it("when a month is closed after December, then December's folder is owed too until it is stored", async () => {
+    await add("2025-06-10", -4_900, "6200", "GitHub, Inc.");
+    await bankReports("chk", -4_900);
+    await bankReports("sav", 0);
+    await lock("2025-12");
+    let left: unknown[] = [];
+    const dies = { put: async () => { left = await openArchiveAlerts(); throw new Error("the request ended"); } } as unknown as R2Bucket;
+    await post("/periods/2025-06/lock", {}, { env: envWith({ BUCKET: dies }) });
+    expect(left).toMatchObject([{ ref: "2025-06" }, { ref: "2025-12" }]);
+    await minutesLater();
+    await post("/periods/2025-06/lock");
+    expect(await openArchiveAlerts()).toEqual([]);
+  });
+
+  it("when the year has more 交易 than one export may hold, then its archive holds them all", async () => {
+    await db()
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= 20000)
+         INSERT INTO transactions (id, account_id, source, external_id, txn_date, source_date, amount_cents, payee_raw, payee_norm, category_code, status, review_status, created_at, updated_at, updated_by)
+         SELECT 'big' || i, 'chk', 'mercury', 'big' || i, '2025-12-20', '2025-12-20', -1, 'Example', 'EXAMPLE', '6200', 'posted', 'confirmed', 'x', 'x', 'system' FROM n`,
+      )
+      .run();
+    const year = (await buildArchiveMail(db(), "2025-12")).attachments.find((a) => a.filename === "transactions-2025.csv")!;
+    expect(year.content.trim().split("\n")).toHaveLength(1 + 20_001);
   });
 
   it("when the month is not closed, then nothing is stored", async () => {

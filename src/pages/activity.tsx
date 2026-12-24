@@ -1,11 +1,11 @@
 // The 紀錄 page: scheduled jobs (sync_runs), Mercury webhooks (webhook_events) and the audit log (audit_log) in one
 // timeline. How an operation's change reads is the audit module's (changeLines in src/lib/audit.ts).
 import type { FC } from "hono/jsx";
-import { jobLabel, statsSummary } from "../job-runs";
+import { jobLabel, seenRun, statsSummary, type JobRun } from "../job-runs";
 import { ACTION_LABEL, ACTOR_LABEL, ENTITY_LABEL, changeLines, label } from "../lib/audit";
 import { fmtDateTime } from "../lib/util";
 import { PageHead, Tabs } from "../views/ui";
-import { eventTxns, type EventTxn } from "../webhook-delivery";
+import { eventTxns, type EventTxn, type WebhookOutcome } from "../webhook-delivery";
 import { page, pageRoutes } from "./page";
 
 export const ACTIVITY_TABS = [
@@ -57,6 +57,17 @@ export async function loadActivity(db: D1Database, tab: ActivityTab, page: numbe
 }
 
 const WEBHOOK_LABEL: Record<string, string> = { verify: "驗證請求", no_secret: "還沒設密鑰（沒處理）", rejected: "被拒絕" };
+/** What became of an event's 交易, and whether it is one to look at. */
+const OUTCOME: Record<WebhookOutcome, { label: string; kind: "ok" | "warn" | "" }> = {
+  ingested: { label: "已寫入", kind: "ok" },
+  unchanged: { label: "沒有變更", kind: "ok" },
+  blocked: { label: "月份已關帳，沒寫入", kind: "warn" },
+  ignored: { label: "和交易無關，略過", kind: "" },
+  not_found: { label: "來源沒有這筆", kind: "warn" },
+  unknown_account: { label: "帳上還沒有這個帳戶，等每日同步", kind: "" },
+  other_account: { label: "已記在別的帳戶，沒寫入", kind: "warn" },
+  bad_date: { label: "日期看不懂，沒寫入", kind: "warn" },
+};
 const short = (v: unknown, max = 60): string => {
   if (v == null) return "（空）";
   const s = typeof v === "string" ? v : JSON.stringify(v);
@@ -68,7 +79,7 @@ const MAX_LINES = 5;
 const auditLink = (entity: string, id: string): string | null =>
   entity === "transaction" ? `/transactions/${id}`
   : entity === "deadline" ? "/deadlines"
-  : entity === "category" ? `/categories#cat-${id}`
+  : entity === "category" ? `/categories/${id}`
   : entity === "period" ? "/periods"
   : entity === "rule" ? `/rules#rule-${id}`
   : entity === "settings" ? "/settings"
@@ -85,20 +96,28 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
         {rows.map((r) => {
           const when = <td style="white-space:nowrap" class="small">{fmtDateTime(r.at) ?? r.at}</td>;
           if (r.src === "job") {
+            const { status, error } = seenRun({ status: r.b as JobRun["status"], started_at: r.at, error: r.c });
             const secs = r.e ? Math.max(0, Math.round((Date.parse(r.e) - Date.parse(r.at)) / 1000)) : null;
             return (
               <tr>
                 {when}
                 <td><span class="chip">排程與同步</span></td>
-                <td>{jobLabel(r.a)}<div class="small muted">{r.c ? <span style="color:var(--err)">{short(r.c, 200)}</span> : statsSummary(r.d)}</div></td>
-                <td>{r.b === "ok" ? <Chip kind="ok">成功</Chip> : r.b === "failed" ? <Chip kind="err">失敗</Chip> : <Chip kind="warn">執行中</Chip>}{secs != null && <div class="small muted">{secs} 秒</div>}</td>
+                <td>
+                  {jobLabel(r.a)}
+                  {/* A run that failed in part has both: what went wrong, and what it did */}
+                  {error && <div class="small" style="color:var(--err)">{short(error, 200)}</div>}
+                  <div class="small muted">{statsSummary(r.d)}</div>
+                </td>
+                <td>{status === "ok" ? <Chip kind="ok">成功</Chip> : status === "failed" ? <Chip kind="err">失敗</Chip> : <Chip kind="warn">執行中</Chip>}{secs != null && <div class="small muted">{secs} 秒</div>}</td>
               </tr>
             );
           }
           if (r.src === "webhook") {
             const local = WEBHOOK_LABEL[r.a];
             const stripe = r.d === "stripe";
-            const ok = !local || r.a === "verify";
+            // A request not processed keeps the answer it was given ("401 …"); an event, what became of its 交易
+            const outcome = local ? undefined : OUTCOME[r.b as WebhookOutcome];
+            const kind = r.a === "rejected" ? "err" : (outcome?.kind ?? (r.a === "verify" ? "ok" : "warn"));
             return (
               <tr>
                 {when}
@@ -109,7 +128,7 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
                     <div class="small muted">{txn ? <a href={`/transactions/${txn}`}>查看交易</a> : `${stripe ? "Stripe 餘額異動" : "Mercury 交易"} ${id}`}</div>
                   ))}
                 </td>
-                <td><Chip kind={r.a === "rejected" ? "err" : ok ? "ok" : "warn"}>{short(r.b, 40)}</Chip></td>
+                <td><Chip kind={kind}>{outcome?.label ?? short(r.b, 40)}</Chip></td>
               </tr>
             );
           }

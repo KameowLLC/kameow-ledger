@@ -1,7 +1,9 @@
+import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openAlerts } from "../src/alerts";
-import { JOBS, jobLabel, lastRun, mailSentOn, runJob, statsSummary } from "../src/job-runs";
-import { count, db, freshDb } from "./helpers";
+import { JOBS, jobLabel, lastRun, mailSentOn, reportInterrupted, runJob, statsSummary } from "../src/job-runs";
+import { loadStatus, syncSummary } from "../src/status";
+import { count, db, freshDb, html, jobRun } from "./helpers";
 
 beforeEach(freshDb);
 afterEach(() => vi.restoreAllMocks());
@@ -42,12 +44,37 @@ describe("排程工作的紀錄", () => {
     for (const x of ["Example Vendor", "49.00", "2026-03-10", "信用卡"]) expect(log, x).not.toContain(x);
   });
 
-  it("中斷超過 15 分鐘的同一種工作，下次執行時收尾成失敗", async () => {
-    const now = Date.parse("2026-03-10T12:00:00Z");
-    await db().prepare("INSERT INTO sync_runs (id, job, started_at, status) VALUES ('old', 'deadlines', '2026-03-10T11:40:00Z', 'running'), ('new', 'deadlines', '2026-03-10T11:55:00Z', 'running')").run();
-    await runJob(db(), "deadlines", async () => ({ open: 0, soon: 0, overdue: 0, unclosed: 0 }), now);
-    expect(await count("sync_runs WHERE id = 'old' AND status = 'failed'")).toBe(1);
-    expect(await count("sync_runs WHERE id = 'new' AND status = 'running'")).toBe(1);
+  describe("a run that never wrote how it ended", () => {
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const running = (id: string, job: string, minutes: number) => jobRun({ id, job, status: "running", started: ago(minutes) });
+
+    it("is still going for 15 minutes; after that it was interrupted, wherever it is read, with nothing written to say so", async () => {
+      await running("a", "deadlines", 5);
+      expect(await lastRun(db(), "deadlines")).toMatchObject({ status: "running", error: null });
+      await running("b", "mercury_sync", 20);
+      expect(await lastRun(db(), "mercury_sync")).toMatchObject({ status: "failed", error: expect.stringContaining("中斷") });
+      expect(syncSummary((await loadStatus(env, "2026-03-17")).lastSync)).toMatch(/^\d{4}-\d\d-\d\d（失敗：沒有跑完：執行到一半被中斷/);
+      const rows = (await html("/activity?tab=jobs")).split("<tr>").slice(2);
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatch(/提醒事項檢查.*執行中/s);
+      expect(rows[1]).toMatch(/Mercury 同步.*中斷.*失敗/s);
+      expect(rows[1]).not.toContain("執行中");
+      expect(await count("sync_runs WHERE status = 'running'")).toBe(2);
+    });
+
+    it("raises its job's 警示 at the next daily run, unless the job has run again since; the next run that succeeds ends it", async () => {
+      await running("mail", "archive_email", 60 * 20);
+      await running("sync", "mercury_sync", 60 * 20);
+      await jobRun({ id: "sync2", job: "mercury_sync", status: "ok", started: ago(60), finished: ago(59) });
+      await running("pair", "transfer_pairing", 5);
+      await running("gone", "a_retired_job", 60 * 20);
+      await reportInterrupted(db());
+      expect((await openAlerts(db())).map((a) => [a.ref, a.severity, a.message])).toEqual([
+        ["archive_email", "warning", expect.stringMatching(/^關帳封存信執行失敗：沒有跑完/)],
+      ]);
+      await runJob(db(), "archive_email", async () => ({ sent: false, reason: "off", period: "2026-02" }));
+      expect(await openAlerts(db())).toEqual([]);
+    });
   });
 
   it("狀態信同一天只算寄過一次：看信件的日期和有沒有真的寄出", async () => {

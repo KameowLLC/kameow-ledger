@@ -4,18 +4,20 @@
 // For the owner only: no AI reads this loader (the AI 指令's list_reminders loads its own data).
 import type { FC } from "hono/jsx";
 import {
-  CATEGORIES, CATEGORY_LABEL, DEADLINE_LIMITS, REPEAT_LABEL, REPEAT_OPTIONS, URGENT_DAYS, addCustomDeadline, completeDeadline, deadlineFromForm,
+  CATEGORIES, DEADLINE_FIELDS as F, REPEAT_OPTIONS, URGENT_DAYS, addCustomDeadline, completeDeadline, deadlineFromForm,
   deleteCustomDeadline, doneDeadlines, extendDeadline, openDeadlines, reopenDeadline, setDeadlineCategory,
   type Deadline, type DeadlineCategory, type OpenDeadline,
 } from "../deadlines";
+import { CATEGORY_LABEL, REPEAT_LABEL } from "../labels";
 import { getCategories, type Category } from "../categories";
 import { getSettings, type Settings } from "../settings";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
 import { listSubscriptions } from "../reports/subscriptions";
+import { Send } from "../views/send";
 import { DueChip } from "../views/status";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
-import { page, pageRoutes } from "./page";
+import { backTo, page, pageRoutes, type C } from "./page";
 
 /** The tab: all, one category, or 訂閱 (a read-only list worked out from the 交易, not a 提醒事項 category) */
 export type DeadlineView = { kind: "all" } | { kind: "category"; category: DeadlineCategory } | { kind: "subscription" };
@@ -59,16 +61,25 @@ export async function loadDeadlinesPage(db: D1Database, today: string, view: Dea
 
 const catLabel = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ?? c;
 
+/** The 類別 of a 提醒事項 the owner added, in its row: picking another sends at once. */
+const CategoryPick: FC<{ id: string; category: string }> = ({ id, category }) => (
+  <Send to={`/deadlines/${id}/category`} on="change">
+    <select id={`dl-${id}-category`} name="category" aria-label={F.category.label} style="min-width:90px">
+      {CATEGORIES.map((k) => <option value={k} selected={category === k}>{catLabel(k)}</option>)}
+    </select>
+  </Send>
+);
+
 /**
  * A new 提醒事項's fields, as `deadlineFromForm` reads them: the 新增提醒事項 dialog's and the AI 指令's 新增提醒事項
  * card's. `id` prefixes their ids; `r`: what they start from (none: an empty one, 其他, not repeating).
  */
 export const ReminderFields: FC<{ id: string; r?: Partial<Pick<Deadline, "title" | "due_date" | "note">> & { category?: DeadlineCategory; repeat_months?: number } }> = ({ id, r = {} }) => (
   <>
-    <Field label="項目" id={`${id}-title`}><input id={`${id}-title`} type="text" name="title" value={r.title} required maxlength={DEADLINE_LIMITS.title} placeholder="例如：註冊代理人續約" /></Field>
+    <Field label={F.title.label} id={`${id}-title`}><input id={`${id}-title`} type="text" name="title" value={r.title} {...F.title.input} placeholder="例如：註冊代理人續約" /></Field>
     <div class="row">
-      <Field label="到期日（重複的話填第一期）" id={`${id}-due_date`}><input id={`${id}-due_date`} type="date" name="due_date" value={r.due_date} required /></Field>
-      <Field label="類別" id={`${id}-category`}>
+      <Field label={`${F.due_date.label}（重複的話填第一期）`} id={`${id}-due_date`}><input id={`${id}-due_date`} type="date" name="due_date" value={r.due_date} required /></Field>
+      <Field label={F.category.label} id={`${id}-category`}>
         <select id={`${id}-category`} name="category">{CATEGORIES.map((k) => <option value={k} selected={k === (r.category ?? "other")}>{catLabel(k)}</option>)}</select>
       </Field>
     </div>
@@ -77,7 +88,7 @@ export const ReminderFields: FC<{ id: string; r?: Partial<Pick<Deadline, "title"
         {REPEAT_OPTIONS.map((n) => <option value={String(n)} selected={n === (r.repeat_months ?? 0)}>{REPEAT_LABEL[n]}{n > 0 ? "（完成後自動排下一期）" : ""}</option>)}
       </select>
     </Field>
-    <Field label="說明" id={`${id}-note`}><input id={`${id}-note`} type="text" name="note" value={r.note ?? ""} maxlength={DEADLINE_LIMITS.note} placeholder="例如：$125/年，從 Mercury 信用卡扣" /></Field>
+    <Field label={F.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name="note" value={r.note ?? ""} {...F.note.input} placeholder="例如：$125/年，從 Mercury 信用卡扣" /></Field>
   </>
 );
 
@@ -144,9 +155,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                 </td>
                 <td>
                   {d.kind === "custom" ? (
-                    <select name="category" aria-label="類別" hx-post={`/deadlines/${d.id}/category`} hx-trigger="change" hx-swap="none" style="min-width:90px">
-                      {CATEGORIES.map((k) => <option value={k} selected={d.category === k}>{catLabel(k)}</option>)}
-                    </select>
+                    <CategoryPick id={d.id} category={d.category} />
                   ) : (
                     <span class="small">{catLabel(d.category)}</span>
                   )}
@@ -155,12 +164,12 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                 <td><DueChip due={d.due} /></td>
                 <td>
                   <div class="row">
-                    <form method="post" action={`/deadlines/${d.id}/done`}><button type="submit">完成</button></form>
+                    <Send to={`/deadlines/${d.id}/done`}><button type="submit">完成</button></Send>
                     {d.kind === "form_5472" && !d.extended && (
-                      <form method="post" action={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">已申請延期</button></form>
+                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">已申請延期</button></Send>
                     )}
                     {d.kind === "custom" && (
-                      <form method="post" action={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">刪除</button></form>
+                      <Send to={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">刪除</button></Send>
                     )}
                   </div>
                 </td>
@@ -183,7 +192,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                     <td>{d.title}</td>
                     <td>{d.due_date}</td>
                     <td>{bizDate(d.done_at!)}</td>
-                    <td><form method="post" action={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">改回未完成</button></form></td>
+                    <td><Send to={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">改回未完成</button></Send></td>
                   </tr>
                 ))}
               </tbody>
@@ -211,25 +220,27 @@ deadlinesRoutes.post("/deadlines", async (c) => {
   return c.redirect(`/deadlines?category=${v.category}`, 303);
 });
 
+// What a row's controls do shows in the lists and in the tabs' counts, so each leads back to the page, on the tab it was
+const listAgain = (c: C) => c.redirect(backTo(c, "/deadlines"), 303);
+
 deadlinesRoutes.post("/deadlines/:id/category", async (c) => {
   await setDeadlineCategory(c.env.DB, c.req.param("id"), str((await c.req.parseBody()).category));
-  return c.body("");
+  return listAgain(c);
 });
-
-// 總覽's 標記完成 sends this through htmx: an empty answer removes the 警示 there
+// From this page, or from the 警示 on 總覽 (標記完成), which an empty answer removes
 deadlinesRoutes.post("/deadlines/:id/done", async (c) => {
   await completeDeadline(c.env.DB, c.req.param("id"), bizDate());
-  return c.req.header("HX-Request") ? c.body("") : c.redirect("/deadlines", 303);
+  return str((await c.req.parseBody()).from) === "overview" ? c.body("") : listAgain(c);
 });
 deadlinesRoutes.post("/deadlines/:id/reopen", async (c) => {
   await reopenDeadline(c.env.DB, c.req.param("id"), bizDate());
-  return c.redirect("/deadlines", 303);
+  return listAgain(c);
 });
 deadlinesRoutes.post("/deadlines/:id/extend", async (c) => {
   await extendDeadline(c.env.DB, c.req.param("id"), bizDate());
-  return c.redirect("/deadlines", 303);
+  return listAgain(c);
 });
 deadlinesRoutes.post("/deadlines/:id/delete", async (c) => {
   await deleteCustomDeadline(c.env.DB, c.req.param("id"), bizDate());
-  return c.redirect("/deadlines", 303);
+  return listAgain(c);
 });

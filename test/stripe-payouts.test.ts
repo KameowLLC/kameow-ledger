@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { reapplyRules } from "../src/classify/engine";
 import { payoutsForDeposit } from "../src/classify/stripe-deposit";
 import { runSync } from "../src/jobs";
 import { NO_CONDITIONS } from "../src/rule-conditions";
@@ -7,13 +8,14 @@ import { saveRule } from "../src/rules";
 import { memoryMercury, type MercuryTxn } from "../src/sync/mercury-source";
 import { ingestStripeEvent } from "../src/sync/stripe";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripePayoutRecord, type StripeRecords } from "../src/sync/stripe-source";
-import { db, fakeAi, freshDb, lock, one, post } from "./helpers";
+import { envWith, oneStripe, STRIPE } from "./env";
+import { db, fakeAi, freshDb, lock, one, post, setSetting } from "./helpers";
 
 beforeEach(freshDb);
 
 // Made-up Stripe and Mercury data only (hard rule 10)
 const T = (iso: string) => Date.parse(iso) / 1000;
-const CONFIG = JSON.stringify([{ name: "Example Stripe", key: "rk_test_payouts" }]);
+const E = envWith(oneStripe);
 
 /** A Stripe payout of $19.12, made on 2026-03-10 and arriving at the bank on 2026-03-12 */
 const PAYOUT: StripeBalanceTxnRecord = {
@@ -29,7 +31,7 @@ function stripeRecords(txns: StripeBalanceTxnRecord[], payouts: StripePayoutReco
     payouts,
   };
 }
-const stripe = (txns: StripeBalanceTxnRecord[], payouts?: StripePayoutRecord[]) => memoryStripes({ rk_test_payouts: stripeRecords(txns, payouts) });
+const stripe = (txns: StripeBalanceTxnRecord[], payouts?: StripePayoutRecord[]) => memoryStripes({ [STRIPE.key]: stripeRecords(txns, payouts) });
 
 /** A deposit from Stripe into Mercury Checking */
 const deposit = (id: string, amount: number, day = "2026-03-12"): MercuryTxn => ({
@@ -55,7 +57,7 @@ const payoutId = async () => (await one<{ id: string }>("SELECT id FROM transact
 describe("the Mercury side of a Stripe payout", () => {
   it("is filed 8000 ahead of an income 規則 and paired with the payout", async () => {
     await incomeRule();
-    await runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
     const d = await depositRow("dep1");
     expect(d).toMatchObject({ category_code: "8000", classified_by: "fixed", review_status: "auto" });
     expect(d!.linked_txn_id).toBe(await payoutId());
@@ -64,20 +66,19 @@ describe("the Mercury side of a Stripe payout", () => {
 
   it("a deposit from Stripe that matches no payout waits in 待確認, not filed by the 規則", async () => {
     await incomeRule();
-    await runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12), deposit("odd", 50)]), ai });
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12), deposit("odd", 50)]), ai });
     expect(await depositRow("odd")).toMatchObject({ category_code: "9999", classified_by: null, review_status: "needs_review", linked_txn_id: null });
     expect(await depositRow("dep1")).toMatchObject({ category_code: "8000" });
   });
 
   it("a deposit whose amount matches but which arrives more than 5 days from the payout matches none", async () => {
     await incomeRule();
-    await runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("late", 19.12, "2026-03-20")]), ai });
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("late", 19.12, "2026-03-20")]), ai });
     expect(await depositRow("late")).toMatchObject({ category_code: "9999", classified_by: null, review_status: "needs_review" });
   });
 
   it("a deposit that came before its payout was read is filed 8000 when the payout arrives", async () => {
     await incomeRule();
-    const E = { ...env, STRIPE_ACCOUNTS: CONFIG };
     await runSync(E, { stripe: stripe([]), mercury: mercury([deposit("dep1", 19.12)]), ai }); // the payout is not read yet
     expect(await depositRow("dep1")).toMatchObject({ category_code: "9999", classified_by: null, review_status: "needs_review" });
     await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
@@ -90,7 +91,7 @@ describe("the Mercury side of a Stripe payout", () => {
     await saveRule(db(), { ...NO_CONDITIONS, payee_type: "contains", payee_value: "stripe", category_code: "4000", priority: 10, auto_confirm: 0 });
     await runSync(env, { mercury: mercury([deposit("dep1", 19.12)]), ai });
     expect(await depositRow("dep1")).toMatchObject({ category_code: "4000", review_status: "auto" });
-    await runSync({ ...env, STRIPE_ACCOUNTS: CONFIG }, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
     expect(await depositRow("dep1")).toMatchObject({ category_code: "8000", review_status: "needs_review", classified_by: "fixed" });
   });
 
@@ -102,8 +103,28 @@ describe("the Mercury side of a Stripe payout", () => {
   });
 });
 
+describe("Stripe taken out of the settings", () => {
+  it("while a payout was on its way: its deposit is not counted as income a second time; one that is no payout's is the 規則's again", async () => {
+    await incomeRule();
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: memoryMercury(), ai });
+    await runSync(env, { mercury: mercury([deposit("dep1", 19.12), deposit("other", 50)]), ai });
+    expect(await depositRow("dep1")).toMatchObject({ category_code: "8000", classified_by: "fixed", linked_txn_id: await payoutId() });
+    expect(await depositRow("other")).toMatchObject({ category_code: "4000", classified_by: expect.stringMatching(/^rule:/) });
+  });
+
+  it("a deposit paired before, still waiting for the owner, stays 8000 when a 規則 is saved", async () => {
+    await setSetting(db(), "large_amount_cents", 1000);
+    await runSync(E, { stripe: stripe([PAYOUT]), mercury: mercury([deposit("dep1", 19.12)]), ai });
+    await runSync(env, { mercury: mercury([deposit("dep1", 19.12)]), ai });
+    const paired = { category_code: "8000", review_status: "needs_review", linked_txn_id: await payoutId() };
+    expect(await depositRow("dep1")).toMatchObject(paired);
+    await incomeRule();
+    await reapplyRules(db());
+    expect(await depositRow("dep1")).toMatchObject(paired);
+  });
+});
+
 describe("one rule for which payout a deposit is the Mercury side of", () => {
-  const E = { ...env, STRIPE_ACCOUNTS: CONFIG };
   /** Made on 2026-03-06, arriving at the bank on 2026-03-10 */
   const EARLY: StripeBalanceTxnRecord = { ...PAYOUT, created: T("2026-03-06T18:00:00Z"), available_on: T("2026-03-06T18:00:00Z") };
   const EARLY_ARRIVAL: StripePayoutRecord[] = [{ id: "po_test_1", amount: 1912, arrival_date: T("2026-03-10T12:00:00Z") }];
@@ -139,12 +160,12 @@ describe("one rule for which payout a deposit is the Mercury side of", () => {
   it("a payout that arrives by webhook files the deposit that was waiting for it", async () => {
     await incomeRule();
     const records = stripeRecords([]);
-    const connect = memoryStripes({ rk_test_payouts: records });
+    const connect = memoryStripes({ [STRIPE.key]: records });
     await runSync(E, { stripe: connect, mercury: mercury([deposit("dep1", 19.12)]), ai });
     expect(await depositRow("dep1")).toMatchObject({ category_code: "9999", classified_by: null });
     records.balanceTransactions = [PAYOUT];
     records.events = [{ id: "evt_test_po", type: "payout.paid", data: { object: { id: "po_test_1", object: "payout", balance_transaction: "txn_test_po1" } } }];
-    const r = await ingestStripeEvent(db(), connect({ name: "Example Stripe", key: "rk_test_payouts" }), "stripe_acct_test_po", false, "evt_test_po");
+    const r = await ingestStripeEvent(db(), connect(STRIPE), "stripe_acct_test_po", false, "evt_test_po");
     expect(r.outcome).toBe("ingested");
     expect(await depositRow("dep1")).toMatchObject({ category_code: "8000", classified_by: "fixed" });
     await runSync(E, { stripe: connect, mercury: mercury([deposit("dep1", 19.12)]), ai });

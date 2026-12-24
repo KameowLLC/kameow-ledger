@@ -4,7 +4,9 @@ import type { FC } from "hono/jsx";
 import { FORM_DEFAULT } from "../category-roles";
 import { acceptsManualTxns, listAccounts } from "../ledger/accounts";
 import { countTxns, exportTxns, getTxnRow, listTxns, type TxnFilter } from "../ledger/query";
-import { NOTE_MAX, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
+import { TXN_FIELDS as F, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
+import { STATUS_LABEL } from "../labels";
+import { shownBy } from "../lib/audit";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
@@ -30,16 +32,16 @@ export async function loadNewTxnDialog(db: D1Database): Promise<NewTxnChoices> {
 export const NewTxnDialog: FC<NewTxnChoices & { open?: boolean }> = ({ cats, accounts, open = false }) => (
   <Dialog id="dlg-txn" title="新增交易" action="/transactions" open={open}>
     <p class="small muted" style="margin-top:0">用來記股東代墊（你用個人的錢替公司付的費用）。銀行帳戶的交易由同步寫入，不在這裡新增。</p>
-    <Field label="帳戶" id="txn-new-account_id"><select id="txn-new-account_id" name="account_id">{accounts.map((a) => <option value={a.id}>{a.name}</option>)}</select></Field>
-    <Field label="日期" id="txn-new-txn_date"><input id="txn-new-txn_date" type="date" name="txn_date" value={bizDate()} required /></Field>
+    <Field label={F.account_id.label} id="txn-new-account_id"><select id="txn-new-account_id" name="account_id">{accounts.map((a) => <option value={a.id}>{a.name}</option>)}</select></Field>
+    <Field label={F.txn_date.label} id="txn-new-txn_date"><input id="txn-new-txn_date" type="date" name="txn_date" value={bizDate()} required /></Field>
     <div class="row">
-      <Field label="金額（美元）" id="txn-new-amount"><input id="txn-new-amount" type="text" name="amount" inputmode="decimal" placeholder="49.00" required /></Field>
+      <Field label={`${F.amount.label}（美元）`} id="txn-new-amount"><input id="txn-new-amount" type="text" name="amount" inputmode="decimal" placeholder="49.00" required /></Field>
       <Field label="方向" id="txn-new-direction"><select id="txn-new-direction" name="direction"><option value="out">支出</option><option value="in">收入／退款</option></select></Field>
     </div>
-    <Field label="對象" id="txn-new-payee"><input id="txn-new-payee" type="text" name="payee" required maxlength={200} /></Field>
-    <Field label="說明" id="txn-new-description"><input id="txn-new-description" type="text" name="description" maxlength={500} /></Field>
-    <Field label="分類" id="txn-new-category_code"><CategorySelect id="txn-new-category_code" cats={cats.filter((k) => k.kind === "expense" || k.kind === "asset")} value={FORM_DEFAULT} /></Field>
-    <Field label="備註" id="txn-new-note"><input id="txn-new-note" type="text" name="note" maxlength={NOTE_MAX} /></Field>
+    <Field label={F.payee.label} id="txn-new-payee"><input id="txn-new-payee" type="text" name="payee" {...F.payee.input} /></Field>
+    <Field label={F.description.label} id="txn-new-description"><input id="txn-new-description" type="text" name="description" {...F.description.input} /></Field>
+    <Field label={F.category_code.label} id="txn-new-category_code"><CategorySelect id="txn-new-category_code" cats={cats.filter((k) => k.kind === "expense" || k.kind === "asset")} value={FORM_DEFAULT} /></Field>
+    <Field label={F.note.label} id="txn-new-note"><input id="txn-new-note" type="text" name="note" {...F.note.input} /></Field>
   </Dialog>
 );
 
@@ -51,11 +53,15 @@ export type TransactionsPage = {
   /** Every account, by name, for the filter */
   accounts: Account[];
   /** How many 交易 each tab holds, whatever else the page is filtered by */
-  tabs: { all: number; review: number; noReceipt: number };
+  tabs: Record<Tab, number>;
 } & Awaited<ReturnType<typeof listTxns>> & { newTxn: NewTxnChoices };
 
-/** The filter each tab is: 全部, 待確認, and the payments without a 收據. */
-const TAB_FILTERS = { all: {}, review: { review: "needs_review" }, noReceipt: { receipt: "missing", direction: "out" } } satisfies Record<string, TxnFilter>;
+/** The filter each tab is: 待確認, the payments without a 收據, and 全部, which any other list is. */
+const TAB_FILTERS = { review: { review: "needs_review" }, noReceipt: { receipt: "missing", direction: "out" }, all: {} } satisfies Record<string, TxnFilter>;
+type Tab = keyof typeof TAB_FILTERS;
+const TABS = Object.keys(TAB_FILTERS) as Tab[];
+/** The tab a query's list is on: the first whose whole filter is in it. The rest of the query narrows it (篩選). */
+const tabOf = (q: Record<string, string>): Tab => TABS.find((tab) => Object.entries(TAB_FILTERS[tab]).every(([k, v]) => q[k] === v)) ?? "all";
 
 /** `?month=YYYY-MM` is that month's `from` and `to`; a month that is not one is dropped. */
 export function withMonth(q: Record<string, string>): Record<string, string> {
@@ -80,23 +86,23 @@ export async function loadTransactions(db: D1Database, q: Record<string, string>
 /** openNew: open the 新增交易 dialog on load. */
 export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ q, page: pageNo, cats, accounts, tabs, rows, hasNext, totals, newTxn, openNew }) => {
   const qs = (over: Record<string, string>) => new URLSearchParams({ ...q, ...over }).toString();
-  // The conditions a tab carries do not count as 篩選
-  const tabKeys = q.review === "needs_review" ? ["review"] : q.receipt === "missing" ? ["receipt", "direction"] : [];
-  const filtered = ["from", "to", "category", "account", "direction", "review", "status", "receipt", "q"].filter((k) => q[k] && !tabKeys.includes(k)).length;
+  const tab = tabOf(q);
+  // The conditions the tab is do not count as 篩選
+  const filtered = ["from", "to", "category", "account", "direction", "review", "status", "receipt", "q"].filter((k) => q[k] && !(k in TAB_FILTERS[tab])).length;
+  const tabLink = (key: Tab, label: string): [string, string, boolean] => {
+    const query = new URLSearchParams(TAB_FILTERS[key]).toString();
+    return [query ? `/transactions?${query}` : "/transactions", `${label} ${tabs[key]}`, key === tab];
+  };
   // The month the dates are, when they are exactly one
   const month = q.from && q.to && monthRange(q.from.slice(0, 7))?.join() === `${q.from},${q.to}` ? q.from.slice(0, 7) : "";
   return (
     <>
-      <PageHead title="交易" sub={`共 ${totals.n} 筆・已入帳流入 ${fmtMoney(totals.inflow)}、流出 ${fmtMoney(totals.outflow)}、淨額 ${fmtMoney(totals.inflow + totals.outflow)}`}>
+      <PageHead title="交易" sub={`共 ${totals.n} 筆・已入帳流入 ${fmtMoney(totals.inflow)}、流出 ${fmtMoney(totals.outflow)}、${totals.adjustments ? `調整 ${fmtMoney(totals.adjustments)}、` : ""}淨額 ${fmtMoney(totals.inflow + totals.outflow + totals.adjustments)}`}>
         <a class="btn ghost" href={`/transactions/export.csv?${qs({})}`}>匯出 CSV</a>
         <OpenDialog target="dlg-txn">＋ 新增交易</OpenDialog>
       </PageHead>
       <NewTxnDialog {...newTxn} open={openNew} />
-      <Tabs label="交易的範圍" items={[
-        ["/transactions", `全部 ${tabs.all}`, q.review !== "needs_review" && q.receipt !== "missing"],
-        ["/transactions?review=needs_review", `待確認 ${tabs.review}`, q.review === "needs_review"],
-        ["/transactions?receipt=missing&direction=out", `沒有收據 ${tabs.noReceipt}`, q.receipt === "missing"],
-      ]} />
+      <Tabs label="交易的範圍" items={[tabLink("all", "全部"), tabLink("review", "待確認"), tabLink("noReceipt", "沒有收據")]} />
       <div class="toolbar">
         {/* One month in one step: the same as that month's 從 and 到 in 篩選 */}
         <form method="get" class="month-pick">
@@ -123,7 +129,7 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
               <select id="filter-review" name="review"><option value="">全部</option><option value="needs_review" selected={q.review === "needs_review"}>待確認</option><option value="auto" selected={q.review === "auto"}>自動</option><option value="confirmed" selected={q.review === "confirmed"}>已確認</option></select>
             </div>
             <div><label for="filter-status">交易狀態</label>
-              <select id="filter-status" name="status"><option value="">不含作廢</option><option value="posted" selected={q.status === "posted"}>已入帳</option><option value="pending" selected={q.status === "pending"}>處理中</option><option value="void" selected={q.status === "void"}>已作廢</option><option value="all" selected={q.status === "all"}>全部</option></select>
+              <select id="filter-status" name="status"><option value="">不含作廢</option>{Object.entries(STATUS_LABEL).map(([v, name]) => <option value={v} selected={q.status === v}>{name}</option>)}<option value="all" selected={q.status === "all"}>全部</option></select>
             </div>
             <div><label for="filter-receipt">收據</label>
               <select id="filter-receipt" name="receipt"><option value="">全部</option><option value="missing" selected={q.receipt === "missing"}>沒有收據</option><option value="has" selected={q.receipt === "has"}>有收據</option></select>
@@ -179,9 +185,9 @@ transactionsRoutes.post("/transactions", async (c) => {
 });
 
 // A row's 分類 list: answers the row as it is after the change
-transactionsRoutes.patch("/transactions/:id", async (c) => {
+transactionsRoutes.post("/transactions/:id/category", async (c) => {
   const b = await c.req.parseBody();
-  await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined });
+  await updateTxnByUser(c.env.DB, c.req.param("id"), { category_code: str(b.category_code) || undefined }, { decidedOn: shownBy(b) });
   const [row, cats] = await Promise.all([getTxnRow(c.env.DB, c.req.param("id")), getCategories(c.env.DB)]);
   return c.html(<TxnRow t={row!} cats={cats} />);
 });

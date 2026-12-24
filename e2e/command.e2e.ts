@@ -211,6 +211,57 @@ test("confirming a 確認交易 card moves the 交易 out of 待確認", async (
   await expect(page.locator(".chip", { hasText: "已確認" })).toBeVisible();
 });
 
+test("a 提案 card left open says what changed since, and can be confirmed once the page shows it", async ({ page }) => {
+  syncedUncategorized("e2e-stale", "2025-11-16", "Example Stale Co", -1600);
+  d1("UPDATE transactions SET category_code = '6060', classified_by = 'ai:e2e', ai_reason = 'Office paper' WHERE id = 'e2e-stale'");
+  aiProposals("e2e-stale-card", [{ kind: "txn_confirm", txn_id: "e2e-stale", was: "2025-11-16 Example Stale Co -$16.00" }]);
+  const card = page.locator("#p-e2e-stale-card-p1");
+  const confirm = card.getByRole("button", { name: "確認", exact: true });
+
+  await page.goto("/command/e2e-stale-card");
+  d1("UPDATE transactions SET category_code = '6990' WHERE id = 'e2e-stale'");
+  await confirm.click();
+  await expect(card.getByRole("alert")).toHaveText("這筆交易剛剛有變動（分類：6060 → 6990），沒有寫入，請重新整理再看一次");
+
+  await page.reload();
+  await expect(card.getByText("目前：6990 其他費用 · 待確認")).toBeVisible();
+  await confirm.click();
+  await expect(card.getByText("已確認")).toBeVisible();
+});
+
+test("two 提案 on one 交易 are confirmed one after the other, without loading the page again", async ({ page }) => {
+  syncedUncategorized("e2e-both", "2025-11-18", "Example Both Co", -1800);
+  syncedUncategorized("e2e-both-other", "2025-11-18", "Example Other Co", -1900);
+  aiProposals("e2e-both-cards", [
+    { kind: "category", txn_id: "e2e-both", from_code: "9999", category_code: "6060", reason: "Example" },
+    { kind: "category", txn_id: "e2e-both", from_code: "9999", category_code: "6990", reason: "Example" },
+    { kind: "category", txn_id: "e2e-both-other", from_code: "9999", category_code: "6060", reason: "Example" },
+  ]);
+  const card = (n: number) => page.locator(`#p-e2e-both-cards-p${n}`);
+  const confirm = (n: number) => card(n).getByRole("button", { name: "確認修改" });
+  await page.goto("/command/e2e-both-cards");
+  // What is typed in a card about another 交易 stays as it is
+  const other = card(3).getByRole("combobox").first();
+  await other.selectOption("6990");
+  await confirm(1).click();
+  await expect(card(1).getByText("已修改")).toBeVisible();
+  await expect(card(2)).toContainText("目前：6060 辦公費用");
+  await expect(other).toHaveValue("6990");
+  await confirm(2).click();
+  await expect(card(2).getByText("已修改")).toBeVisible();
+});
+
+test("a reply still awaited when its conversation is deleted in another tab stops waiting and says so", async ({ page, baseURL }) => {
+  aiAnswer("e2e-gone", "Example answer");
+  d1("UPDATE command_turns SET status = 'running', answer = '' WHERE conversation_id = 'e2e-gone'");
+  await page.goto("/command/e2e-gone");
+  await expect(page.getByText("AI 正在思考…")).toBeVisible();
+  const res = await page.request.post("/command/e2e-gone/delete", { headers: { Origin: new URL(baseURL!).origin }, maxRedirects: 0 });
+  expect(res.status()).toBe(303);
+  await expect(page.getByText("這個對話已經刪除或過期，不會再有回答。")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("AI 正在思考…")).toHaveCount(0);
+});
+
 test("confirming a 收據 card shows the 收據 on the 交易明細 page", async ({ page }) => {
   // A synced 交易 with no 收據, and the invoice for it attached in the conversation
   syncedUncategorized("e2e-hosting", "2025-12-05", "Example Hosting", -2400);

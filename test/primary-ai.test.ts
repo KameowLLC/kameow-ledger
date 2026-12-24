@@ -1,7 +1,6 @@
 // The primary AI (設定): Claude or OpenAI answers 分類 and each new AI 指令 conversation, 偵測續約 included (ADR 0002,
 // ADR 0008; the AI 指令 itself is test/command-openai.test.ts). No test reaches either provider: `fetch` is a fake that records
 // each request and answers as the provider would.
-import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { aiPorts, aiReadiness } from "../src/ai";
@@ -14,12 +13,13 @@ import { auditHistory } from "../src/lib/audit";
 import { getCategories } from "../src/categories";
 import { getSettings } from "../src/settings";
 import { upsertSourceTxn } from "../src/ledger/write";
+import { aiKeys, envWith } from "./env";
 import { count, db, freshDb, html, one, post, setSetting, src, urlOf } from "./helpers";
 
 beforeEach(freshDb);
 afterEach(() => vi.unstubAllGlobals());
 
-const KEYS = { ...env, ANTHROPIC_API_KEY: "test-anthropic", OPENAI_API_KEY: "test-openai", AI_MODEL: "", OPENAI_MODEL: "" };
+const KEYS = envWith(aiKeys);
 const item: ClassifierItem = { id: "T1", date: "2026-03-10", amount_usd: 49, direction: "out", account: "Checking", account_type: "公司銀行存款帳戶", payee: "Example SaaS", description: "EXAMPLE.COM", confirmed_history: [] };
 /** 分類, as each test below calls it: one 交易 */
 const classify = async (E: Env) => aiPorts(E).classifier([item], await getCategories(db(), true));
@@ -79,7 +79,7 @@ describe("the OpenAI adapter", () => {
       sent.push({ url: urlOf(input), body: JSON.parse(init.body as string) });
       return answer({ results: [] });
     });
-    await classify({ ...KEYS, OPENAI_MODEL: "gpt-6.2-astra", OPENAI_BASE_URL: "https://gateway.example.com/openai" });
+    await classify(envWith(aiKeys, { OPENAI_MODEL: "gpt-6.2-astra", OPENAI_BASE_URL: "https://gateway.example.com/openai" }));
     expect(sent[0]).toMatchObject({ url: "https://gateway.example.com/openai/responses", body: { model: "gpt-6.2-astra" } });
   });
 
@@ -112,7 +112,7 @@ describe("the OpenAI adapter", () => {
 
   it("without OPENAI_API_KEY it fails before anything is sent, and does not fall back to Claude", async () => {
     const sent = fakeProviders({});
-    await expect(classify({ ...KEYS, OPENAI_API_KEY: undefined })).rejects.toThrow(/^沒有設定 OPENAI_API_KEY$/);
+    await expect(classify(envWith(aiKeys, { OPENAI_API_KEY: undefined }))).rejects.toThrow(/^沒有設定 OPENAI_API_KEY$/);
     expect(sent).toHaveLength(0);
   });
 });
@@ -141,7 +141,7 @@ describe("the setting chooses who answers", () => {
     const sent = fakeProviders({});
     const t = await upsertSourceTxn(db(), src({ payee_raw: "Example One" }));
     await setSetting(db(), "ai_provider", "openai");
-    const r = await runSync({ ...KEYS, OPENAI_API_KEY: undefined }, { fetch: mercury });
+    const r = await runSync(envWith(aiKeys, { OPENAI_API_KEY: undefined }), { fetch: mercury });
     expect(r.ai.stats).toMatchObject({ classified: 0, failed: 1 });
     expect((await one<{ message: string }>("SELECT message FROM alerts WHERE kind = 'ai_failed'"))!.message).toContain("沒有設定 OPENAI_API_KEY");
     expect(await one("SELECT classified_by, review_status FROM transactions WHERE id = ?", t.id)).toEqual({ classified_by: null, review_status: "needs_review" });
@@ -158,30 +158,30 @@ describe("the setting chooses who answers", () => {
 });
 
 describe("what is missing (aiReadiness)", () => {
-  const NONE = { ...KEYS, ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined };
+  const NONE = envWith(aiKeys, { ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined });
 
   it("lists the providers 設定 offers, each with the model it uses here", () => {
     expect(aiReadiness(KEYS, "claude").providers).toEqual([
       { id: "claude", label: "Claude（Anthropic）", name: "Claude", model: "claude-opus-5-5", modelVar: "AI_MODEL" },
       { id: "openai", label: "OpenAI", name: "OpenAI", model: "gpt-6.2-sol", modelVar: "OPENAI_MODEL" },
     ]);
-    const models = aiReadiness({ ...KEYS, AI_MODEL: "claude-example", OPENAI_MODEL: "gpt-example" }, "openai").providers.map((p) => p.model);
+    const models = aiReadiness(envWith(aiKeys, { AI_MODEL: "claude-example", OPENAI_MODEL: "gpt-example" }), "openai").providers.map((p) => p.model);
     expect(models).toEqual(["claude-example", "gpt-example"]);
   });
 
   it("the chosen provider's key is the one 分類, 偵測續約 and the AI 指令 need; the other provider's is not asked for", () => {
     expect(aiReadiness(KEYS, "claude").primaryKeyMissing).toBeNull();
-    expect(aiReadiness({ ...KEYS, OPENAI_API_KEY: undefined }, "claude").primaryKeyMissing).toBeNull();
+    expect(aiReadiness(envWith(aiKeys, { OPENAI_API_KEY: undefined }), "claude").primaryKeyMissing).toBeNull();
     expect(aiReadiness(NONE, "claude").primaryKeyMissing).toBe("ANTHROPIC_API_KEY");
     expect(aiReadiness(KEYS, "openai").primaryKeyMissing).toBeNull();
-    expect(aiReadiness({ ...KEYS, ANTHROPIC_API_KEY: undefined }, "openai").primaryKeyMissing).toBeNull();
+    expect(aiReadiness(envWith(aiKeys, { ANTHROPIC_API_KEY: undefined }), "openai").primaryKeyMissing).toBeNull();
     expect(aiReadiness(NONE, "openai").primaryKeyMissing).toBe("OPENAI_API_KEY");
     // There is no second key to name: the AI 指令 follows the same choice
     expect(aiReadiness(NONE, "openai")).not.toHaveProperty("commandKeyMissing");
   });
 
   it("an empty key counts as missing", () => {
-    expect(aiReadiness({ ...KEYS, OPENAI_API_KEY: "" }, "openai")).toMatchObject({ primaryKeyMissing: "OPENAI_API_KEY" });
+    expect(aiReadiness(envWith(aiKeys, { OPENAI_API_KEY: "" }), "openai")).toMatchObject({ primaryKeyMissing: "OPENAI_API_KEY" });
   });
 });
 
@@ -210,8 +210,7 @@ describe("設定頁", () => {
 
   it("shows what is missing and the models in use, as aiReadiness answers", async () => {
     await setSetting(db(), "ai_provider", "openai");
-    const env = { ...KEYS, ANTHROPIC_API_KEY: undefined, OPENAI_API_KEY: undefined, AI_MODEL: "claude-example", OPENAI_MODEL: "gpt-example" };
-    const page = await html("/settings", { env });
+    const page = await html("/settings", { env: envWith({ AI_MODEL: "claude-example", OPENAI_MODEL: "gpt-example" }) });
     expect(page).toContain('<div class="alert error"><span>沒有設定 OPENAI_API_KEY：AI 分類、偵測續約和 AI 指令會失敗（分類失敗時交易留在待確認，並記一筆警示）。');
     // The AI 指令 follows the choice too, so Claude's key is not asked for
     expect(page).not.toContain("ANTHROPIC_API_KEY：");

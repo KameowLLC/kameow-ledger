@@ -25,7 +25,7 @@ export interface LedgerStatus {
   backup: BackupState;
 }
 
-/** What the status reads of the environment: the backup's settings, and which sources a sync round has */
+/** What the status reads of the environment: whether it backs up, and which sources a sync round has */
 export type StatusEnv = BackupStateEnv & Pick<Env, "STRIPE_ACCOUNTS">;
 
 /** today 用來算提醒事項還有幾天。The environment, not only its database: the backup's state depends on it. */
@@ -55,9 +55,10 @@ async function lastSyncs(db: D1Database, jobs: SourceJob[]): Promise<SourceRun[]
  */
 export function syncSummary(runs: SourceRun[]): string {
   if (!runs.length) return "還沒同步過";
-  if (runs.some((r) => r.status === "running")) return "執行中（執行中）";
+  if (runs.some((r) => r.status === "running")) return "執行中";
   const failed = runs.filter((r) => r.status === "failed");
   const result = failed.length ? `失敗：${failed.map((r) => (runs.length > 1 ? `${JOBS[r.job].label}：${r.error ?? ""}` : (r.error ?? ""))).join("；")}` : "成功";
-  const finished = runs.map((r) => r.finished_at).filter((f) => f != null).sort().at(-1);
-  return `${finished ? bizDate(finished) : "執行中"}（${result}）`;
+  // An interrupted run never finished: it goes by when it started
+  const last = runs.map((r) => r.finished_at ?? r.started_at).sort().at(-1)!;
+  return `${bizDate(last)}（${result}）`;
 }

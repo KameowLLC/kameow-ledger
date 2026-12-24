@@ -60,9 +60,9 @@ describe("交易查詢", () => {
     await add({ date: "2026-01-12", amount_cents: -100 });
     await lock("2026-01");
     const page = await listTxns(db(), { from: "2026-03-01" });
-    expect(page.totals).toEqual({ n: 3, inflow: 10000, outflow: -4900 });
+    expect(page.totals).toEqual({ n: 3, inflow: 10000, outflow: -4900, adjustments: 0 });
     expect(page.hasNext).toBe(false);
-    expect((await listTxns(db(), { from: "2099-01-01" })).totals).toEqual({ n: 0, inflow: 0, outflow: 0 });
+    expect((await listTxns(db(), { from: "2099-01-01" })).totals).toEqual({ n: 0, inflow: 0, outflow: 0, adjustments: 0 });
     const row = await getTxnRow(db(), a);
     expect(row).toMatchObject({ account_name: "Checking", locked: 0, receipts: 0 });
     expect((await listTxns(db(), { to: "2026-01-31" })).rows[0].locked).toBe(1);
@@ -94,6 +94,20 @@ describe("交易查詢", () => {
     expect((await postedBetween(db(), "2026-03-01", "2026-03-31")).map((r) => r.id)).toEqual([b, a]);
   });
 
+  it("an export holds all the 交易 it was asked for or is refused, never some of them", async () => {
+    for (let d = 1; d <= 3; d++) await add({ date: `2026-03-0${d}` });
+    expect(await exportTxns(db(), {}, 3)).toHaveLength(3);
+    await expect(exportTxns(db(), {}, 2)).rejects.toThrow("一次最多匯出 2 筆");
+  });
+
+  it("待確認 in the list's filter is what the 待確認 page lists: a 處理中 交易 is not", async () => {
+    const waiting = await add({ date: "2026-03-01" });
+    const pending = await add({ date: "2026-03-02", status: "pending" });
+    await db().prepare("UPDATE transactions SET review_status = 'needs_review' WHERE id = ?").bind(pending).run();
+    expect((await listTxns(db(), { review: "needs_review" })).rows.map((r) => r.id)).toEqual([waiting]);
+    expect(await countNeedsReview(db())).toBe(1);
+  });
+
   it("待確認：只有已入帳、還沒確認的；可以排序；筆數一致", async () => {
     const a = await add({ date: "2026-03-01" });
     await categorise(a, "6200", { review: "needs_review", confidence: 0.9 });
@@ -103,13 +117,13 @@ describe("交易查詢", () => {
     await categorise(await add({ date: "2026-03-04" }), "6200");
     await add({ date: "2026-03-05", status: "pending" });
     await add({ date: "2026-03-06" }, { status: "void" });
-    const order = async (sort?: string) => (await reviewQueue(db(), sort, DEFAULT_SETTINGS)).rows.map((r) => r.id);
+    const order = async (sort?: string) => (await reviewQueue(db(), { sort }, DEFAULT_SETTINGS)).rows.map((r) => r.id);
     expect(await order()).toEqual([d, b, a]);
     expect(await order("old")).toEqual([d, a, b]); // d is below the 信心度門檻: the AI is unsure of it
     expect(await order("low")).toEqual([d, a, b]);
     expect(await order("high")).toEqual([a, d, b]);
-    expect((await reviewQueue(db(), "toString", DEFAULT_SETTINGS)).sort).toBe("new");
-    expect((await reviewQueue(db(), "new", DEFAULT_SETTINGS, 2)).rows).toHaveLength(2);
+    expect((await reviewQueue(db(), { sort: "toString" }, DEFAULT_SETTINGS)).sort).toBe("new");
+    expect((await reviewQueue(db(), { sort: "new" }, DEFAULT_SETTINGS, 2)).rows).toHaveLength(2);
     expect(await countNeedsReview(db())).toBe(3);
   });
 });

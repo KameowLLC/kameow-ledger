@@ -29,6 +29,14 @@ whether or not email is set up. These files are the month's snapshot; no separat
   The job's run is recorded in `sync_runs` with the number of months that failed. A thrown error was not used: the job's
   `job_failed` alert would be resolved by the next month's successful store and could not say which month failed.
   To store the files again, the owner unlocks the month and closes it again.
+- 2026-12-24: the `archive_not_stored` 警示 is opened in the same batch that closes the month (and for December when its
+  folder is written again too), and ended when the files are stored. It used to be written when storing failed, so a
+  request that ended right after the lock left neither the files nor the 警示. 關帳 sent again while it is open, as when
+  no answer came and the owner presses the button again, stores the files and sends the email, once the 警示 is a minute
+  old: before that, the first request is the one still storing them (關帳 pressed twice). A page that shows the month as
+  closed still has no button for it.
+- The archive holds every 交易 of its month or year. The limit on an export from a page does not apply: there is no
+  shorter period to ask for instead.
 - The site has no page or link for the stored files. The owner downloads them from R2 in the Cloudflare dashboard, or
   exports the same CSV formats from the reports and transactions pages.
 

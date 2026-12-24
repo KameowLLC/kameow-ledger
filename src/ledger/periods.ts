@@ -3,11 +3,13 @@
 // board, closeBoard), closing and reopening, and the
 // period_unclosed 警示 for a month that should be closed by now. Once a month is closed its 已入帳 交易 do not change;
 // a correction is an adjustment.
-import { auditEntry } from "../lib/audit";
+import { CHANGED_SQL, auditEntry } from "../lib/audit";
 import { conditionEnded, conditionHoldsOnlyFor } from "../alerts";
 import { UNCATEGORIZED } from "../category-roles";
 import { LedgerError } from "../lib/errors";
+import { textField } from "../lib/form";
 import { bizDate, fmtMoney, nowIso, periodOf, shiftPeriod } from "../lib/util";
+import { ownTxnSql } from "./readings";
 import { bookBalances, type BalanceRow } from "./reconcile";
 
 /** SQL：日期欄位所屬的月份（YYYY-MM），和 periodOf() 一樣 */
@@ -65,9 +67,12 @@ export interface PeriodRow {
 /** The month has ended on this day, so it can be closed: from the 1st of the next month on. */
 export const periodEnded = (period: string, today: string) => period < periodOf(today);
 
-/** SQL: an open item is a 已入帳 交易 still 待確認 or 待分類. */
+/**
+ * SQL: an open item is a 已入帳 交易 still 待確認 or 待分類. Neither of a 調整's two rows is one, whatever it is filed under:
+ * they are confirmed when written, and only another 調整 of their 交易 changes where it is filed.
+ */
 const NEEDS_REVIEW = "review_status = 'needs_review'";
-const IS_UNCATEGORIZED = `category_code = '${UNCATEGORIZED}'`;
+const IS_UNCATEGORIZED = `(category_code = '${UNCATEGORIZED}' AND ${ownTxnSql("transactions")})`;
 /**
  * SQL: per month (column `period`), its 已入帳 交易 (`n`) and their open items: 待確認 (`review`), 待分類
  * (`uncategorized`) and either (`open`, a 交易 that is both counts once). The one definition of open items.
@@ -130,34 +135,44 @@ export interface CloseCheck {
   ok: boolean;
   /** Every reason the month cannot be closed: its own, then the accounts'. What a refused 關帳 lists. */
   problems: string[];
-  /** The month's own: 待確認, 待分類, 這個月還沒結束, 月份格式不對 */
+  /** The month's own: 待確認, 待分類, 這個月還沒結束, a balance from before it was over, 月份格式不對 */
   month: string[];
   /**
-   * The accounts': a balance that disagrees with the bank, or no bank balance yet. They belong to the accounts, so every
+   * The accounts': a balance that disagrees with the bank, or cannot be compared yet. They belong to the accounts, so every
    * month checked on the same day has the same ones (a malformed month stops at its own problem and has none).
    */
   accounts: string[];
 }
 
-/** A month's own problems from its open items on this day (a real YYYY-MM): 待確認, 待分類, 這個月還沒結束 */
-function monthProblems(period: string, items: { review: number; uncategorized: number } | null | undefined, today: string): string[] {
+/**
+ * A month's own problems (a real YYYY-MM) on this day, from its open items and the accounts' balances: 待確認, 待分類,
+ * 這個月還沒結束, and an account that agrees with a balance the bank reported before the month was over, which says
+ * nothing of the days after it.
+ */
+function monthProblems(period: string, items: { review: number; uncategorized: number } | null | undefined, balances: BalanceRow[], today: string): string[] {
   const month: string[] = [];
   if (items?.review) month.push(`還有 ${items.review} 筆待確認的交易`);
   if (items?.uncategorized) month.push(`還有 ${items.uncategorized} 筆待分類的交易`);
-  if (!periodEnded(period, today)) month.push("這個月還沒結束");
+  if (!periodEnded(period, today)) return [...month, "這個月還沒結束"];
+  for (const b of balances) {
+    const reported = b.source_balance_at && bizDate(b.source_balance_at);
+    if (b.result === "matched" && reported && !periodEnded(period, reported)) month.push(`${b.name} 的銀行餘額是 ${reported} 的，這個月結束後還沒同步過`);
+  }
   return month;
 }
 
 /**
- * The accounts' problems from their current balances: one that disagrees with the bank, or has no bank balance yet. The
- * one definition of "an account stops a 關帳" (docs/adr/0004).
+ * The accounts' problems from their current balances: one that disagrees with the bank, or cannot be compared yet (the
+ * bank reported none, or its 交易 are not all read: what was read can add up to the balance by chance, with older 交易
+ * still missing). The one definition of "an account stops a 關帳" (docs/adr/0004).
  */
 function accountProblems(balances: BalanceRow[]): string[] {
   const accounts: string[] = [];
   for (const b of balances) {
-    if (b.source_cents == null) accounts.push(`${b.name} 還沒有銀行餘額`);
-    else if (!b.matched)
-      accounts.push(`${b.name} 的帳上餘額和銀行不一致：帳上 ${fmtMoney(b.book_cents)}，銀行 ${fmtMoney(b.source_cents)}${b.source_balance_at ? `（銀行餘額時間 ${bizDate(b.source_balance_at)}）` : ""}`);
+    if (b.result === "no_balance") accounts.push(`${b.name} 還沒有銀行餘額`);
+    if (b.result === "unread") accounts.push(`${b.name} 的交易還沒讀完，餘額還不能核對`);
+    if (b.result === "mismatched")
+      accounts.push(`${b.name} 的帳上餘額和銀行不一致：帳上 ${fmtMoney(b.book_cents)}，銀行 ${fmtMoney(b.source_cents!)}${b.source_balance_at ? `（銀行餘額時間 ${bizDate(b.source_balance_at)}）` : ""}`);
   }
   return accounts;
 }
@@ -172,7 +187,7 @@ const malformedCheck = (): CloseCheck => ({ ok: false, problems: [MALFORMED_PERI
 /**
  * Can this month be closed on this day, and if not, why. It can when none of its 已入帳 交易 is 待確認 or 待分類, every
  * account 餘額核對 covers agrees with the bank now (the current 帳上餘額 against the bank's latest reported balance, not
- * the last stored 餘額核對: docs/adr/0004), and the month has ended. A month that is not a real YYYY-MM (a 交易 date
+ * the last stored 餘額核對: docs/adr/0004), and the month has ended, before that balance was reported. A month that is not a real YYYY-MM (a 交易 date
  * stored malformed) can never be closed. The 關帳 page, lockPeriod and the check route all read this answer.
  */
 export async function checkClose(db: D1Database, period: string, today: string): Promise<CloseCheck> {
@@ -181,7 +196,7 @@ export async function checkClose(db: D1Database, period: string, today: string):
     db.prepare(`SELECT review, uncategorized FROM (${MONTH_ITEMS_SQL}) WHERE period = ?`).bind(period).first<{ review: number; uncategorized: number }>(),
     bookBalances(db),
   ]);
-  return closeCheck(monthProblems(period, items, today), accountProblems(balances));
+  return closeCheck(monthProblems(period, items, balances, today), accountProblems(balances));
 }
 
 /** A month on the close board: 進行中 (not ended), 可以關帳, 未關帳 (ended, but the check refuses it), 已關帳 */
@@ -212,7 +227,7 @@ export async function closeBoard(db: D1Database, today: string): Promise<CloseBo
   const accounts = accountProblems(balances);
   const months = rows.map(({ review, uncategorized, ...row }): BoardMonth => {
     if (row.locked_at) return { ...row, state: "closed", check: null };
-    const check = isPeriod(row.period) ? closeCheck(monthProblems(row.period, { review, uncategorized }, today), accounts) : malformedCheck();
+    const check = isPeriod(row.period) ? closeCheck(monthProblems(row.period, { review, uncategorized }, balances, today), accounts) : malformedCheck();
     return { ...row, state: !periodEnded(row.period, today) ? "in_progress" : check.ok ? "closable" : "unclosed", check };
   });
   const closable = months.filter((m) => m.state === "closable").map((m) => m.period).sort();
@@ -223,28 +238,45 @@ export async function closeBoard(db: D1Database, today: string): Promise<CloseBo
 
 /**
  * Closes the month if checkClose allows it on this day, and ends its period_unclosed 警示. A month already closed is
- * ok. justLocked says this call closed it (the caller sends the archive email then).
+ * ok. justLocked says this call closed it. `owes`: what closing it leaves to do, as one statement for the batch that
+ * closes it, so that both are written or neither (it runs under CHANGED_SQL: src/lib/audit.ts).
  */
-export async function lockPeriod(db: D1Database, period: string, today: string): Promise<CloseCheck & { justLocked: boolean }> {
+export async function lockPeriod(db: D1Database, period: string, today: string, owes?: D1PreparedStatement): Promise<CloseCheck & { justLocked: boolean }> {
   if (!isPeriod(period)) throw new LedgerError(MALFORMED_PERIOD);
   if (await isLocked(db, period)) return { ok: true, problems: [], month: [], accounts: [], justLocked: false };
   const check = await checkClose(db, period, today);
   if (!check.ok) return { ...check, justLocked: false };
-  await db.batch([
-    db.prepare("INSERT INTO period_locks (period, locked_at) VALUES (?, ?)").bind(period, nowIso()),
-    auditEntry(db, { actor: "user", action: "lock", entity: "period", id: period }),
+  const [closed] = await db.batch([
+    // The check found no open item; a 交易 that came in since leaves the month open
+    db
+      .prepare(
+        `INSERT INTO period_locks (period, locked_at) SELECT ?1, ?2
+         WHERE NOT EXISTS (SELECT 1 FROM (${MONTH_ITEMS_SQL}) WHERE period = ?1 AND open > 0) ON CONFLICT (period) DO NOTHING`,
+      )
+      .bind(period, nowIso()),
+    auditEntry(db, { actor: "user", action: "lock", entity: "period", id: period }, { sql: CHANGED_SQL, binds: [] }),
+    ...(owes ? [owes] : []),
   ]);
+  // Closed by another request meanwhile, or no longer closable: judged again
+  if (!closed.meta.changes) return lockPeriod(db, period, today, owes);
   await conditionEnded(db, "period_unclosed", period);
   return { ...check, justLocked: true };
 }
 
-/** Reopens a closed month. If it should be closed by today, its period_unclosed 警示 is back at once. */
+/** Why a closed month is reopened, which 紀錄 keeps. */
+export const UNLOCK_REASON = textField("解除原因", 300, { required: true });
+
+/**
+ * Reopens a closed month. It owes no archive files any more (archive_not_stored); if it should be closed by today, its
+ * period_unclosed 警示 is back at once.
+ */
 export async function unlockPeriod(db: D1Database, period: string, reason: string, today: string): Promise<void> {
-  if (!reason.trim()) throw new LedgerError("解除關帳要填寫原因");
+  const why = UNLOCK_REASON.read(reason);
   if (!(await isLocked(db, period))) return;
   await db.batch([
     db.prepare("DELETE FROM period_locks WHERE period = ?").bind(period),
-    auditEntry(db, { actor: "user", action: "unlock", entity: "period", id: period, after: { reason: reason.trim() } }),
+    auditEntry(db, { actor: "user", action: "unlock", entity: "period", id: period, after: { reason: why } }),
   ]);
+  await conditionEnded(db, "archive_not_stored", period);
   await checkUnclosedPeriods(db, today);
 }

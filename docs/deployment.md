@@ -53,13 +53,15 @@ in your private repository.
 
    | Setting | Value |
    | --- | --- |
-   | `routes`, `SITE_URL` | Your hostname. Its domain must be in the same Cloudflare account |
-   | `database_id`, `D1_DATABASE_ID` | The ID `d1 create` printed |
+   | `routes` | Your hostname. Its domain must be in the same Cloudflare account |
+   | `database_id` | The ID `d1 create` printed |
    | `CF_ACCOUNT_ID` | Your Cloudflare account ID |
    | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | See [Sign-in](#sign-in) |
 
    You can set any other value of `app/wrangler.jsonc` as well, such as
-   `AI_MODEL` under `vars`.
+   `AI_MODEL` under `vars`. You never set a value twice: mails link to the
+   hostname in `routes`, the daily backup exports the database in
+   `database_id`, and the Workflows are named after the Worker's `name`.
 
 4. Copy `secrets.example` to `.secrets.production` and fill in the keys. git
    ignores the copy.
@@ -99,10 +101,12 @@ see each new version before production gets it.
    ```
 
 2. Set the same values under `env.staging`, which inherits nothing from
-   production. It needs [sign-in](#sign-in) of its own, and makes no backups
-   unless you give it `CF_API_TOKEN`, `CF_ACCOUNT_ID` and `D1_DATABASE_ID`.
+   production. It needs [sign-in](#sign-in) of its own. `deploy.sh` refuses
+   settings in which the two share a database, a bucket or a name, or in which one
+   answers at an address of the other's.
 3. Copy `secrets.example` to `.secrets.staging` and fill it in: a Mercury token
-   made in the sandbox, and Stripe test keys (`rk_test_…`).
+   made in the sandbox, and Stripe test keys (`rk_test_…`). Staging makes no
+   backups unless you give it a `CF_API_TOKEN`.
 4. Run `./deploy.sh staging`, then delete `.secrets.staging`.
 
 Cloudflare can deploy it after every push. In the dashboard, open the staging
@@ -128,7 +132,8 @@ git pull
 ```
 
 Production gets what `main` has on GitHub and nothing else: `deploy.sh` refuses
-if your folder differs, shows the version and asks first.
+if your folder differs, if `app/` has a file of its own, also one your git ignores,
+or if your git was told not to look at a file. Then it shows the version and asks.
 
 - **Update now**: run the `follow` workflow from the Actions tab.
 - **Stay on a version**: disable the `follow` workflow on the Actions tab.
@@ -142,7 +147,9 @@ if your folder differs, shows the version and asks first.
   ```
 
 - **Go back**: disable `follow`, run `git -C app checkout <commit>`, commit, push
-  and deploy. The database keeps its newer tables.
+  and deploy. The database keeps its newer tables. If 對帳 shows an account whose
+  交易 are not all read yet, let that import finish first: an older version may not
+  know where it stopped.
 
 GitHub counts at least a minute for every run in a private repository, so once
 an hour is about 720 minutes a month. For fewer, change the `cron` line.
@@ -228,12 +235,18 @@ filed as income are put back in 待確認, or proposed as a 調整 if their mont
 closed. Only US dollars are recorded; a balance in another currency raises a
 警示.
 
+Before you take an account out of the list, let Stripe pay out all its money. A
+payout made after that is unknown here, so a 規則 may file its deposit as income
+again. One already on its way is still recognised.
+
 ## Mail
 
 Optional. See [Usage](usage.md#mail) for what is sent.
 
 1. Turn on Cloudflare Email Service for your domain and verify it.
-2. In your `wrangler.jsonc`, uncomment `send_email` and set `STATUS_EMAIL_FROM`.
+2. In your `wrangler.jsonc`, set `STATUS_EMAIL_FROM`, the sender. Empty means no
+   mail. If `routes` has no custom domain, also set `SITE_URL` under `vars`, the
+   address the mails link to.
 3. Set the recipient: `npx wrangler secret put STATUS_EMAIL_TO`
 4. Deploy, then press 「寄一封測試信」 in 設定.
 
@@ -249,7 +262,8 @@ Optional. See [Usage](usage.md#mail) for what is sent.
   npx wrangler d1 execute <new database> --remote --file=backup.sql
   ```
 
-  Then put its ID in your `wrangler.jsonc` and deploy.
+  Then put its ID in your `wrangler.jsonc` as `database_id`, and deploy. The
+  daily backup follows it.
 
 - **R2 is gone too**: use the attachment of the latest weekly backup mail.
 - **A deleted receipt**: 紀錄 shows its path under `receipts-deleted/`. Download

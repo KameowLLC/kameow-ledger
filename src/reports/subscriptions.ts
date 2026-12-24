@@ -4,7 +4,7 @@
 // Both read one history of each payee's expenses. The findings are the program's, in cents; the AI 指令 reads them through
 // src/ai-view.ts, which turns them into dollars (hard rules 5 and 9).
 import { daysUntil } from "../deadlines";
-import { effectiveCategorySql } from "../ledger/write";
+import { countedNow } from "../ledger/readings";
 import { addDays } from "../lib/util";
 
 /** One expense of a payee: a posted 交易's money out. */
@@ -39,18 +39,16 @@ const median = (xs: number[]) => {
 const gapsOf = (cs: Charge[]) => cs.slice(1).map((c, i) => daysUntil(c.date, cs[i].date));
 
 /**
- * The posted expenses of the last 13 months, by payee, the payees charged most recently first (at most 500). Each 交易
- * counts once, under its effective 分類: a 調整's own rows are not charges. Internal transfers and 股東往來 are not
- * expenses.
+ * The posted expenses of the last 13 months as they count now, by payee, the payees charged most recently first (at most
+ * 500). Internal transfers and 股東往來 are not expenses.
  */
 export async function payeeHistory(db: D1Database, today: string): Promise<PayeeHistory[]> {
   const { results } = await db
     .prepare(
       `WITH spend AS (
-         SELECT t.id, t.payee_norm, t.payee_raw, t.txn_date, -t.amount_cents AS cents, t.account_id, ${effectiveCategorySql("t")} AS code
-         FROM transactions t
-         WHERE t.status = 'posted' AND t.amount_cents < 0 AND t.txn_date BETWEEN ? AND ? AND t.adjusts_txn_id IS NULL
-           AND t.payee_norm IS NOT NULL AND t.payee_norm != ''
+         SELECT t.id, t.payee_norm, t.payee_raw, t.txn_date, -t.amount_cents AS cents, t.account_id, t.category_code AS code
+         FROM ${countedNow("t")}
+         WHERE t.amount_cents < 0 AND t.txn_date BETWEEN ? AND ? AND t.payee_norm IS NOT NULL AND t.payee_norm != ''
        ),
        expense AS (SELECT s.* FROM spend s JOIN categories c ON c.code = s.code WHERE c.kind NOT IN ('transfer', 'equity')),
        payees AS (

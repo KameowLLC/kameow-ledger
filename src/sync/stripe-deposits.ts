@@ -9,12 +9,14 @@
 // Deposits nothing has filed yet (待分類, or only an AI suggestion) are the 分類 engine's (fileWaitingDeposits).
 // Which deposit matches which payout is src/classify/stripe-deposit.ts; this file is what follows once Stripe 交易 are
 // recorded, by the sync or the webhook (stripeTxnsRecorded).
-import { eventHappened, eventOpen, openAlerts, resolveAlertById } from "../alerts";
+import { alertOpen, eventHappened, openAlerts, resolveAlertById } from "../alerts";
 import { INTERNAL_TRANSFER, UNCATEGORIZED } from "../category-roles";
 import { classifyDeterministic, type ClassifyContext } from "../classify/engine";
 import { awaitsFiling, awaitsFilingSql, isStripeDeposit, maybeStripeDepositSql, payoutsForDeposit } from "../classify/stripe-deposit";
 import { classifiedBy } from "../ledger/provenance";
 import { CHANGED_SQL } from "../lib/audit";
+import { importedSql } from "../ledger/accounts";
+import { ownTxnSql } from "../ledger/readings";
 import { autoClassifiableSql, correctionFor, returnToReview, txnStateSql, type Txn } from "../ledger/write";
 import { LedgerError } from "../lib/errors";
 import { fmtMoney, nowIso } from "../lib/util";
@@ -38,9 +40,9 @@ export async function stripeTxnsRecorded(db: D1Database, ctx: ClassifyContext, i
 /** Every active Stripe account has been read to its oldest balance transaction (and there is one). */
 async function stripeHistoryImported(db: D1Database): Promise<boolean> {
   const r = await db
-    .prepare("SELECT COUNT(*) AS n, SUM(last_synced_at IS NULL OR sync_position IS NOT NULL) AS pending FROM money_accounts WHERE source = 'stripe' AND active = 1")
-    .first<{ n: number; pending: number | null }>();
-  return !!r && r.n > 0 && !r.pending;
+    .prepare(`SELECT COUNT(*) AS n, SUM(${importedSql("a")}) AS imported FROM money_accounts a WHERE a.source = 'stripe' AND a.active = 1`)
+    .first<{ n: number; imported: number | null }>();
+  return !!r?.n && r.imported === r.n;
 }
 
 /**
@@ -62,7 +64,7 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
   const { results } = await db
     .prepare(
       `SELECT t.*, ${txnStateSql("t")} FROM transactions t
-       WHERE ${maybeStripeDepositSql("t")} AND t.status = 'posted' AND t.adjusts_txn_id IS NULL
+       WHERE ${maybeStripeDepositSql("t")} AND t.status = 'posted' AND ${ownTxnSql("t")}
          AND NOT EXISTS (SELECT 1 FROM stripe_deposit_fixes f WHERE f.txn_id = t.id)
        ORDER BY t.txn_date, t.id`,
     )
@@ -107,5 +109,5 @@ export async function putRightStripeDeposits(db: D1Database): Promise<{ reopened
 /** The 調整 proposed for a deposit (its 警示 is open and nothing has moved it to 8000 yet); null when there is none. */
 export async function stripeDepositProposal(db: D1Database, t: Pick<Deposit, "id" | "effective_category_code">): Promise<{ code: string; reason: string } | null> {
   if (t.effective_category_code === INTERNAL_TRANSFER) return null;
-  return (await eventOpen(db, "stripe_deposit_adjust", t.id)) ? { code: INTERNAL_TRANSFER, reason: STRIPE_DEPOSIT_REASON } : null;
+  return (await alertOpen(db, "stripe_deposit_adjust", t.id)) ? { code: INTERNAL_TRANSFER, reason: STRIPE_DEPOSIT_REASON } : null;
 }

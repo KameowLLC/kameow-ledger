@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getTxn, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { NO_CONDITIONS, ruleChoices } from "../src/rule-conditions";
-import { GL_RULE_PRIORITY, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, setRuleActive, toggleRule, upsertPayeeRule, type RuleInput } from "../src/rules";
+import { GL_RULE_PRIORITY, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, setRuleActive, upsertPayeeRule, type RuleInput } from "../src/rules";
 import { count, db, freshDb, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -47,7 +47,7 @@ describe("規則", () => {
     });
     expect(() => ruleFromForm({ payee_value: "x", payee_type: "regex", category_code: "6200" })).toThrow("包含或等於");
     expect(() => ruleFromForm({ payee_value: "x", amount_min: "abc", category_code: "6200" })).toThrow("金額");
-    expect(() => ruleFromForm({ payee_value: "x", category_code: "6200", priority: "0" })).toThrow("規則格式不對");
+    expect(() => ruleFromForm({ payee_value: "x", category_code: "6200", priority: "0" })).toThrow("優先順序要是 1 到 999 的整數");
   });
 
   it("停用不改已分好的交易；重新啟用時套用到待確認的交易", async () => {
@@ -55,11 +55,27 @@ describe("規則", () => {
     await setRuleActive(db(), id, false);
     const t = await upsertSourceTxn(db(), src());
     expect((await getTxn(db(), t.id))!.category_code).toBe("9999");
-    await toggleRule(db(), id);
+    await setRuleActive(db(), id, true);
     expect((await getTxn(db(), t.id))!.category_code).toBe("6200");
     expect((await audit(id)).map((a) => a.action)).toEqual(["activate", "deactivate", "create"]);
     await setRuleActive(db(), id, true); // 已經啟用：不重複記
     expect(await count("audit_log WHERE entity = 'rule'")).toBe(3);
+  });
+
+  it("one whose 會計科目 was turned off cannot be turned on again, and one that is on anyway files nothing", async () => {
+    const id = await saveRule(db(), base);
+    await setRuleActive(db(), id, false);
+    await db().prepare("UPDATE categories SET active = 0 WHERE code = '6200'").run();
+    await expect(setRuleActive(db(), id, true)).rejects.toThrow("分類不存在或已停用");
+    expect(await count("rules WHERE active = 1")).toBe(0);
+    // Both at the same moment: the 規則 on, its 會計科目 off
+    await db().prepare("UPDATE rules SET active = 1").run();
+    const t = await upsertSourceTxn(db(), src());
+    await saveRule(db(), { ...base, payee_value: "EXAMPLE", category_code: "6210" });
+    expect(await getTxn(db(), t.id)).toMatchObject({ category_code: "9999", classified_by: null });
+    // It can still be turned off
+    await setRuleActive(db(), id, false);
+    expect(await count("rules WHERE active = 1")).toBe(1);
   });
 
   it("刪除：紀錄留下刪除前的規則；已經分好的交易不變", async () => {

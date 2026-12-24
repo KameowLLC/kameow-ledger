@@ -4,17 +4,21 @@
 // also offers, and a 警示's 已處理.
 import type { FC } from "hono/jsx";
 import { isDeadlineAlert, resolveAlertById } from "../alerts";
-import { UNCATEGORIZED } from "../category-roles";
 import type { BackupStateEnv } from "../backup/job";
+import { UNCATEGORIZED } from "../category-roles";
+import type { Env } from "../env";
 import { closeBoard } from "../ledger/periods";
 import { bookBalances, type BalanceRow } from "../ledger/reconcile";
+import { shownBy } from "../lib/audit";
 import { bizDate, fmtMoney } from "../lib/util";
 import { buildDashboard, type Dashboard } from "../reports/dashboard";
 import { presetRange, reportLink } from "../reports/period";
 import { buildReport, type Report } from "../reports/report";
 import { loadStatus, syncSummary, type LedgerStatus } from "../status";
+import { stripeAccounts } from "../sync/stripe-source";
 import { activeSync, getSyncRequest, startSync, syncProgress, type SyncProgress } from "../sync-workflow";
-import { AlertLink, DueChip, SyncStatus } from "../views/status";
+import { Send } from "../views/send";
+import { AlertLink, BalanceChip, DueChip, SyncStatus } from "../views/status";
 import { Money, OpenDialog, PageHead, Tiles } from "../views/ui";
 import { recentWebhookActivity } from "../webhook-delivery";
 import { page, pageRoutes } from "./page";
@@ -41,7 +45,7 @@ export interface Overview {
   status: LedgerStatus;
   /** The months that have ended and that today's close check would close, oldest first */
   closable: string[];
-  /** 即時同步 (the webhook): null when it is off; else the events of the last 7 days and when the last one came */
+  /** 即時同步 (Mercury's webhook and Stripe's): null when neither is set up; else the events of the last 7 days and when the last one came */
   webhook: { events: number; lastAt: string | null } | null;
   /** What the 新增交易 dialog offers */
   newTxn: NewTxnChoices;
@@ -51,18 +55,21 @@ export interface Overview {
 
 const pct = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : null);
 
-export async function loadOverview(env: BackupStateEnv, today: string, opts: { webhookEnabled?: boolean; now?: number } = {}): Promise<Overview> {
+type OverviewEnv = BackupStateEnv & Pick<Env, "MERCURY_WEBHOOK_SECRET" | "STRIPE_ACCOUNTS">;
+
+export async function loadOverview(env: OverviewEnv, today: string, now = Date.now()): Promise<Overview> {
   const db = env.DB;
+  const webhookOn = !!env.MERCURY_WEBHOOK_SECRET || stripeAccounts(env.STRIPE_ACCOUNTS).accounts.some((a) => a.webhookSecret);
   const [from, to] = presetRange("this_month", today)!;
   const [report, balances, board, status, webhook, dash, newTxn, sync] = await Promise.all([
     buildReport(db, from, to),
     bookBalances(db),
     closeBoard(db, today),
     loadStatus(env, today),
-    opts.webhookEnabled ? recentWebhookActivity(db, opts.now) : null,
+    webhookOn ? recentWebhookActivity(db, now) : null,
     buildDashboard(db, today),
     loadNewTxnDialog(db),
-    activeSync(db, opts.now ?? Date.now()),
+    activeSync(db, now),
   ]);
   const cash = balances.filter((b) => b.subtype !== "credit");
   const totalCash = cash.reduce((s, b) => s + b.book_cents, 0);
@@ -101,7 +108,7 @@ export const OverviewView: FC<Overview> = (o) => {
     <div class="acct">
       <span class="nm">
         {b.name}
-        {b.source_cents == null ? <span class="chip">還沒有銀行餘額</span> : !b.matched && <span class="chip err" title={`銀行 ${fmtMoney(b.source_cents)}`}>不一致（最後一致：{b.last_matched ?? "無"}）</span>}
+        {b.result !== "matched" && <BalanceChip b={b} />}
       </span>
       <span class="num">{fmtMoney(b.book_cents)}</span>
     </div>
@@ -115,7 +122,7 @@ export const OverviewView: FC<Overview> = (o) => {
     <>
       <PageHead title="總覽" sub={`${from} – ${to}（本月至今）`}>
         <OpenDialog target="dlg-txn" ghost>＋ 新增交易</OpenDialog>
-        <button hx-post="/sync" hx-target="#sync-status" hx-swap="outerHTML" hx-disabled-elt="this" hx-indicator="#sync-status">立刻同步</button>
+        <Send to="/sync" replace="#sync-status"><button type="submit">立刻同步</button></Send>
       </PageHead>
       <NewTxnDialog {...newTxn} />
 
@@ -129,9 +136,9 @@ export const OverviewView: FC<Overview> = (o) => {
               </div>
               {isDeadlineAlert(a.kind) && a.ref ? (
                 // A 提醒事項's 警示 is marked done on the 提醒事項 itself, or it would be back tomorrow
-                <button class="ghost" hx-post={`/deadlines/${a.ref}/done`} hx-target={`#al-${a.id}`} hx-swap="outerHTML">標記完成</button>
+                <Send to={`/deadlines/${a.ref}/done`} replace={`#al-${a.id}`}><input type="hidden" name="from" value="overview" /><button class="ghost" type="submit">標記完成</button></Send>
               ) : (
-                <button class="ghost" hx-post={`/alerts/${a.id}/resolve`} hx-target={`#al-${a.id}`} hx-swap="outerHTML">已處理</button>
+                <Send to={`/alerts/${a.id}/resolve`} replace={`#al-${a.id}`} shown={{ message: a.message }}><button class="ghost" type="submit">已處理</button></Send>
               )}
             </div>
           ))}
@@ -261,7 +268,7 @@ export const OverviewView: FC<Overview> = (o) => {
 export const overviewRoutes = pageRoutes();
 
 overviewRoutes.get("/", async (c) =>
-  page(c, "總覽", <OverviewView {...await loadOverview(c.env, bizDate(), { webhookEnabled: !!c.env.MERCURY_WEBHOOK_SECRET })} />),
+  page(c, "總覽", <OverviewView {...await loadOverview(c.env, bizDate())} />),
 );
 
 // 立刻同步 runs in the background (Cloudflare Workflows); the page only shows its progress, and it goes on when the
@@ -277,6 +284,6 @@ overviewRoutes.get("/sync/:id", async (c) => {
 });
 
 overviewRoutes.post("/alerts/:id/resolve", async (c) => {
-  await resolveAlertById(c.env.DB, c.req.param("id"));
+  await resolveAlertById(c.env.DB, c.req.param("id"), "user", { decidedOn: shownBy(await c.req.parseBody()) });
   return c.body("");
 });

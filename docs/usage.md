@@ -23,7 +23,8 @@ In this order; the first that applies wins:
 1. **Fixed mapping** (固定對應): types the source is sure of, such as transfers,
    interest and Stripe fees.
 2. **Your rules** (規則): conditions on the payee, description, GL code, type,
-   card, Stripe product, direction or amount.
+   card, Stripe product, direction or amount. One you add or change also files
+   what still waits in 待確認: up to 100 交易 at once, the rest with the next sync.
 3. **AI**: a suggestion with a confidence and a reason. It always waits in
    待確認, however confident the AI is.
 
@@ -38,6 +39,12 @@ A card that passes both, and is not a large amount, is marked 「有把握」. T
 button 「確認全部有把握的」 confirms those cards at once, exactly as shown, and
 makes no rules. Cards that changed since the page was opened are skipped.
 
+**You decide on what you see.** If something changes while its page or card is
+open, your button writes nothing and the form says what changed: the bank
+corrected an amount or a payee, a rule filed the 交易 elsewhere, or another tab
+edited the 交易, a rule, a category or the settings. Reload, look, and press it
+again. The AI command's cards do the same.
+
 ## Bookkeeping rules
 
 - **Dates are in Wyoming time.** A bank or card 交易 is dated by when it posted,
@@ -48,6 +55,17 @@ makes no rules. Cards that changed since the page was opened are skipped.
 - **Closed months do not change.** To correct one, record a 調整: a pair that
   sums to zero, reversing the current category and filing the new one. A second
   調整 starts from where the first left it. A 備註 can still be edited.
+- **A 調整 moves an amount, not money.** Profit and loss shows it in the month you
+  made it. The cash flow does not count it, and 股東往來 counts the corrected 交易
+  once, in the year it happened
+  ([ADR 13](adr/0013-two-readings-of-the-books.md)).
+- **The bank can change a 交易 after you did.** Your 分類 and 備註 stay. A new
+  amount sends it to 待確認 with a 警示, also when it had passed on its own, unless
+  its month is closed: then nothing is written, and a 警示 says what the bank
+  wanted. Reopen the month, and the next sync writes the change. If 調整 had
+  corrected the 交易, each is taken back by another pair on its own day (today, if
+  that month is closed), so its month reads as if it had not been made, and the
+  交易 is booked under the 分類 they left it in.
 - **Late transactions are kept.** One dated in a closed month is recorded today,
   with its own date in `source_date`, and raises a 警示.
 - **Refunds are new transactions** on the day they arrive. Filed under the
@@ -64,9 +82,21 @@ makes no rules. Cards that changed since the page was opened are skipped.
 
 ## Closing a month
 
-關帳 lists what an open month still needs: nothing left in 待確認 or 待分類, and
-every account's balance equal to the one the bank last reported. A month that
-cannot be closed has its button disabled.
+關帳 lists what an open month still needs: nothing left in 待確認 or 待分類, every
+account's 交易 read to the end, and its balance equal to the one the bank last
+reported, after the month was over. A month that cannot be closed has its button
+disabled.
+
+While a balance does not agree, each sync reads that account's 交易 again from the
+beginning, so one that was missed comes in by itself.
+
+An account that is no longer there (closed at Mercury, or taken out of
+`STRIPE_ACCOUNTS`) is marked 已停用, and a 警示 says what balance it was left at. It
+is not synced or compared any more, and does not keep a month from closing. One
+closed at Mercury is read once more first, and a 交易 still 處理中 by then comes in
+when Mercury posts it. When Mercury lists no bank account at all, or answers that
+it has no list of cards or of Treasury, the sync fails and names the account;
+7 days after its last balance it counts as gone.
 
 Closing stores the month's 交易 and profit and loss as CSV in R2, under
 `archives/YYYY-MM/`. December also stores the whole year and the owner
@@ -75,8 +105,8 @@ transactions for Form 5472.
 - Those files are the month's snapshot; the reports are always computed live.
 - Closing a month again after 解除關帳 overwrites its files. Closing another
   month of a year whose December is closed rewrites the year's files.
-- If storing fails, the month is still closed and 總覽 shows a 警示. Reopen and
-  close the month to store the files again.
+- If storing fails or is interrupted, the month is still closed and 總覽 shows a
+  警示. Reopen and close the month to store the files again.
 - Download them from R2 in the Cloudflare dashboard, or export the same CSV
   from 報表 and 交易.
 
@@ -164,8 +194,10 @@ provider it started with. To go through Cloudflare AI Gateway, set
 `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
 
 When a call fails, 交易 stay in 待確認 with a 警示, and a conversation shows the
-reason with a 重試 button. An HTTP error shows as its status and the provider's
-error code, never the provider's message, which can quote part of the key.
+reason with a 重試 button. After three calls without a usable answer the sync
+stops asking about a 交易 and says so: file it yourself, or ask again on its card.
+An HTTP error shows as its status and the provider's error code, never the
+provider's message, which can quote part of the key.
 
 ## What is sent to the AI
 
@@ -209,16 +241,16 @@ Up to 20 交易 a call:
 
 Each message sends:
 
-- [ai-guide.md](ai-guide.md), the environment name on staging, and every active
-  category;
+- [ai-guide.md](ai-guide.md), a note when the data is the Mercury sandbox's, and
+  every active category;
 - today's date, the state of the proposals, your text, the attached files (a
   HEIC by name only), and the conversation so far, tool results included.
 
 And what its tools read, when it uses them:
 
-- **交易 search**: the number found, money in and out; for each, id, date,
-  account name, payee, description, amount, category (with the original one if
-  adjusted), review state, status, number of receipts, 備註.
+- **交易 search**: the number found, money in and out, what the 調整 add up to;
+  for each, id, date, account name, payee, description, amount, category (with
+  the original one if adjusted), review state, status, number of receipts, 備註.
 - **One 交易**: also its source, account type, the AI's reason and confidence,
   whether its month is closed, what can be done with it, the clues above,
   Mercury's status, times, failure reason, currency conversion and

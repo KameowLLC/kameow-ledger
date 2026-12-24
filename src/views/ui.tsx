@@ -1,10 +1,13 @@
 import type { Child, FC } from "hono/jsx";
 import { APP_NAME, type Theme } from "../settings";
 import type { Category } from "../categories";
+import { UNCATEGORIZED } from "../category-roles";
 import type { TxnRowData } from "../ledger/query";
-import { txnActions, type Txn } from "../ledger/write";
+import { txnActions, txnShown, type Txn } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
+import { REVIEW_LABEL, STATUS_LABEL } from "../labels";
 import { fmtMoney } from "../lib/util";
+import { Reason, SEND_TEXTS, Send } from "./send";
 
 // 線條圖示（24×24、stroke = currentColor）
 const ICONS: Record<string, string> = {
@@ -54,7 +57,8 @@ const NAV: [string, string, string][][] = [
   ],
 ];
 
-export const Layout: FC<{ title: string; path: string; company?: string; theme?: Theme; envName?: string; children?: Child }> = ({ title, path, company, theme = "system", envName, children }) => {
+/** `envName` marks every page of an environment that has a name (staging); `sandbox`: its 交易 are the Mercury sandbox's. */
+export const Layout: FC<{ title: string; path: string; company?: string; theme?: Theme; envName?: string; sandbox?: boolean; children?: Child }> = ({ title, path, company, theme = "system", envName, sandbox, children }) => {
   const envTag = envName?.trim();
   const org = company?.trim() || APP_NAME;
   return (
@@ -70,14 +74,14 @@ export const Layout: FC<{ title: string; path: string; company?: string; theme?:
         <script src="/htmx.min.js" defer></script>
         <script src="/app.js" defer></script>
       </head>
-      <body>
+      <body {...SEND_TEXTS}>
         <div class="shell">
           <aside class="side">
             <div class="side-in">
               <a class="org" href="/" title={org === APP_NAME ? APP_NAME : `${org}・${APP_NAME}`}>
                 <span class="org-name">{org}</span>
               </a>
-              {envTag && <div class="env-tag" title="這不是正式環境，資料來自 Mercury 沙盒">{envTag}</div>}
+              {envTag && <div class="env-tag" title={sandbox ? "資料來自 Mercury 沙盒，不是正式帳本" : undefined}>{envTag}</div>}
               <nav aria-label="主選單">
                 {NAV.map((group) => (
                   <div class="nav-group">
@@ -97,7 +101,6 @@ export const Layout: FC<{ title: string; path: string; company?: string; theme?:
           </aside>
           <main>{children}</main>
         </div>
-        <div id="toast" role="alert"></div>
       </body>
     </html>
   );
@@ -121,24 +124,25 @@ export const OpenDialog: FC<{ target: string; ghost?: boolean; children?: Child 
 );
 
 /**
- * 彈出視窗（新增、請 AI 重新分類）。表單用 htmx 送出：成功時伺服器的轉址變成整頁跳轉，失敗時錯誤顯示在視窗裡，填的內容不會不見。
- * open = true 時載入頁面就打開（例如從別頁的「新增」連結過來）。
+ * A dialog with a form in it (新增, 編輯規則, 請 AI 重新分類), sent as any other (Send: `action`, `replace`); why it was
+ * refused stands under its title. `open`: it opens with the page (a 「新增」 link on another page). `also`: a button
+ * beside its own, at the foot's other end (刪除這條規則). `shown`: what an 編輯 dialog starts from (`Send`).
  */
-export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, children }) => (
+export const Dialog: FC<{ id: string; title: string; action: string; submit?: string; open?: boolean; replace?: string; also?: Child; shown?: Record<string, unknown>; children?: Child }> = ({ id, title, action, submit = "新增", open, replace, also, shown, children }) => (
   <dialog id={id} class="modal" aria-labelledby={`${id}-title`} data-autoopen={open ? "1" : undefined}>
-    {/* replace：成功時用回應換掉頁面上的這個元素（例如待確認的卡片），不轉址 */}
-    <form method="post" action={action} hx-post={action} hx-target={replace} hx-swap={replace ? "outerHTML" : "none"} hx-disabled-elt="find button[type=submit]">
+    <Send to={action} replace={replace} shown={shown}>
       <div class="modal-head">
         <h2 id={`${id}-title`}>{title}</h2>
         <button type="button" class="ghost modal-x" data-close aria-label="關閉">×</button>
       </div>
-      <div class="modal-error" role="alert" hidden></div>
+      <Reason />
       <div class="modal-body">{children}</div>
       <div class="modal-foot">
         <button type="button" class="ghost" data-close>取消</button>
         <button type="submit">{submit}</button>
+        {also && <div class="modal-also">{also}</div>}
       </div>
-    </form>
+    </Send>
   </dialog>
 );
 
@@ -162,10 +166,15 @@ export const Money: FC<{ cents: number; signed?: boolean }> = ({ cents, signed }
   <span class={signed ? (cents < 0 ? "neg" : cents > 0 ? "pos" : "") : ""}>{fmtMoney(cents)}</span>
 );
 
-export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; name?: string; attrs?: Record<string, string> }> = ({ cats, value, id, name = "category_code", attrs = {} }) => (
+/**
+ * A 會計科目 to file under: the active ones, and `value` whatever it is, so opening a form never replaces it. 待分類 is a
+ * choice only where picking it is taken: `unfile`, on the 交易 list, sends the 交易 back to 待確認. Every other form ends
+ * confirmed, which 待分類 cannot be.
+ */
+export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; name?: string; unfile?: boolean; attrs?: Record<string, string> }> = ({ cats, value, id, name = "category_code", unfile, attrs = {} }) => (
   <select id={id} name={name} {...attrs}>
     {cats
-      .filter((c) => c.active || c.code === value)
+      .filter((c) => c.code === value || (c.active && (unfile || c.code !== UNCATEGORIZED)))
       .map((c) => (
         <option value={c.code} selected={c.code === value}>
           {c.code} {c.name}
@@ -176,11 +185,9 @@ export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; 
 
 export const StatusChips: FC<{ t: Txn }> = ({ t }) => (
   <>
-    {t.status === "pending" && <span class="chip">處理中</span>}
-    {t.status === "void" && <span class="chip">已作廢</span>}
-    {t.status === "posted" && t.review_status === "needs_review" && <a class="chip warn" href={`/review#r-${t.id}`} title="到待確認頁處理">待確認</a>}
-    {t.status === "posted" && t.review_status === "confirmed" && <span class="chip ok">已確認</span>}
-    {t.status === "posted" && t.review_status === "auto" && <span class="chip">自動</span>}
+    {t.status !== "posted" ? <span class="chip">{STATUS_LABEL[t.status]}</span>
+      : t.review_status === "needs_review" ? <a class="chip warn" href={`/review?first=${t.id}`} title="到待確認頁處理">{REVIEW_LABEL.needs_review}</a>
+      : <span class={t.review_status === "confirmed" ? "chip ok" : "chip"}>{REVIEW_LABEL[t.review_status]}</span>}
     {t.adjusts_txn_id && <span class="chip">調整</span>}
   </>
 );
@@ -195,7 +202,9 @@ export const TxnRow: FC<{ t: TxnRowData; cats: Category[] }> = ({ t, cats }) => 
     </td>
     <td>
       {txnActions(t).edit ? (
-        <CategorySelect cats={cats} value={t.category_code} attrs={{ class: "cat-pick", "hx-patch": `/transactions/${t.id}`, "hx-target": `#t-${t.id}`, "hx-swap": "outerHTML", "aria-label": "分類" }} />
+        <Send to={`/transactions/${t.id}/category`} replace={`#t-${t.id}`} on="change" shown={txnShown(t)}>
+          <CategorySelect id={`t-${t.id}-category`} cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "aria-label": "分類" }} />
+        </Send>
       ) : (
         <span class="small">
           {t.category_code} {cats.find((c) => c.code === t.category_code)?.name}
