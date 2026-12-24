@@ -22,7 +22,7 @@ owner wants one copy of the code: nothing to keep in step by hand, and no second
   that still states `D1_DATABASE_ID` or `SITE_URL` is accepted while it agrees; when it does not, it stops the
   deployment. So does a site that sends mail but has neither a custom domain nor `SITE_URL`, and a staging that has
   production's database, bucket, name or Workflow, or whose `routes` take requests of production's (a route goes before
-  a custom domain, so `ledger.example.com/*` on staging would answer for the books).
+  a custom domain, so `ledger.example.com/*` on staging would answer for the books), or whose `SITE_URL` leads to them.
 - **The settings file is a wrangler configuration of its own**, without an entry point. Other wrangler commands
   (`secret put`, `d1 time-travel`, `rollback`) work in the private repository, and a plain `wrangler deploy` there fails
   instead of publishing something.

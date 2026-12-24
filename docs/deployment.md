@@ -132,8 +132,8 @@ git pull
 ```
 
 Production gets what `main` has on GitHub and nothing else: `deploy.sh` refuses
-if your folder differs or `app/` has a file of its own, also one your git ignores,
-shows the version and asks first.
+if your folder differs, if `app/` has a file of its own, also one your git ignores,
+or if your git was told not to look at a file. Then it shows the version and asks.
 
 - **Update now**: run the `follow` workflow from the Actions tab.
 - **Stay on a version**: disable the `follow` workflow on the Actions tab.

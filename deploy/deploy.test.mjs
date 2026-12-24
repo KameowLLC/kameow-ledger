@@ -2,7 +2,7 @@
 // GitHub are stand-ins, so nothing leaves this machine.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -158,7 +158,14 @@ test("nor does it answer at an address of production's, however the two write it
   // Without a custom domain each says where its mails link to
   const at = (path, SITE_URL) => ({ routes: [`books.test/${path}/*`], vars: { SITE_URL } });
   both(at("ledger", SITE_URL), at("staging", "https://books.test/staging"));
-  assert.throws(() => both(at("ledger", SITE_URL), at("staging", `${SITE_URL}/`)), { message: "staging: vars.SITE_URL is production's. Give staging its own." });
+  const linked = { message: "staging: vars.SITE_URL is production's. Give staging its own." };
+  for (const same of [`${SITE_URL}/`, "https://Books.test/ledger", "https://books.test:443/ledger", `${SITE_URL}/?`, `${SITE_URL}/reports`])
+    assert.throws(() => both(at("ledger", SITE_URL), at("staging", same)), linked, same);
+  // Production's is one of its domains, or nothing but its SITE_URL
+  const only = (SITE_URL) => ({ routes: [], vars: { SITE_URL } });
+  assert.throws(() => both({ routes: [domain("ledger.books.test")] }, only("https://ledger.books.test/reports")), linked);
+  assert.throws(() => both(only("https://books.workers.test"), only("https://books.workers.test/#")), linked);
+  both(only("https://books.workers.test"), only("https://books-staging.workers.test"));
 });
 
 test("a renamed Worker gets Workflows of its own: two installations in one account must not share one", () => {
@@ -345,6 +352,28 @@ test("production gets only what main has on GitHub", () => {
   done("git push -q && git reset -q --hard HEAD~1");
   refused(); // not pulled
   done("git pull -q && ./deploy.sh production", { input: "y\n" });
+});
+
+test("nor a change this computer's git was told not to see", () => {
+  const code = "app/deploy/template/deploy.sh";
+  const settings = "wrangler.jsonc";
+  for (const [hidden, file, message] of [
+    ["", code, /Production gets what main has on GitHub/],
+    ["git config --global diff.ignoreSubmodules all", code, /Production gets what main has on GitHub/],
+    ["git config submodule.app.ignore dirty", code, /Production gets what main has on GitHub/],
+    ["git -C app update-index --assume-unchanged deploy/template/deploy.sh", code, /git was told not to look at app\/deploy\/template\/deploy\.sh/],
+    ["git -C app update-index --skip-worktree deploy/template/deploy.sh", code, /git was told not to look at app\/deploy\/template\/deploy\.sh/],
+    ["git update-index --assume-unchanged wrangler.jsonc", settings, /git was told not to look at wrangler\.jsonc/],
+  ]) {
+    const before = readFileSync(join(ledger, file), "utf8");
+    appendFileSync(join(ledger, file), "\n");
+    const { status, output } = sh(`${hidden}\n./deploy.sh production`, { input: "y\n", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") });
+    assert.deepEqual([status, calls()], [1, []], hidden);
+    assert.match(output, message, hidden);
+    writeFileSync(join(ledger, file), before);
+    done("rm -f $PWD/../gitconfig; git config --unset submodule.app.ignore || true; git update-index --no-assume-unchanged wrangler.jsonc; for undo in assume-unchanged skip-worktree; do git -C app update-index --no-$undo deploy/template/deploy.sh; done");
+  }
+  done("./deploy.sh production", { input: "y\n" });
 });
 
 test("nor a file that is only in app/: wrangler applies every migration it finds there", () => {

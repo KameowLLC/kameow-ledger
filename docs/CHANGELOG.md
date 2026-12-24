@@ -136,7 +136,8 @@ All notable changes to this project are documented here. The format follows
 - A deployment stops when staging has production's database, bucket or name, or
   answers at an address of production's, and when a site without a custom domain
   sends mail but has no `SITE_URL`. One to production also stops when `app/` has a
-  file that is not in this repository: a migration left there was applied.
+  file that is not in this repository (a migration left there was applied), or a
+  change that git was told not to look at.
 - A private repository made from the template ignores `.env` and `.dev.vars`
   files.
 - A job that was cut off reads as failed on 總覽 and 紀錄 after 15 minutes, not as

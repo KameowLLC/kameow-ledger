@@ -73,13 +73,19 @@ const OWNED = {
   "d1_databases.database_id": (s) => s.d1_databases.map((d) => d.database_id),
   "r2_buckets.bucket_name": (s) => s.r2_buckets.map((b) => b.bucket_name),
   "workflows.name": (s) => s.workflows.map((w) => w.name),
-  "vars.SITE_URL": ({ vars }) => (vars.SITE_URL ? [vars.SITE_URL.replace(/\/+$/, "")] : []),
 };
 
 /** The hosts and the paths a route answers: two patterns, in which `*` stands for anything. A custom domain answers every path. */
 function answers(route) {
   const [host, ...path] = (route.pattern ?? route).toLowerCase().replace(/^[^/]*:\/\//, "").split("/");
   return [host, route.custom_domain || !path.length ? "*" : path.join("/")];
+}
+
+/** The page its mails link to, as a route's two patterns */
+function linked({ vars }) {
+  if (!vars.SITE_URL) return [];
+  const { hostname, pathname } = new URL(vars.SITE_URL);
+  return [answers(`${hostname}${pathname.replace(/\/*$/, "/")}`)];
 }
 
 /** Whether something fits both patterns */
@@ -95,10 +101,12 @@ export function merge(base, own) {
   const { env, ...rest } = over(base, own);
   const production = complete("production", rest, base, own);
   const staging = complete("staging", env.staging, base.env.staging, own.env?.staging ?? {});
-  if (staging.routes.some((a) => production.routes.some((b) => answers(a).every((part, i) => meet(part, answers(b)[i])))))
-    throw new Error("staging: routes takes requests of production's. Give staging an address of its own.");
-  for (const [what, of] of Object.entries(OWNED))
-    if (of(staging).some((value) => of(production).includes(value))) throw new Error(`staging: ${what} is production's. Give staging its own.`);
+  const taken = production.routes.map(answers);
+  const share = (ours, theirs) => ours.some((a) => theirs.some((b) => a.every((part, i) => meet(part, b[i]))));
+  if (share(staging.routes.map(answers), taken)) throw new Error("staging: routes takes requests of production's. Give staging an address of its own.");
+  const same = Object.keys(OWNED).filter((what) => OWNED[what](staging).some((value) => OWNED[what](production).includes(value)));
+  if (share(linked(staging), [...taken, ...linked(production)])) same.push("vars.SITE_URL");
+  if (same.length) throw new Error(`staging: ${same[0]} is production's. Give staging its own.`);
   return { ...production, env: { ...env, staging } };
 }
 
@@ -146,17 +154,22 @@ async function deploy(target) {
   const version = spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: APP, encoding: "utf8" }).stdout.trim();
   console.log(`Version: ${version}`);
   if (target === "production") {
-    // What staging was given, and nothing that is only in this folder
+    // What staging was given, and nothing that is only in this folder, whatever this computer's git was told to leave out
     run("git", ["fetch", "--quiet", "origin", "main"], { cwd: PRIVATE });
-    if (spawnSync("git", ["diff", "--quiet", "FETCH_HEAD"], { cwd: PRIVATE }).status !== 0)
+    if (spawnSync("git", ["diff", "--quiet", "--ignore-submodules=untracked", "FETCH_HEAD"], { cwd: PRIVATE }).status !== 0)
       stop("Not deployed. Production gets what main has on GitHub, and this folder differs: pull, or commit and push, first.");
-    // git diff says nothing of a file git does not know. What this computer's git ignores counts too, and in migrations/
-    // whatever anybody's does: wrangler applies every one it finds there
-    const others = (...which) => {
-      const { status, stdout } = spawnSync("git", ["ls-files", "--others", ...which], { cwd: APP, encoding: "utf8" });
-      if (status !== 0) stop("Not deployed. git cannot say which files of app/ are its own.");
+    const files = (cwd, ...which) => {
+      const { status, stdout } = spawnSync("git", ["ls-files", ...which], { cwd, encoding: "utf8" });
+      if (status !== 0) stop("Not deployed. git cannot say which files are its own.");
       return stdout.split("\n").filter(Boolean);
     };
+    // git diff takes these for unchanged: marked assume-unchanged or skip-worktree
+    const unseen = [PRIVATE, APP].flatMap((cwd) => files(cwd, "-v").filter((line) => !line.startsWith("H ")).map((line) => (cwd === APP ? "app/" : "") + line.slice(2)));
+    if (unseen.length)
+      stop(`Not deployed. git was told not to look at ${unseen.join(", ")}. Undo that (git update-index --no-skip-worktree, or --no-assume-unchanged), and see what changed.`);
+    // Nor does it say anything of a file git does not know. In migrations/ one that is ignored counts too, whoever ignores
+    // it: wrangler applies every one it finds there
+    const others = (...which) => files(APP, "--others", ...which);
     const unknown = new Set([...others("--exclude-per-directory=.gitignore"), ...others("migrations/*.sql")]);
     if (unknown.size) stop(`Not deployed. app/ has files that are not in kameow-ledger: ${[...unknown].join(", ")}`);
     if ((await ask("Deploy it to production? [y/N] ")).trim().toLowerCase() !== "y") stop("Not deployed.");
