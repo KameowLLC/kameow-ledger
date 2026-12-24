@@ -6,13 +6,13 @@
 import type { FC } from "hono/jsx";
 import { reclassifyWithAI } from "../classify/engine";
 import { reviewTotal } from "../ledger/query";
-import { REVIEW_LIMIT, REVIEW_SORTS, confirmSure, getReviewRow, reviewQueue, reviewTxn, sureItems, type ReviewRow, type ReviewSort } from "../ledger/review";
+import { REVIEW_LIMIT, REVIEW_SORTS, confirmSure, getReviewRow, payeeCards, reviewQueue, reviewTxn, sureItems, type ReviewRow, type ReviewSort } from "../ledger/review";
 import { decidedFrom, txnActions, txnShown } from "../ledger/write";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { getSettings } from "../settings";
 import { fmtMoney } from "../lib/util";
-import { Send, SendButton } from "../views/send";
+import { Gone, Send, SendButton, along } from "../views/send";
 import { CategorySelect, Money, OpenDialog, PageHead, ReclassifyDialog, Tabs } from "../views/ui";
 import { page, pageRoutes, sentQuery } from "./page";
 
@@ -49,10 +49,10 @@ const Confidence = ({ value }: { value: number }) => {
 
 /**
  * One 交易 on the 待確認 page. Confirming removes the card; asking the AI again replaces it with a card for the AI's
- * new 分類, which waits here like every AI 分類.
+ * new 分類, which waits here like every AI 分類. `also`: it comes with the answer to another card.
  */
-const ReviewCard = ({ t, cats }: { t: ReviewRow; cats: Category[] }) => (
-  <div class="card" id={`r-${t.id}`}>
+const ReviewCard = ({ t, cats, also }: { t: ReviewRow; cats: Category[]; also?: boolean }) => (
+  <div class="card" id={`r-${t.id}`} {...along(also)}>
     <Send to={`/transactions/${t.id}/confirm`} replace={`#r-${t.id}`} shown={txnShown(t)}>
       <div class="hd">
         <span>
@@ -112,11 +112,21 @@ reviewRoutes.post("/review/confirm-sure", async (c) => {
   return c.redirect(`/review?confirmed=${confirmed}${skipped ? `&skipped=${skipped}` : ""}`, 303);
 });
 
-// A card's 確認, with a new 分類 and a 規則 if asked. An empty answer removes the card.
+// A card's 確認, with a new 分類 and a 規則 if asked. The answer removes the card, and what the 規則 made of the payee's
+// other cards comes with it: those it confirmed go too, and one that still waits shows its new 分類.
 reviewRoutes.post("/transactions/:id/confirm", async (c) => {
-  const b = await c.req.parseBody();
-  await reviewTxn(c.env.DB, c.req.param("id"), { category_code: str(b.category_code), make_rule: !!b.make_rule }, decidedFrom(b));
-  return c.body("");
+  const [db, id, b] = [c.env.DB, c.req.param("id"), await c.req.parseBody()];
+  const settings = await getSettings(db);
+  const before = b.make_rule ? await payeeCards(db, id, settings) : null;
+  await reviewTxn(db, id, { category_code: str(b.category_code), make_rule: !!b.make_rule }, decidedFrom(b));
+  if (!before?.size) return c.body("");
+  const [after, cats] = await Promise.all([payeeCards(db, id, settings), getCategories(db)]);
+  return c.html(
+    <>
+      {[...before.keys()].filter((x) => !after.has(x)).map((x) => <Gone id={`r-${x}`} />)}
+      {[...after.values()].filter((t) => t.category_code !== before.get(t.id)?.category_code).map((t) => <ReviewCard t={t} cats={cats} also />)}
+    </>,
+  );
 });
 
 // 請 AI 重新分類, from a 待確認 card (htmx: a card for the AI's answer replaces it) or from 交易明細 (back to that page).

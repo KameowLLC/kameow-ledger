@@ -42,6 +42,10 @@ All notable changes to this project are documented here. The format follows
 - An account closed at Mercury, or taken out of `STRIPE_ACCOUNTS`, is marked 已停用,
   and a 警示 says what balance it was left at. It kept every month from closing.
 - `BUSINESS_TZ` is no longer a setting: nothing read it. Days are Wyoming's.
+- A card confirmed with 「這個對象以後都這樣分」 takes the payee's other cards along:
+  those the new 規則 confirms go too, and one that still waits shows its new 分類.
+  Confirming a 提案 also updates the other open ones of its conversation that it
+  changes.
 
 ### Fixed
 

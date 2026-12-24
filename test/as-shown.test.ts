@@ -9,7 +9,7 @@ import { reviewTxn } from "../src/ledger/review";
 import { getTxn, updateTxnByUser, updateTxnNote, upsertSourceTxn, type SourceTxn } from "../src/ledger/write";
 import { NO_CONDITIONS } from "../src/rule-conditions";
 import { getRule, mapGlCode, saveRule, type RuleInput } from "../src/rules";
-import { categorise, db, fieldsOf, freshDb, html, lock, one, post, scripted, sendMessage, setSetting, src } from "./helpers";
+import { categorise, count, db, fieldsOf, freshDb, html, lock, one, post, scripted, sendMessage, setSetting, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -132,6 +132,26 @@ describe("a page left open", () => {
     expect(await txn(id)).toMatchObject({ category_code: "6990", review_status: "confirmed" });
   });
 
+  it("what is so already is no stale decision: a 待確認 card another tab confirmed the same way goes, with nothing written", async () => {
+    const { id } = await waiting();
+    const sent = await sentLate("/review", `/transactions/${id}/confirm`, () => updateTxnByUser(db(), id, { category_code: "6210" }), { category_code: "6210" });
+    expect(sent).toEqual([200, ""]);
+    expect(await txn(id)).toMatchObject({ category_code: "6210", review_status: "confirmed" });
+    expect(await count(`audit_log WHERE entity_id = '${id}' AND actor = 'user'`)).toBe(1);
+  });
+
+  it("the 調整 form: another 調整 has moved the 交易 since", async () => {
+    const { id } = await waiting({ date: "2026-02-10" });
+    await updateTxnByUser(db(), id, { category_code: "6200" });
+    await lock("2026-02");
+    const adjust = `/transactions/${id}/adjust`;
+    const sent = await sentLate(`/transactions/${id}`, adjust, async () => post(adjust, { category_code: "6210", reason: "記錯了" }), { category_code: "6060", reason: "記錯了" });
+    expect(sent).toEqual([409, `這筆交易剛剛有變動（分類：6200 → 6210）${RELOAD}`]);
+    // Drawn again, it starts from there
+    expect((await post(adjust, { ...await fieldsOf(await html(`/transactions/${id}`), adjust), category_code: "6060", reason: "記錯了" })).status).toBe(303);
+    expect(await count("transactions WHERE adjusts_txn_id IS NOT NULL")).toBe(4);
+  });
+
   it("the 調整 form: its month was reopened since, and the bank changed the amount", async () => {
     const { id, sync } = await waiting({ date: "2026-02-10" });
     await updateTxnByUser(db(), id, { category_code: "6200" });
@@ -150,6 +170,63 @@ describe("a page left open", () => {
     const sent = await sentLate(`/transactions/${id}`, `/transactions/${id}/edit`, () => updateTxnNote(db(), id, "三月的月費"));
     expect(sent).toEqual([409, `這筆交易剛剛有變動（備註：月費 → 三月的月費）${RELOAD}`]);
     expect((await txn(id)).note).toBe("三月的月費");
+  });
+});
+
+describe("the rest of the page after a decision on it", () => {
+  it("待確認: the cards a new 規則 filed go with the one it was made on, and one that still waits shows its new 分類", async () => {
+    await setSetting(db(), "large_amount_cents", 100000);
+    const [one, two, large] = [await waiting(), await waiting(), await waiting({ amount_cents: -200000 })];
+    // Nothing to send: another payee's, and one that waits under the same 分類 as before, with what may be picked on it
+    const [other, same] = [await waiting({ payee_raw: "Example Store" }), await waiting({ amount_cents: -300000 })];
+    await categorise(same.id, "6210", { review: "needs_review", confidence: 0.95 });
+    const confirm = `/transactions/${one.id}/confirm`;
+    const answer = await (await post(confirm, { ...await fieldsOf(await html("/review"), confirm), category_code: "6210", make_rule: "1" })).text();
+    expect(answer).toContain(`<div id="r-${two.id}" hx-swap-oob="delete"></div>`);
+    expect(answer).toMatch(new RegExp(`<div class="card" id="r-${large.id}" hx-swap-oob="true">`));
+    expect(answer).not.toContain(other.id);
+    expect(answer).not.toContain(same.id);
+    // The card it was answered with is the one to confirm now
+    const next = `/transactions/${large.id}/confirm`;
+    expect((await post(next, await fieldsOf(answer, next))).status).toBe(200);
+    expect(await txn(large.id)).toMatchObject({ category_code: "6210", review_status: "confirmed" });
+  });
+
+  it("待確認: a card confirmed without a 規則 leaves the others alone", async () => {
+    const [one] = [await waiting(), await waiting()];
+    const confirm = `/transactions/${one.id}/confirm`;
+    const { make_rule: _, ...card } = await fieldsOf(await html("/review"), confirm);
+    expect(await (await post(confirm, card)).text()).toBe("");
+  });
+
+  it("AI 指令: the other open cards about what a card changed show it as it is now, so they can be confirmed next", async () => {
+    const { id } = await waiting();
+    const { id: other } = await waiting({ payee_raw: "Example Store" });
+    const r = await sendMessage(db(), env.BUCKET, scripted({ steps: [
+      ["propose_category_change", { txn_id: id, category_code: "6210", reason: "AI" }],
+      ["propose_category_change", { txn_id: id, category_code: "6060", reason: "AI" }],
+      ["propose_txn_change", { txn_id: id, action: "edit", note: "年費" }],
+      ["propose_txn_change", { txn_id: other, action: "confirm" }],
+    ] }).agent, { text: "x", files: [] }, TODAY);
+    const [first, second, note, another] = r.turn.proposals.map((p) => p.id);
+    const confirm = (p: string) => `/command/proposals/${p}/confirm`;
+    const answer = await (await post(confirm(first), await fieldsOf(await html(`/command/${r.conversationId}`), confirm(first)))).text();
+    expect(answer).toContain(`<form class="card proposal" id="p-${second}" hx-swap-oob="true"`);
+    expect(answer).not.toContain(another);
+    expect((await post(confirm(second), await fieldsOf(answer, confirm(second)))).status).toBe(200);
+    expect(await txn(id)).toMatchObject({ category_code: "6060", review_status: "confirmed" });
+    expect((await post(confirm(note), await fieldsOf(await html(`/command/${r.conversationId}`), confirm(note)))).status).toBe(200);
+  });
+
+  it("AI 指令: an invoice is kept with its 交易 whatever 分類 that has by now", async () => {
+    const { id } = await waiting();
+    const file = new File([new TextEncoder().encode("%PDF-1.7\n1 0 obj\n")], "invoice.pdf");
+    const r = await sendMessage(db(), env.BUCKET, scripted({ steps: [["propose_receipt", { txn_id: id, file: 1 }]] }).agent, { text: "x", files: [file] }, TODAY);
+    const confirm = `/command/proposals/${r.turn.proposals[0].id}/confirm`;
+    const open = await fieldsOf(await html(`/command/${r.conversationId}`), confirm);
+    await updateTxnByUser(db(), id, { category_code: "6210" });
+    expect((await post(confirm, open)).status).toBe(200);
+    expect(await count(`receipts WHERE txn_id = '${id}'`)).toBe(1);
   });
 });
 

@@ -474,7 +474,8 @@ describe("頁面", () => {
     const b = await upsertSourceTxn(db(), src());
     const res = await post(`/transactions/${a.id}/confirm`, { category_code: "6200", make_rule: "1" });
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe("");
+    // Its own card goes, and the other's with it
+    expect(await res.text()).toBe(`<div id="r-${b.id}" hx-swap-oob="delete"></div>`);
     expect(await count("rules WHERE payee_type = 'equals' AND payee_value = 'GITHUB' AND category_code = '6200'")).toBe(1);
     expect(await getTxn(db(), b.id)).toMatchObject({ category_code: "6200", review_status: "confirmed" });
     expect(await count("transactions WHERE review_status = 'needs_review'")).toBe(0);

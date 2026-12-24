@@ -84,6 +84,15 @@ export async function getReviewRow(db: D1Database, id: string, s: ReviewSettings
   return r && reviewRow(r, s);
 }
 
+/** The other cards of a card's payee, by id: what a 規則 made on that card (「這個對象以後都這樣分」) files too. */
+export async function payeeCards(db: D1Database, id: string, s: ReviewSettings): Promise<Map<string, ReviewRow>> {
+  const { results } = await db
+    .prepare(`${REVIEW_SQL} WHERE ${NEEDS_REVIEW} AND t.id != ? AND t.payee_norm != '' AND t.payee_norm = (SELECT payee_norm FROM transactions WHERE id = ?)`)
+    .bind(s.confidence_threshold, id, id)
+    .all<ReviewRowData>();
+  return new Map(results.map((r) => [r.id, reviewRow(r, s)]));
+}
+
 export interface ReviewInput {
   /** The 會計科目 to file it under; empty or missing keeps the current one */
   category_code?: string;

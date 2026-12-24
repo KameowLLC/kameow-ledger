@@ -597,8 +597,8 @@ const ADJUST_BECAUSE = {
 
 const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
-/** What the owner decides on when they confirm or correct a 交易, or keep an invoice with it: under the 分類 the card shows, its effective one. */
-const onTxn = (t: TxnRowData) => ({ entity: "transaction" as const, fields: { ...txnShown(t), category_code: t.effective_category_code } });
+/** What the owner decides on when they confirm or correct a 交易. */
+const onTxn = (t: TxnRowData) => ({ entity: "transaction" as const, fields: txnShown(t) });
 
 const THERE_ALREADY = "已經是這個分類了";
 
@@ -1383,7 +1383,9 @@ const RECEIPT = {
       return { problems: [why], would: null, card: { txn, file, receipts: txn ? await listReceipts(db, txn.id) : [] } };
     }
     const s = await receiptState(db, txn.id, file);
-    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, on: onTxn(txn), card: { txn, file, receipts: s.receipts } };
+    // Whether the invoice is this payment's is a matter of its day and amount, not of its 分類
+    const on = { entity: "transaction" as const, fields: { txn_date: txn.txn_date, amount_cents: txn.amount_cents } };
+    return { problems: s.problem ? [s.problem] : [], already: s.same, would: `把檔案 ${file.index}「${file.name}」存成這筆交易的收據`, on, card: { txn, file, receipts: s.receipts } };
   },
 
   /**

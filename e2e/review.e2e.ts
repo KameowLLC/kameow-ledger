@@ -83,6 +83,24 @@ test("a card left open says what changed since, and confirms nothing until the p
   await expect(card).toHaveCount(0);
 });
 
+test("a 規則 made on a card takes the payee's other cards along: those it confirms go too, a 大額 one stays with its new 分類", async ({ page }) => {
+  syncedFiled("e2e-along-1", "2025-06-01", -300, "6060", 0.5, { payee: "Example Along Vendor" });
+  syncedFiled("e2e-along-2", "2025-06-02", -300, "6060", 0.5, { payee: "Example Along Vendor" });
+  syncedFiled("e2e-along-large", "2025-06-03", -900000, "6060", 0.5, { payee: "Example Along Vendor" });
+  await page.goto("/review?txn=e2e-along-1");
+  const card = page.locator("#r-e2e-along-1");
+  await card.getByRole("combobox", { name: "分類", exact: true }).selectOption("6200");
+  await card.getByRole("checkbox", { name: "這個對象以後都這樣分", exact: true }).check();
+  await card.getByRole("button", { name: "確認", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(page.locator("#r-e2e-along-2")).toHaveCount(0);
+  const large = page.locator("#r-e2e-along-large");
+  await expect(large.getByRole("combobox", { name: "分類", exact: true })).toHaveValue("6200");
+  // Without loading the page again
+  await large.getByRole("button", { name: "確認", exact: true }).click();
+  await expect(large).toHaveCount(0);
+});
+
 test("the 待確認 chip in the 交易 list leads to that 交易's card, the first on the page", async ({ page }) => {
   aiSuggested("e2e-chip-old", "2025-08-01", "Example Chip Vendor", -350, "6060", 0.95);
   aiSuggested("e2e-chip-new", "2025-08-30", "Example Chip Other", -350, "6060", 0.2);

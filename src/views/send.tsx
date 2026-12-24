@@ -2,7 +2,7 @@
 // four things:
 // - sending: its buttons are locked, and sending it again does nothing;
 // - done: the page shows the new state, because the route redirected (that page loads) or answered the part of the page
-//   that changed (`replace`, `into`, `append`);
+//   that changed (`replace`, `into`, `append`), with any other part the write changed (`also`, `Gone`);
 // - refused: the reason stands in the form, at its end or where it has a `Reason`, and what was filled in stays. A form
 //   sent `on` change goes back to the saved value;
 // - no answer (the connection is gone, the sign-in has expired): the same place says so, and it can be sent again.
@@ -27,6 +27,8 @@ interface SendProps {
   files?: boolean;
   /** What the page shows of the thing the form decides on, sent along so that a page left open decides on nothing else (`changedSince`, src/lib/audit.ts) */
   shown?: Record<string, unknown>;
+  /** It comes with the answer to another form (`along`) */
+  also?: boolean;
   id?: string;
   class?: string;
   style?: string;
@@ -34,11 +36,16 @@ interface SendProps {
   [data: `data-${string}`]: string | undefined;
 }
 
-export const Send: FC<SendProps> = ({ to, replace, into, append, on, files, shown, children, ...rest }) => {
+/** For an element that comes with the answer to a form it is not in, because the write changed it too: it takes the place of the one with its id. */
+export const along = (also?: boolean) => (also ? { "hx-swap-oob": "true" } : {});
+/** The same for one that is no longer there: it takes the element with this id away. */
+export const Gone: FC<{ id: string }> = ({ id }) => <div id={id} hx-swap-oob="delete"></div>;
+
+export const Send: FC<SendProps> = ({ to, replace, into, append, on, files, shown, also, children, ...rest }) => {
   const encoding = files ? "multipart/form-data" : undefined;
   return (
     <form
-      {...rest} method="post" action={to} enctype={encoding} autocomplete={on ? "off" : undefined}
+      {...rest} {...along(also)} method="post" action={to} enctype={encoding} autocomplete={on ? "off" : undefined}
       hx-post={to} hx-encoding={encoding} hx-trigger={on} hx-sync="this:drop"
       hx-target={replace ?? into ?? append} hx-swap={replace ? "outerHTML" : into ? "innerHTML" : append ? "beforeend" : "none"} hx-indicator={replace}
       hx-disabled-elt={on ? undefined : `form[action='${to}'] button[type=submit]`}

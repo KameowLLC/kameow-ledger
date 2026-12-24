@@ -392,9 +392,9 @@ interface OwnerChange {
 
 /** What the owner's writes are decided on: the columns they hold as read. A caller may name some it decided on earlier. */
 export type DecidedOn = Partial<Pick<Txn, (typeof OWNER_HOLDS)[number]>>;
-/** What every page shows of a 交易 the owner decides on, for its form to send along (`shown` of a `Send`). */
-export const txnShown = (t: Pick<Txn, "txn_date" | "amount_cents" | "category_code">) =>
-  ({ txn_date: t.txn_date, amount_cents: t.amount_cents, category_code: t.category_code }) satisfies DecidedOn;
+/** What every page shows of a 交易 the owner decides on, for its form to send along (`shown` of a `Send`), under its effective 分類. */
+export const txnShown = (t: Pick<StatedTxn, "txn_date" | "amount_cents" | "effective_category_code">) =>
+  ({ txn_date: t.txn_date, amount_cents: t.amount_cents, category_code: t.effective_category_code }) satisfies DecidedOn;
 /** What the owner decided on, as such a form sent it along. */
 export function decidedFrom(b: Form): DecidedOn {
   const shown = shownBy(b);
@@ -412,22 +412,23 @@ const stateAsRead = (t: StatedTxn) => ({
   binds: [t.locked ? 1 : 0, t.effective_category_code],
 });
 
-/** The 交易 as read, refused (409, nothing written) when it is no longer as the caller decided (`changedSince`). */
-async function requireTxnAsDecided(db: D1Database, id: string, decided: DecidedOn = {}): Promise<StatedTxn> {
-  const t = await requireTxn(db, id);
-  const why = changedSince("transaction", decided, { ...t });
+/**
+ * Refuses (409) a write decided on a 交易 that is no longer so (`changedSince`), judged by its effective 分類. Asked once
+ * there is something to write: a 交易 that is as decided already needs nothing, whatever changed on the way there.
+ */
+function requireAsDecided(t: StatedTxn, decided: DecidedOn = {}): void {
+  const why = changedSince("transaction", decided, { ...t, category_code: t.effective_category_code });
   if (why) throw why;
-  return t;
 }
 
 /**
  * The owner's change to one 交易, held as it was read (`asReadChange`): one UPDATE and one audit entry, after all of
  * its checks, so nothing is written when any of them fails, and written only if the 交易 is still as it was read when
- * the batch runs; nothing to change when nothing changes. Filing under another 會計科目 confirms it unless that is
- * 待分類 (`ownerReviewStatus`). A closed month allows only the note (`noteBlocker`): its 分類 and review status do
- * not change.
+ * the batch runs; nothing to change when nothing changes, refused when it is not as `decidedOn` otherwise. Filing under
+ * another 會計科目 confirms it unless that is 待分類 (`ownerReviewStatus`). A closed month allows only the note
+ * (`noteBlocker`): its 分類 and review status do not change.
  */
-async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChange): Promise<GuardedStatements> {
+async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChange, decidedOn?: DecidedOn): Promise<GuardedStatements> {
   const code = ch.category_code ?? t.category_code;
   if (code !== t.category_code) {
     assertTxnAction(t, "edit");
@@ -446,7 +447,7 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
     const why = noteBlocker(t) ?? TXN_FIELDS.note.problem(note);
     if (why) throw why;
   }
-  return asReadChange(db, {
+  const change = asReadChange(db, {
     entity: "transaction",
     id: t.id,
     read: t,
@@ -457,6 +458,8 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
     alsoBinds: [nowIso()],
     audit: { actor: "user", action: ch.confirm && review === "confirmed" && t.review_status !== "confirmed" ? "confirm" : "update", ...(ch.reason?.trim() ? { after: { reason: ch.reason.trim() } } : {}) },
   });
+  if (change.statements.length) requireAsDecided(t, decidedOn);
+  return change;
 }
 
 /**
@@ -465,8 +468,8 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
  * nothing.
  */
 async function ownerChange(db: D1Database, id: string, ch: OwnerChange, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
-  const txn = await requireTxnAsDecided(db, id, opts.decidedOn);
-  if ((await commitChange(db, await ownerChangeStatements(db, txn, ch), { commitWith: opts.commitWith, refuseMeanwhile: true })) === "nothing_to_change") return txn;
+  const txn = await requireTxn(db, id);
+  if ((await commitChange(db, await ownerChangeStatements(db, txn, ch, opts.decidedOn), { commitWith: opts.commitWith, refuseMeanwhile: true })) === "nothing_to_change") return txn;
   return (await getTxn(db, id))!;
 }
 
@@ -486,7 +489,7 @@ export async function updateTxnNote(db: D1Database, id: string, note: string, op
 
 /**
  * The owner confirms the current 分類. Refused while it is 待分類, and in a closed month (ADR 0003). `decidedOn`: what
- * the owner saw when deciding (`txnShown`); a 交易 no longer so is refused (409).
+ * the owner saw when deciding (`txnShown`); a 交易 no longer so is refused (409), unless it is confirmed already.
  */
 export async function confirmTxn(db: D1Database, id: string, opts: { decidedOn?: DecidedOn } & CommitWith = {}): Promise<Txn> {
   return ownerChange(db, id, { confirm: true }, opts);
@@ -541,7 +544,7 @@ export function correctionTo(t: TxnState, to: CorrectionTarget): Correction | "u
  * A caller with no reason to give (no `reason` at all, like the 儲存並確認 form) always edits, and an edit is refused
  * where a 調整 is needed. One commit, with `commitWith` in it. An edit holds the 交易 as it was read, and
  * `decidedOn` names what the caller decided on before that (what a page showed; 確認全部有把握的: the card it judged
- * 有把握): a 交易 that changed meanwhile is refused (409) with nothing written.
+ * 有把握): a 交易 that changed meanwhile is refused (409) with nothing written, unless it is as corrected already.
  */
 export async function correctCategory(
   db: D1Database,
@@ -549,7 +552,7 @@ export async function correctCategory(
   change: { category_code?: string; note?: string | null; reason?: string },
   opts: { today?: string; decidedOn?: DecidedOn } & CommitWith = {},
 ): Promise<{ via: Correction; txn: Txn }> {
-  const t = await requireTxnAsDecided(db, id, opts.decidedOn);
+  const t = await requireTxn(db, id);
   const to = await targetOf(db, change.category_code ?? t.effective_category_code);
   const how = correctionTo(t, to);
   if (how instanceof LedgerError) throw how;
@@ -558,10 +561,11 @@ export async function correctCategory(
   const tooLong = reason?.trim() ? TXN_FIELDS.reason.problem(reason) : null;
   if (tooLong) throw tooLong;
   if (reason === undefined || correctionFor(t) === "edit") {
-    await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }), { commitWith: opts.commitWith, refuseMeanwhile: true });
+    await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }, opts.decidedOn), { commitWith: opts.commitWith, refuseMeanwhile: true });
     return { via: "edit", txn: (await getTxn(db, id))! };
   }
   if (how === "unchanged") throw new LedgerError(`新分類和目前的分類 ${to.code} 相同`);
+  requireAsDecided(t, opts.decidedOn);
   const stmts = await adjustStatements(db, t, to.code, reason, opts.today ?? bizDate());
   try {
     await commitChange(db, newRows("transaction", stmts), { commitWith: opts.commitWith });

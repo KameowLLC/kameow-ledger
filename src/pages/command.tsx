@@ -17,7 +17,7 @@ import { PRESETS, presetById } from "../command/presets";
 import { PRIMARY_AIS, type AiProvider } from "../ai/providers";
 import { MAX_COMMAND_FILES, MAX_COMMAND_TEXT, retryTurn, startTurn } from "../command/run";
 import {
-  CARD_FIELDS, PROPOSAL_KINDS, confirmProposal, dismissProposal, proposalNow, proposalsNow,
+  CARD_FIELDS, PROPOSAL_KINDS, confirmProposal, dismissProposal, getProposal, proposalNow, proposalsNow, proposalsOf,
   type Proposal, type ProposalKind, type ProposalNow, type ProposalResult, type ProposalRow, type ReminderChangeKind, type RuleSwitchKind, type TxnChangeKind,
 } from "../command/proposals";
 import { NEW_SORT_ORDER, deactivationBlocker, getCategories, type Category } from "../categories";
@@ -398,7 +398,7 @@ export const decidedTitle = (d: Proposal, cat: (code: string) => string): string
  * A 提案's card. Decided: what it was and how it ended. Open (`now`): a form with the 提案's fields, and what confirming
  * it would do at this moment, as src/command/proposals.ts reads it from the ledger; its kind's card (CARDS) fills it.
  */
-export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: Category[] }> = ({ p, now, cats }) => {
+export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: Category[]; also?: boolean }> = ({ p, now, cats, also }) => {
   const id = `p-${p.id}`;
   const cat = (code: string) => `${code} ${cats.find((c) => c.code === code)?.name ?? ""}`;
   if (p.status !== "open" || !now) {
@@ -416,7 +416,7 @@ export const ProposalCard: FC<{ p: ProposalRow; now?: ProposalNow | null; cats: 
   }
   const card = cardOf(now.kind);
   return (
-    <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`} shown={now.shown}>
+    <Send class="card proposal" id={id} to={`/command/proposals/${p.id}/confirm`} replace={`#${id}`} shown={now.shown} also={also}>
       <div class="hd"><span>{p.label} · {card.title?.(now) ?? PROPOSAL_KINDS[now.kind].name}</span><Status p={p} /></div>
       {card.body(now, { id, cats, cat })}
       <Warnings warnings={now.warnings} />
@@ -590,6 +590,15 @@ async function loadProposalCard(db: D1Database, p: ProposalRow) {
   return { p, cats, now };
 }
 
+/** The other open 提案 of a 提案's conversation, by id, each as its card shows it now. */
+async function cardsBeside(db: D1Database, id: string): Promise<Map<string, { p: ProposalRow; now: ProposalNow }>> {
+  const p = await getProposal(db, id);
+  if (!p) return new Map();
+  const others = (await proposalsOf(db, { conversation: p.conversation_id })).filter((o) => o.id !== id);
+  const now = await proposalsNow(db, others, { today: bizDate(), files: await filesOf(db, p.conversation_id) });
+  return new Map(others.flatMap((o) => { const n = now.get(o.id); return n ? [[o.id, { p: o, now: n }]] : []; }));
+}
+
 /** A conversation's page, or a new one's with the prompt of the 常用指令 `preset` names (from the list, never the URL). */
 const commandPage = async (c: C, id?: string, preset?: string) => {
   const p = await loadCommand(c.env.DB, id);
@@ -633,9 +642,15 @@ commandRoutes.post("/command", (c) => postMessage(c));
 commandRoutes.post("/command/:id", (c) => postMessage(c, c.req.param("id")));
 
 // Confirming or dismissing a 提案 answers its card as it is now, which stays in the conversation
-commandRoutes.post("/command/proposals/:id/confirm", async (c) =>
-  c.html(<ProposalCard {...await loadProposalCard(c.env.DB, await confirmProposal(c.env.DB, c.env.BUCKET, c.req.param("id"), await c.req.parseBody(), bizDate(), c.var.ai.classifier))} />),
-);
+// What a card changes, other open cards can be about too (two 提案 on one 交易): those come with the answer as they are now
+commandRoutes.post("/command/proposals/:id/confirm", async (c) => {
+  const [db, id, b] = [c.env.DB, c.req.param("id"), await c.req.parseBody()];
+  const before = await cardsBeside(db, id);
+  const p = await confirmProposal(db, c.env.BUCKET, id, b, bizDate(), c.var.ai.classifier);
+  const [card, after] = await Promise.all([loadProposalCard(db, p), cardsBeside(db, id)]);
+  const moved = [...after.values()].filter((o) => JSON.stringify(o.now) !== JSON.stringify(before.get(o.p.id)?.now));
+  return c.html(<><ProposalCard {...card} />{moved.map((o) => <ProposalCard {...o} cats={card.cats} also />)}</>);
+});
 commandRoutes.post("/command/proposals/:id/dismiss", async (c) => c.html(<ProposalCard {...await loadProposalCard(c.env.DB, await dismissProposal(c.env.DB, c.req.param("id")))} />));
 commandRoutes.post("/command/:id/delete", async (c) => {
   await deleteConversation(c.env.DB, c.env.BUCKET, c.req.param("id"));

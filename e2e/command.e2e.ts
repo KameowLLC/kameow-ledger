@@ -229,6 +229,28 @@ test("a 提案 card left open says what changed since, and can be confirmed once
   await expect(card.getByText("已確認")).toBeVisible();
 });
 
+test("two 提案 on one 交易 are confirmed one after the other, without loading the page again", async ({ page }) => {
+  syncedUncategorized("e2e-both", "2025-11-18", "Example Both Co", -1800);
+  syncedUncategorized("e2e-both-other", "2025-11-18", "Example Other Co", -1900);
+  aiProposals("e2e-both-cards", [
+    { kind: "category", txn_id: "e2e-both", from_code: "9999", category_code: "6060", reason: "Example" },
+    { kind: "category", txn_id: "e2e-both", from_code: "9999", category_code: "6990", reason: "Example" },
+    { kind: "category", txn_id: "e2e-both-other", from_code: "9999", category_code: "6060", reason: "Example" },
+  ]);
+  const card = (n: number) => page.locator(`#p-e2e-both-cards-p${n}`);
+  const confirm = (n: number) => card(n).getByRole("button", { name: "確認修改" });
+  await page.goto("/command/e2e-both-cards");
+  // What is typed in a card about another 交易 stays as it is
+  const other = card(3).getByRole("combobox").first();
+  await other.selectOption("6990");
+  await confirm(1).click();
+  await expect(card(1).getByText("已修改")).toBeVisible();
+  await expect(card(2)).toContainText("目前：6060 辦公費用");
+  await expect(other).toHaveValue("6990");
+  await confirm(2).click();
+  await expect(card(2).getByText("已修改")).toBeVisible();
+});
+
 test("a reply still awaited when its conversation is deleted in another tab stops waiting and says so", async ({ page, baseURL }) => {
   aiAnswer("e2e-gone", "Example answer");
   d1("UPDATE command_turns SET status = 'running', answer = '' WHERE conversation_id = 'e2e-gone'");
