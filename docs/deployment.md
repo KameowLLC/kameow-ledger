@@ -101,10 +101,10 @@ see each new version before production gets it.
    ```
 
 2. Set the same values under `env.staging`, which inherits nothing from
-   production. It needs [sign-in](#sign-in) of its own, and makes no backups
-   unless you give it `CF_API_TOKEN`, `CF_ACCOUNT_ID` and `D1_DATABASE_ID`.
+   production. It needs [sign-in](#sign-in) of its own.
 3. Copy `secrets.example` to `.secrets.staging` and fill it in: a Mercury token
-   made in the sandbox, and Stripe test keys (`rk_test_…`).
+   made in the sandbox, and Stripe test keys (`rk_test_…`). Staging makes no
+   backups unless you give it a `CF_API_TOKEN`.
 4. Run `./deploy.sh staging`, then delete `.secrets.staging`.
 
 Cloudflare can deploy it after every push. In the dashboard, open the staging

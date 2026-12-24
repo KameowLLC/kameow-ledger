@@ -91,7 +91,7 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
     }
   });
 
-  it("staging without its settings: skipped with a log line, no run recorded, and the 警示 a failing backup left are cleared", async () => {
+  it("staging without CF_API_TOKEN: skipped with a log line, no run recorded, and the 警示 a failing backup left are cleared", async () => {
     await runJob(db(), "daily_backup", async () => { throw new Error("沒有設定 CF_API_TOKEN、CF_ACCOUNT_ID 或 D1_DATABASE_ID"); });
     await conditionHolds(db(), "backup_stale", null, "超過 2 天沒有成功的備份（上次：從未成功）。");
     expect(await backupAlerts()).toBe(2);
@@ -101,6 +101,12 @@ describe("the backup job: skip on staging, run, raise or clear its 警示", () =
     expect(await backupAlerts()).toBe(0);
     expect(log.mock.calls.map((c) => String(c[0]))).toContainEqual(expect.stringMatching(/daily_backup skipped.*staging.*CF_API_TOKEN/));
     log.mockRestore();
+  });
+
+  it("staging with CF_API_TOKEN was asked to back up: with another setting missing it fails and raises what production does", async () => {
+    await runBackupJob(envWith(staging, backups, { CF_ACCOUNT_ID: "" }), noCall);
+    expect(await backupAlerts()).toBe(2);
+    expect((await openAlerts(db())).map((a) => a.message)).toContain("每日備份執行失敗：沒有設定 CF_ACCOUNT_ID");
   });
 
   it("staging with every setting backs up as usual", async () => {
@@ -118,6 +124,9 @@ describe("the backup's state here", () => {
     await okRun("2026-03-08T18:05:00Z");
     expect(await backupState(E)).toEqual({ off: null, last: { at: "2026-03-08T18:05:00Z", key: "backups/daily/2026-03-08.sql.gz" } });
     expect(await backupState(STAGING)).toEqual({ off: "staging 不備份（沒有設定 CF_API_TOKEN）", last: { at: "2026-03-08T18:05:00Z", key: "backups/daily/2026-03-08.sql.gz" } });
+    // The token alone decides, whatever else is missing
+    expect((await backupState(envWith({ ENV_NAME: "staging" }))).off).toBe("staging 不備份（沒有設定 CF_API_TOKEN）");
+    expect((await backupState(envWith(staging, backups, { CF_ACCOUNT_ID: "" }))).off).toBeNull();
   });
 
   it("the 總覽 and the status mail say staging does not back up, not an error or no successful backup", async () => {

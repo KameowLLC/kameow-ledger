@@ -1,5 +1,5 @@
 // The daily backup: the whole database through D1's export API, gzipped and written to R2 under backups/daily/.
-// Staging without its backup settings does not back up (`stagingSkipsBackup`); production with one missing fails.
+// Staging without CF_API_TOKEN does not back up (`stagingSkipsBackup`); anywhere else a missing setting makes it fail.
 import type { Env } from "../env";
 import { bizDate, sha256Hex } from "../lib/util";
 
@@ -22,23 +22,15 @@ export const backupKey = (date: string) => `${BACKUP_PREFIX}${date}.sql.gz`;
 
 /** What the backup needs: a token allowed to export the database, and which account and database to export. */
 const BACKUP_SETTINGS = ["CF_API_TOKEN", "CF_ACCOUNT_ID", "D1_DATABASE_ID"] as const;
-type BackupEnv = Pick<Env, (typeof BACKUP_SETTINGS)[number] | "ENV_NAME">;
-
-/** The backup settings this environment has not set, by name. */
-export const missingBackupSettings = (env: BackupEnv): string[] => BACKUP_SETTINGS.filter((k) => !env[k]);
 
 /**
- * Staging does not back up unless every backup setting is set (docs/deployment.md, Staging): the settings it lacks, or null when
- * this environment backs up. Only staging skips: production with a setting missing still runs, and its backup fails.
+ * Whether this is a staging that does not back up: CF_API_TOKEN is its switch (docs/deployment.md, Staging). With the
+ * token its owner asked for backups, so another setting missing makes the backup fail, as in production.
  */
-export function stagingSkipsBackup(env: BackupEnv): string[] | null {
-  if (env.ENV_NAME !== "staging") return null;
-  const missing = missingBackupSettings(env);
-  return missing.length ? missing : null;
-}
+export const stagingSkipsBackup = (env: Pick<Env, "ENV_NAME" | "CF_API_TOKEN">): boolean => env.ENV_NAME === "staging" && !env.CF_API_TOKEN;
 
 export async function runDailyBackup(env: Env, f: typeof fetch = fetch, today = bizDate(), pollMs = 2000): Promise<BackupStats> {
-  const missing = missingBackupSettings(env);
+  const missing = BACKUP_SETTINGS.filter((k) => !env[k]);
   if (missing.length) throw new Error(`沒有設定 ${missing.join("、")}`);
   const url = `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/d1/database/${env.D1_DATABASE_ID}/export`;
   const call = async (body: Record<string, unknown>): Promise<ExportResult> => {

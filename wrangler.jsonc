@@ -53,8 +53,7 @@
   // The API keys are secrets of the Worker: deploy/template/secrets.example lists them
 
   // ---- staging：接 Mercury 沙盒，用自己的 Worker、D1、R2，不會碰到正式資料 ----
-  // Without CF_API_TOKEN, CF_ACCOUNT_ID and D1_DATABASE_ID, staging does not back up: it skips the daily backup, with no
-  // 警示.
+  // Without the secret CF_API_TOKEN, staging does not back up: it skips the daily backup, with no 警示.
   // vars、D1、R2、workflows 不會沿用上面的設定，所以全部重寫一次。
   "env": {
     "staging": {

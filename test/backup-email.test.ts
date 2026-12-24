@@ -119,7 +119,8 @@ describe("每週備份信", () => {
     expect(await run(E, MON)).toMatchObject({ ok: true, stats: { sent: false, reason: "staging_no_backup", week: MON } });
     expect(await openAlerts(db())).toEqual([]);
     expect(sent).toHaveLength(0);
-    // With its settings, staging mails its backup like production.
+    // With CF_API_TOKEN, staging mails its backup like production, or says there is none when it failed
+    expect((await run(envWith(E, backups, { CF_ACCOUNT_ID: "" }), MON)).stats).toMatchObject({ sent: false, reason: "no_backup" });
     await backup(MON);
     expect((await run(envWith(E, backups), MON)).stats).toMatchObject({ sent: true, backup_date: MON });
   });
