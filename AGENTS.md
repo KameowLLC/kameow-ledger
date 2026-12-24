@@ -69,6 +69,10 @@ To run against the Mercury sandbox, put `MERCURY_API_TOKEN=…` and
 The AI is replaced by a fake in tests (`withAi` in `test/helpers.ts`); no test
 calls Claude, OpenAI, Mercury or Stripe.
 
+The tests' environment is the production settings of `wrangler.jsonc` and
+nothing of your own: `vitest.config.ts` keeps `.dev.vars` and `.env` out. What
+a test needs on top of that has a name in `test/env.ts`.
+
 CI (`.github/workflows/ci.yml`) runs `make check`, `make e2e` and a scan of the
 whole history for secrets (gitleaks) on every pull request, on every push to
 `main` and once a week.
