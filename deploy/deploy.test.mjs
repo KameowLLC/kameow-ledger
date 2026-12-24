@@ -99,7 +99,7 @@ test("a renamed Worker gets Workflows of its own: two installations in one accou
   }
 });
 
-test("mail needs a sender and nothing else: the binding follows STATUS_EMAIL_FROM", () => {
+test("the mail binding is there when STATUS_EMAIL_FROM is set, unless the file gives its own", () => {
   for (const target of TARGETS) {
     const binding = (own) => settings(target, own).send_email;
     assert.deepEqual(binding({ vars: { STATUS_EMAIL_FROM: "ledger@books.test" } }), [{ name: "EMAIL" }]);
