@@ -193,8 +193,9 @@ provider it started with. To go through Cloudflare AI Gateway, set
 
 When a call fails, 交易 stay in 待確認 with a 警示, and a conversation shows the
 reason with a 重試 button. After three calls without a usable answer the sync
-stops asking about a 交易 and says so: file it yourself, or ask again on its card. An HTTP error shows as its status and the provider's
-error code, never the provider's message, which can quote part of the key.
+stops asking about a 交易 and says so: file it yourself, or ask again on its card.
+An HTTP error shows as its status and the provider's error code, never the
+provider's message, which can quote part of the key.
 
 ## What is sent to the AI
 
