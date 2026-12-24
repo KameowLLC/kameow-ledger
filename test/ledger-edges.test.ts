@@ -213,7 +213,7 @@ describe("refunds", () => {
       { period: "2026-03", cash_in_cents: 104500, cash_out_cents: 75000, income_cents: 100000, expense_cents: 82500 },
       { period: "2026-04", cash_in_cents: 55500, cash_out_cents: 0, income_cents: 0, expense_cents: -67500 },
     ]);
-    expect(await reconcileBalances(db(), "2026-04-10")).toMatchObject([{ account_id: "mercury_A1", book_cents: 85000, source_cents: 85000, matched: true }]);
+    expect(await reconcileBalances(db(), "2026-04-10")).toMatchObject([{ account_id: "mercury_A1", book_cents: 85000, source_cents: 85000, result: "matched" }]);
   });
 });
 
@@ -306,9 +306,9 @@ describe("foreign currency", () => {
   it("when the balances are checked, then the books agree with Mercury's dollar balances to the cent", async () => {
     const rows = await reconcileBalances(db(), "2026-06-15");
 
-    expect(Object.fromEntries(rows.map((r) => [r.account_id, [r.book_cents, r.source_cents, r.matched]]))).toEqual({
-      mercury_A1: [44562, 44562, true],
-      mercury_C1: [-1405, -1405, true],
+    expect(Object.fromEntries(rows.map((r) => [r.account_id, [r.book_cents, r.source_cents, r.result]]))).toEqual({
+      mercury_A1: [44562, 44562, "matched"],
+      mercury_C1: [-1405, -1405, "matched"],
     });
   });
 

@@ -1,5 +1,5 @@
 import { conditionEnded, conditionHolds, conditionHoldsOnlyFor } from "../alerts";
-import { bookBalanceSql } from "./accounts";
+import { bookBalanceSql, readToBalanceSql } from "./accounts";
 import { INTERNAL_TRANSFER } from "../category-roles";
 import { nearPayout, payoutArrivalDay } from "../classify/stripe-deposit";
 import { addDays, bizDate, fmtMoney, nowIso } from "../lib/util";
@@ -82,47 +82,62 @@ export async function pairTransfers(db: D1Database, today = bizDate()): Promise<
   return { paired, unmatched: unmatched.size };
 }
 
+/**
+ * What comparing an account's 帳上餘額 with the bank's latest reported balance says now:
+ * - no_balance: the bank has reported none yet;
+ * - unread: the 交易 behind that balance have not all been read (an import is under way, or the listing failed), so the
+ *   two cannot be compared yet;
+ * - matched, mismatched: compared.
+ */
+export type BalanceResult = "no_balance" | "unread" | "matched" | "mismatched";
+
 export interface BalanceRow {
   account_id: string;
   name: string;
-  /** deposit / credit / treasury */
+  /** deposit / credit / treasury / stripe */
   subtype: string;
   book_cents: number;
   source_cents: number | null;
   /** 銀行回報餘額的時間 */
   source_balance_at: string | null;
-  /** The book balance agrees with the bank's latest reported balance now. */
-  matched: boolean;
+  result: BalanceResult;
   /** The last day a stored 餘額核對 found them in agreement. */
   last_matched: string | null;
 }
 
+/** The account's two balances were compared: `matched` or `mismatched`. */
+export const compared = (b: Pick<BalanceRow, "result">) => b.result === "matched" || b.result === "mismatched";
+
 /** SQL: the accounts 餘額核對 covers, the active bank accounts (deposit, credit card, Treasury). The one definition. */
 const RECONCILED_ACCOUNTS = "a.kind = 'bank' AND a.active = 1";
-/** SQL: a book balance agrees with the balance the bank reported; never when the bank reported none. The one definition of matched. */
-const matchedSql = (book: string, bank: string) => `(${bank} IS NOT NULL AND ${book} = ${bank})`;
 
 /**
  * The current status of every account 餘額核對 covers: its 帳上餘額 (the opening balance plus every 已入帳 交易 of the
- * account), the bank's latest reported balance, and whether they agree now. The close check and the pages read this;
- * reconcileBalances stores it as the day's row of daily_balances.
+ * account), the bank's latest reported balance, and what comparing them says now. The close check and the pages read
+ * this; reconcileBalances stores it as the day's row of daily_balances.
  */
 export async function bookBalances(db: D1Database): Promise<BalanceRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT r.*, ${matchedSql("r.book_cents", "r.source_cents")} AS matched,
-         (SELECT MAX(date) FROM daily_balances d WHERE d.account_id = r.account_id AND ${matchedSql("d.book_balance_cents", "d.source_balance_cents")}) AS last_matched
-       FROM (SELECT a.id AS account_id, a.name, a.subtype, a.source_balance_cents AS source_cents, a.source_balance_at, ${bookBalanceSql()} AS book_cents
+      `SELECT r.account_id, r.name, r.subtype, r.book_cents, r.source_cents, r.source_balance_at,
+         CASE WHEN r.source_cents IS NULL THEN 'no_balance' WHEN r.is_read THEN iif(r.book_cents = r.source_cents, 'matched', 'mismatched') ELSE 'unread' END AS result,
+         (SELECT MAX(date) FROM daily_balances d WHERE d.account_id = r.account_id AND d.book_balance_cents = d.source_balance_cents) AS last_matched
+       FROM (SELECT a.id AS account_id, a.name, a.subtype, a.source_balance_cents AS source_cents, a.source_balance_at,
+               ${bookBalanceSql()} AS book_cents, ${readToBalanceSql("a")} AS is_read
              FROM money_accounts a WHERE ${RECONCILED_ACCOUNTS}) r
        ORDER BY r.name`,
     )
-    .all<Omit<BalanceRow, "matched"> & { matched: number }>();
-  return results.map((r) => ({ ...r, matched: !!r.matched }));
+    .all<BalanceRow>();
+  return results;
 }
 
-/** 餘額核對：比對帳上餘額和銀行回報的餘額，寫入 daily_balances，不一致就記警示。 */
+/**
+ * 餘額核對: stores each account's two balances as the day's row of daily_balances, and raises balance_mismatch while they
+ * differ. An account whose 交易 are not all read yet is left for the round that reads them: nothing is stored, and a 警示
+ * from before stays. Returns the accounts it checked.
+ */
 export async function reconcileBalances(db: D1Database, today = bizDate()): Promise<BalanceRow[]> {
-  const rows = await bookBalances(db);
+  const rows = (await bookBalances(db)).filter((r) => r.result !== "unread");
   for (const r of rows) {
     await db
       .prepare(
@@ -131,11 +146,12 @@ export async function reconcileBalances(db: D1Database, today = bizDate()): Prom
       )
       .bind(today, r.account_id, r.book_cents, r.source_cents)
       .run();
-    if (r.matched) {
+    if (r.result === "matched") {
       await conditionEnded(db, "balance_mismatch", r.account_id);
-    } else if (r.source_cents != null) {
+    } else if (r.result === "mismatched") {
+      const bank = r.source_cents!;
       await conditionHolds(db, "balance_mismatch", r.account_id,
-        `${r.name} 餘額不一致：帳上 ${fmtMoney(r.book_cents)}，銀行 ${fmtMoney(r.source_cents)}，差 ${fmtMoney(r.book_cents - r.source_cents)}。最後一次一致是 ${r.last_matched ?? "從未一致"}。`);
+        `${r.name} 餘額不一致：帳上 ${fmtMoney(r.book_cents)}，銀行 ${fmtMoney(bank)}，差 ${fmtMoney(r.book_cents - bank)}。最後一次一致是 ${r.last_matched ?? "從未一致"}。`);
     }
   }
   return rows;

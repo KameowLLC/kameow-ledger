@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
   new last column, `corrected_from`.
 - 紀錄 says in words what became of each webhook event; one that a closed month
   kept out no longer reads as written.
+- An account whose 交易 are not all read yet says so on 總覽 and 對帳, and keeps
+  every month from closing, even when what was read adds up to the balance.
 
 ### Fixed
 
@@ -38,3 +40,10 @@ All notable changes to this project are documented here. The format follows
 - A 交易 corrected with a 調整 keeps its new 分類 when the bank changes its amount
   after its month is reopened. It was split between the two, and could not be
   adjusted again.
+- No false 餘額不一致 警示 when a sync read the bank's balance but could not read
+  the 交易 behind it.
+- One account that cannot be read no longer stops the ones after it. 立刻同步 goes
+  on with the others, counts what they brought, and says when something is left
+  instead of 全部完成.
+- Stripe and Treasury: what arrives while a long import is under way is read when
+  it ends, and a first import that failed halfway goes on to the oldest 交易.

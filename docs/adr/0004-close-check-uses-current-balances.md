@@ -23,6 +23,10 @@ The close check compares the **current** 帳上餘額 of each account with the b
 read `daily_balances`.
 
 - An account the bank has not reported a balance for blocks the close (「還沒有銀行餘額」).
+- So does one whose 交易 have not all been read up to that balance, because its import is under way or its listing
+  failed (「交易還沒讀完」, added 2026-12-24). The part that was read can add up to the balance while older 交易 are still
+  missing: a Stripe account that pays everything out has a balance of 0 after every payout. The daily 餘額核對 leaves such
+  an account out for the same reason, and raises no 警示 for it.
 - An account whose 帳上餘額 differs from the bank's balance blocks the close, and the reason names both amounts and when
   the bank reported its balance.
 - A 交易 recorded after the last sync therefore blocks the close until the next sync brings a bank balance that

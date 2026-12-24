@@ -3,13 +3,14 @@ import { buildArchiveMail } from "../src/archive-email";
 import { acceptsManualTxns, accountTypeLabel, accountTypeName, getAccount, listAccounts } from "../src/ledger/accounts";
 import { bookBalances } from "../src/ledger/reconcile";
 import { createManualTxn, upsertSourceTxn } from "../src/ledger/write";
-import { categorise, db, freshDb, lock, src } from "./helpers";
+import { bankReports, categorise, db, freshDb, lock, src } from "./helpers";
 
 beforeEach(freshDb);
 
 describe("帳戶", () => {
   it("帳上餘額 = 期初 + 已入帳交易；可以只算到某一天；停用的排在後面", async () => {
-    await db().prepare("UPDATE money_accounts SET opening_balance_cents = 100000, source_balance_cents = 95100, source_balance_at = '2026-03-11T00:00:00Z' WHERE id = 'chk'").run();
+    await db().prepare("UPDATE money_accounts SET opening_balance_cents = 100000 WHERE id = 'chk'").run();
+    await bankReports("chk", 95100, "2026-03-11T00:00:00Z");
     await db().prepare("UPDATE money_accounts SET active = 0 WHERE id = 'sav'").run();
     await upsertSourceTxn(db(), src({ date: "2026-02-10", amount_cents: -4000 }));
     await upsertSourceTxn(db(), src({ date: "2026-03-10", amount_cents: -900 }));
@@ -33,7 +34,7 @@ describe("帳戶", () => {
     expect((await getAccount(db(), "chk"))?.book_cents).toBe(95100);
     expect(await getAccount(db(), "nope")).toBeNull();
     // 對帳用的餘額是同一個算法，並帶著銀行餘額的時間
-    expect(await bookBalances(db())).toMatchObject([{ account_id: "chk", book_cents: 95100, matched: true, source_balance_at: "2026-03-11T00:00:00Z" }]);
+    expect(await bookBalances(db())).toMatchObject([{ account_id: "chk", book_cents: 95100, result: "matched", source_balance_at: "2026-03-11T00:00:00Z" }]);
   });
 
   it("封存信的月底餘額只算到月底，不列停用的帳戶", async () => {

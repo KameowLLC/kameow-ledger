@@ -5,7 +5,7 @@ import { checkClose } from "../src/ledger/periods";
 import { bookBalances } from "../src/ledger/reconcile";
 import { syncStripe } from "../src/sync/stripe";
 import { httpStripe, memoryStripes, stripeAccounts, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
-import { count, db, fakeAi, freshDb, html, one, urlOf } from "./helpers";
+import { bankReports, count, db, fakeAi, freshDb, html, one, urlOf } from "./helpers";
 import { memoryMercury } from "../src/sync/mercury-source";
 
 beforeEach(freshDb);
@@ -63,11 +63,11 @@ describe("Stripe accounts", () => {
   });
 
   it("a Stripe balance the book does not have blocks 關帳, as a Mercury account's does", async () => {
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = 0, source_balance_at = '2026-04-01T00:00:00Z' WHERE source = 'mercury'").run();
+    for (const id of ["chk", "sav"]) await bankReports(id, 0);
     await syncStripe(db(), TWO, stripes);
     const balances = await bookBalances(db());
-    expect(balances.find((b) => b.account_id === "stripe_acct_test1")).toMatchObject({ book_cents: 0, source_cents: 1912, matched: false });
-    expect(balances.find((b) => b.account_id === "stripe_acct_test2")).toMatchObject({ book_cents: 0, source_cents: 0, matched: true });
+    expect(balances.find((b) => b.account_id === "stripe_acct_test1")).toMatchObject({ book_cents: 0, source_cents: 1912, result: "mismatched" });
+    expect(balances.find((b) => b.account_id === "stripe_acct_test2")).toMatchObject({ book_cents: 0, source_cents: 0, result: "matched" });
     const check = await checkClose(db(), "2026-03", "2026-04-02");
     expect(check.ok).toBe(false);
     expect(check.accounts.join("\n")).toContain("Example Sponsor");

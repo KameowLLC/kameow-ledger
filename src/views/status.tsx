@@ -1,7 +1,9 @@
-// Pieces of the ledger's state that more than one page shows: the progress of a background sync (總覽, 對帳), the link
-// from a 警示 to where it is dealt with (總覽, 對帳), and how soon a 提醒事項 is due (總覽, 提醒事項).
+// Pieces of the ledger's state that more than one page shows: the progress of a background sync, the link from a 警示 to
+// where it is dealt with and what 餘額核對 says of an account (總覽, 對帳), and how soon a 提醒事項 is due (總覽, 提醒事項).
 import { alertTarget, type Alert } from "../alerts";
 import type { DueStatus } from "../deadlines";
+import type { BalanceRow } from "../ledger/reconcile";
+import { fmtMoney } from "../lib/util";
 import type { ProgressLine, SyncProgress } from "../sync-workflow";
 
 const Progress = ({ label, done, total, text }: { label: string; done: number; total: number; text: string }) => (
@@ -47,6 +49,13 @@ export const AlertLink = ({ a, here }: { a: Alert; here?: string }) => {
   const t = alertTarget(a);
   return t && t.href !== here ? <a href={t.href}>{t.label}</a> : null;
 };
+
+/** What 餘額核對 says of an account now. */
+export const BalanceChip = ({ b }: { b: BalanceRow }) =>
+  b.result === "matched" ? <span class="chip ok">一致</span>
+  : b.result === "mismatched" ? <span class="chip err" title={`銀行 ${fmtMoney(b.source_cents!)}`}>不一致（最後一致：{b.last_matched ?? "無"}）</span>
+  : b.result === "unread" ? <span class="chip warn" title="交易還在匯入，或上次同步沒讀完；讀完才能核對餘額">交易還沒讀完</span>
+  : <span class="chip">還沒有銀行餘額</span>;
 
 /** How many days are left. Its colour follows the same rule as the 警示 on 總覽 (dueStatus in src/deadlines.ts). */
 export const DueChip = ({ due }: { due: DueStatus }) => <span class={`chip ${due.tone}`}>{due.text}</span>;

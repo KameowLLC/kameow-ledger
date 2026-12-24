@@ -395,7 +395,9 @@ describe("頁面", () => {
       await inst.waitForStatus("complete");
       const done = await (await get(`/sync/${id}`)).text();
       expect(done).toContain("Mercury 同步失敗：沒有設定 MERCURY_API_TOKEN");
-      expect(done).toContain("全部完成");
+      // The failure above it is not called 全部完成
+      expect(done).toContain("還有沒完成的部分，下次同步會再試。");
+      expect(done).not.toContain("全部完成");
       expect(done).not.toContain("hx-get"); // 跑完就不再輪詢
       expect(await count("sync_requests")).toBe(1);
       expect(await count("audit_log WHERE action = 'sync'")).toBe(1);

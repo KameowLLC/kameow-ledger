@@ -120,7 +120,7 @@ export interface SyncProgress {
   ai: ProgressLine | null;
   /** 整個背景同步失敗的原因 */
   failed: string | null;
-  /** 做完時的一句話，例如「配對轉帳 2 對。全部完成（3 輪）。」 */
+  /** What is said when it ends: 「配對轉帳 2 對。全部完成（3 輪）。」, or that some of it is left for the next sync */
   finished: string | null;
 }
 
@@ -130,6 +130,8 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
   const started = r.round > 0;
   const accountsDone = r.accounts - r.pending_accounts;
   const aiTotal = r.classified + r.ai_remaining;
+  // The lines above the sentence say what: a source or the AI that failed, an account not read to the end
+  const leftOver = !!r.sync_error || !!r.ai_error || r.pending_accounts > 0;
   return {
     id: r.id,
     running: r.status === "running",
@@ -144,6 +146,6 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
       text: aiTotal ? `${r.classified} / ${aiTotal} 筆${r.ai_remaining ? "" : "，完成"}` : "沒有要分類的交易",
     },
     failed: r.status === "failed" ? r.error ?? "" : null,
-    finished: r.status === "done" ? `${r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : ""}${r.error ? `${r.error}。` : `全部完成（${r.round} 輪）。`}` : null,
+    finished: r.status === "done" ? `${r.paired > 0 ? `配對轉帳 ${r.paired} 對。` : ""}${r.error ? `${r.error}。` : leftOver ? `跑了 ${r.round} 輪，還有沒完成的部分，下次同步會再試。` : `全部完成（${r.round} 輪）。`}` : null,
   };
 }

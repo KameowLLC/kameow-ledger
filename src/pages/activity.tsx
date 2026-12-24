@@ -101,7 +101,12 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
               <tr>
                 {when}
                 <td><span class="chip">排程與同步</span></td>
-                <td>{jobLabel(r.a)}<div class="small muted">{r.c ? <span style="color:var(--err)">{short(r.c, 200)}</span> : statsSummary(r.d)}</div></td>
+                <td>
+                  {jobLabel(r.a)}
+                  {/* A run that failed in part has both: what went wrong, and what it did */}
+                  {r.c && <div class="small" style="color:var(--err)">{short(r.c, 200)}</div>}
+                  <div class="small muted">{statsSummary(r.d)}</div>
+                </td>
                 <td>{r.b === "ok" ? <Chip kind="ok">成功</Chip> : r.b === "failed" ? <Chip kind="err">失敗</Chip> : <Chip kind="warn">執行中</Chip>}{secs != null && <div class="small muted">{secs} 秒</div>}</td>
               </tr>
             );

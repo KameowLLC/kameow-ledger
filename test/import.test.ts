@@ -1,0 +1,232 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { runSync } from "../src/jobs";
+import { PartialFailure, runJob } from "../src/job-runs";
+import { closeBoard } from "../src/ledger/periods";
+import { bookBalances } from "../src/ledger/reconcile";
+import { runSyncRound, syncProgress, type SyncRequest } from "../src/sync-workflow";
+import { syncMercury } from "../src/sync/mercury";
+import { memoryMercury, type MercuryRecords, type MercurySource, type MercuryTxn, type TreasuryTxn } from "../src/sync/mercury-source";
+import { MAX_WRITES_PER_RUN, syncRound } from "../src/sync/round";
+import { syncStripe } from "../src/sync/stripe";
+import { memoryStripes, type StripeBalanceTxnRecord, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
+import { count, db, fakeAi, freshDb, html, one, syncRequest } from "./helpers";
+
+// Importing the sources' 交易 (src/sync/import.ts), through each source's sync: an import cut short, an account that
+// cannot be read, the writes one round may make, and which accounts 餘額核對 can compare.
+beforeEach(async () => {
+  await freshDb();
+  await db().prepare("DELETE FROM money_accounts WHERE source = 'mercury'").run();
+});
+
+const noAi = fakeAi({ classifier: async () => ({ model: "m", results: [] }) });
+const balances = async () => Object.fromEntries((await bookBalances(db())).map((b) => [b.account_id, b.result]));
+const mismatches = () => count("alerts WHERE kind = 'balance_mismatch' AND resolved_at IS NULL");
+const account = (id: string) => one<{ position: string | null; read: string | null }>("SELECT sync_position AS position, last_synced_at AS read FROM money_accounts WHERE id = ?", id);
+
+// ---- Mercury: made-up accounts, one $1.00 交易 each unless said otherwise ----
+const acct = (id: string, balance: number) => ({ id, name: `Example ${id}`, status: "active", type: "mercury", kind: "checking", createdAt: "2025-06-01T12:00:00Z", currentBalance: balance, availableBalance: balance });
+const mtx = (id: string, over: Partial<MercuryTxn> = {}): MercuryTxn => ({ id, accountId: "A1", amount: -1, status: "sent", kind: "debitCardTransaction", createdAt: "2026-03-10T18:00:00Z", postedAt: "2026-03-11T18:00:00Z", counterpartyName: "Example Hosting", bankDescription: "EXAMPLE HOSTING", ...over });
+const many = (prefix: string, n: number, accountId = "A1") => Array.from({ length: n }, (_, i) => mtx(`${prefix}${String(i).padStart(3, "0")}`, { accountId }));
+/** The same Mercury, with one account's listing failing */
+const failing = (m: MercurySource, id: string): MercurySource => ({ ...m, page: async (a, at) => { if (a.id === id) throw new Error("Mercury API 回應 500"); return m.page(a, at); } });
+
+// ---- Stripe: made-up accounts with test-mode keys, one −$0.10 fee each ----
+const T = (iso: string) => Date.parse(iso) / 1000;
+const bt = (id: string): StripeBalanceTxnRecord => ({
+  id, object: "balance_transaction", amount: -10, fee: 0, net: -10, currency: "usd", created: T("2026-03-10T18:00:00Z"), available_on: T("2026-03-12T00:00:00Z"),
+  reporting_category: "fee", type: "stripe_fee", source: null, status: "available", description: "fee",
+});
+/** n balance transactions, newest first */
+const fees = (n: number, prefix = "txn_test_") => Array.from({ length: n }, (_, i) => bt(`${prefix}${String(n - i).padStart(3, "0")}`));
+const stripeAccount = (id: string, balanceTransactions: StripeBalanceTxnRecord[]): StripeRecords => ({
+  account: { id, created: T("2025-03-01T18:00:00Z") },
+  balance: { available: [{ amount: balanceTransactions.reduce((n, b) => n + b.net, 0), currency: "usd" }], pending: [] },
+  balanceTransactions,
+});
+const CONFIG = JSON.stringify([{ name: "Example A", key: "rk_test_a" }]);
+const TWO = JSON.stringify([{ name: "Example A", key: "rk_test_a" }, { name: "Example B", key: "rk_test_refused" }]);
+
+describe("餘額核對 compares an account once its 交易 are read up to the balance the source reported", () => {
+  it("a listing that fails halfway through an import raises no false 警示, and the import goes on when it answers again", async () => {
+    const m = memoryMercury({ accounts: [acct("A1", -250)], txns: many("h", 250) });
+    await runSync(env, { mercury: m, ai: noAi });
+    expect(await balances()).toEqual({ mercury_A1: "unread" });
+    const r = await runSync(env, { mercury: failing(m, "A1"), ai: noAi });
+    expect(r.round).toMatchObject({ accounts: 1, pending_accounts: 1, more: true, error: "Mercury 同步失敗：讀 Example A1 的交易時，Mercury API 回應 500" });
+    expect(await mismatches()).toBe(0);
+    expect(await count("daily_balances")).toBe(0);
+    await runSync(env, { mercury: m, ai: noAi });
+    const last = await runSync(env, { mercury: m, ai: noAi });
+    expect(last.round).toMatchObject({ more: false, pending_accounts: 0, error: null });
+    expect(await count("transactions")).toBe(250);
+    expect(await balances()).toEqual({ mercury_A1: "matched" });
+  });
+
+  it("a daily listing that fails, after the new balance was read, raises none either; a real difference still does", async () => {
+    const records: MercuryRecords = { accounts: [acct("A1", -2)], txns: many("d", 2) };
+    await runSync(env, { mercury: memoryMercury(records), ai: noAi });
+    expect(await balances()).toEqual({ mercury_A1: "matched" });
+    const later = memoryMercury({ accounts: [acct("A1", -3)], txns: many("d", 3) });
+    await runSync(env, { mercury: failing(later, "A1"), ai: noAi });
+    expect(await balances()).toEqual({ mercury_A1: "unread" });
+    expect(await mismatches()).toBe(0);
+    // Read to the end, and the bank still says something else
+    await runSync(env, { mercury: memoryMercury({ accounts: [acct("A1", -5)], txns: many("d", 3) }), ai: noAi });
+    expect(await balances()).toEqual({ mercury_A1: "mismatched" });
+    expect(await mismatches()).toBe(1);
+  });
+
+  it("an account still importing keeps the others from nothing: they are compared", async () => {
+    const m = memoryMercury({ accounts: [acct("A1", -1), acct("A2", -150)], txns: [mtx("one"), ...many("y", 150, "A2")] });
+    await runSync(env, { mercury: m, ai: noAi });
+    expect(await balances()).toEqual({ mercury_A1: "matched", mercury_A2: "unread" });
+    expect(await count("daily_balances WHERE account_id = 'mercury_A1'")).toBe(1);
+    expect(await count("daily_balances WHERE account_id = 'mercury_A2'")).toBe(0);
+  });
+
+  it("no month closes on an account not read to the end, even when what was read adds up to its balance; 對帳 and 關帳 say why", async () => {
+    // Everything was paid out: the newest page alone comes to the balance, 0, and older months are still missing
+    const pair = (n: number) => [{ ...bt(`txn_test_p${n}b`), amount: 10, net: 10 }, bt(`txn_test_p${n}a`)];
+    const s = memoryStripes({ rk_test_a: stripeAccount("acct_test1", [...pair(3), ...pair(2), ...pair(1)]) });
+    await syncStripe(db(), CONFIG, s, { today: "2026-04-02", budget: 2, pageSize: 2 });
+    expect(await one("SELECT SUM(amount_cents) AS book FROM transactions")).toEqual({ book: 0 });
+    expect(await balances()).toEqual({ stripe_acct_test1: "unread" });
+    const board = await closeBoard(db(), "2026-04-02");
+    expect(board.closable).toEqual([]);
+    expect(board.accounts).toEqual(["Example A 的交易還沒讀完，餘額還不能核對"]);
+    expect(await html("/reconciliation")).toContain("交易還沒讀完");
+  });
+});
+
+describe("one account that cannot be read does not stop the others, and what was done is counted", () => {
+  it("a failing Mercury account: the one after it is imported, and the round counts it", async () => {
+    const m = memoryMercury({ accounts: [acct("A1", 0), acct("A2", -1)], txns: [mtx("b1", { accountId: "A2" })] });
+    const r = await runSync(env, { mercury: failing(m, "A1"), ai: noAi });
+    expect(await count("transactions WHERE external_id = 'b1'")).toBe(1);
+    expect(r.sync).toMatchObject({ ok: false, error: "讀 Example A1 的交易時，Mercury API 回應 500", stats: { accounts: 2, inserted: 1, pending_accounts: 1 } });
+    expect(r.round).toMatchObject({ inserted: 1, accounts: 2, pending_accounts: 1 });
+    expect(await balances()).toEqual({ mercury_A1: "unread", mercury_A2: "matched" });
+  });
+
+  it("two failing accounts are both named", async () => {
+    const m = memoryMercury({ accounts: [acct("A1", 0), acct("A2", 0)] });
+    await expect(syncMercury(db(), failing(failing(m, "A1"), "A2"), "2026-03-20")).rejects.toThrow("讀 Example A1 的交易時，Mercury API 回應 500；讀 Example A2 的交易時，Mercury API 回應 500");
+  });
+
+  it("one Stripe account importing beside one whose key is refused: 立刻同步 goes on to the end, and does not say all is done", async () => {
+    const connect = memoryStripes({ rk_test_a: stripeAccount("acct_test1", fees(250)) });
+    await syncRequest("q", new Date().toISOString());
+    const E = { ...env, STRIPE_ACCOUNTS: TWO };
+    const deps = { stripe: connect, mercury: memoryMercury(), ai: noAi };
+    let rounds = 1;
+    while (await runSyncRound(E, { id: "q", attempt: "q" }, deps)) expect(rounds++).toBeLessThan(10);
+    expect(await count("transactions WHERE source = 'stripe'")).toBe(250);
+    const row = (await one<SyncRequest>("SELECT * FROM sync_requests WHERE id = 'q'"))!;
+    expect(row).toMatchObject({ inserted: 250, status: "done", pending_accounts: 0 });
+    const p = syncProgress(row, Date.now());
+    expect(p.sync).toMatchObject({ done: 1, total: 1, error: "Stripe 同步失敗：讀 Stripe 帳戶「Example B」時，Stripe API 回應 401" });
+    expect(p.finished).not.toContain("全部完成");
+    expect(await mismatches()).toBe(0);
+  });
+
+  it("a job that fails in part is a failure on 紀錄, with what it did", async () => {
+    const r = await runJob(db(), "transfer_pairing", async () => { throw new PartialFailure("第二步失敗", { paired: 2, unmatched: 0 }); });
+    expect(r).toEqual({ ok: false, error: "第二步失敗", stats: { paired: 2, unmatched: 0 } });
+    expect(await one("SELECT status, error, stats_json FROM sync_runs")).toEqual({ status: "failed", error: "第二步失敗", stats_json: '{"paired":2,"unmatched":0}' });
+    const page = await html("/activity?tab=jobs");
+    expect(page).toContain("第二步失敗");
+    expect(page).toContain("配對 2");
+  });
+
+  it("a source that failed in part leaves the next one only the writes it did not use", async () => {
+    const budgets: number[] = [];
+    const did = { accounts: 2, seen: 40, inserted: 40, updated: 0, blocked: 0, more: true, pending_accounts: 1 };
+    const r = await syncRound(db(), [
+      { job: "stripe_sync", run: async () => { throw new PartialFailure("讀 Stripe 帳戶「Example B」時，Stripe API 回應 401", did); } },
+      { job: "mercury_sync", run: async (budget) => (budgets.push(budget), { ...did, inserted: 1, more: false, pending_accounts: 0, voided_missing: 0 }) },
+    ]);
+    expect(budgets).toEqual([MAX_WRITES_PER_RUN - 40]);
+    expect(r).toMatchObject({ inserted: 41, accounts: 4, pending_accounts: 1, more: true, error: expect.stringContaining("Example B") });
+  });
+});
+
+describe("the writes of one round", () => {
+  it("a second account stops within a page when the round's writes are spent; nothing is left out or written twice", async () => {
+    const m = memoryMercury({ accounts: [acct("A1", -99), acct("A2", -150)], txns: [...many("x", 99), ...many("y", 150, "A2")] });
+    const first = await runSync(env, { mercury: m, ai: noAi });
+    expect(first.round.inserted).toBe(MAX_WRITES_PER_RUN);
+    let rounds = 1;
+    while ((await runSync(env, { mercury: m, ai: noAi })).more) expect(rounds++).toBeLessThan(5);
+    expect(await count("transactions")).toBe(249);
+    expect(await balances()).toEqual({ mercury_A1: "matched", mercury_A2: "matched" });
+  });
+
+  it("pending 交易 asked for one by one count too, and are asked for again when the writes run out", async () => {
+    const pending = many("p", 5).map((t) => ({ ...t, status: "pending" as const, postedAt: null, createdAt: "2026-02-01T18:00:00Z" }));
+    await syncMercury(db(), memoryMercury({ accounts: [acct("A1", 0)], txns: pending }), "2026-02-03");
+    const posted = memoryMercury({ accounts: [acct("A1", -5)], txns: pending.map((t) => ({ ...t, status: "sent" as const, postedAt: "2026-03-09T18:00:00Z" })) });
+    // The listing starts 7 days before the last sync, so it no longer shows them
+    await db().prepare("UPDATE money_accounts SET last_synced_at = '2026-03-10T10:00:00Z'").run();
+    expect(await syncMercury(db(), posted, "2026-03-11", 3)).toMatchObject({ updated: 3, more: true, pending_accounts: 1 });
+    expect(await syncMercury(db(), posted, "2026-03-11", 3)).toMatchObject({ updated: 2, more: false, pending_accounts: 0 });
+    expect(await count("transactions WHERE status = 'posted'")).toBe(5);
+  });
+});
+
+describe("a listing that gives the newest first (Stripe, Treasury)", () => {
+  const OPTS = { today: "2026-03-20", pageSize: 2 };
+
+  it("what arrives while an import is under way is read when it ends, so the balance agrees at once", async () => {
+    const records = stripeAccount("acct_test1", fees(5));
+    const connect = memoryStripes({ rk_test_a: records });
+    expect(await syncStripe(db(), CONFIG, connect, { ...OPTS, budget: 3 })).toMatchObject({ inserted: 3, more: true });
+    // A new one, above the page the import goes on at
+    Object.assign(records, stripeAccount("acct_test1", [bt("txn_test_new"), ...fees(5)]));
+    expect(await syncStripe(db(), CONFIG, connect, OPTS)).toMatchObject({ inserted: 3, more: false });
+    expect(await count("transactions WHERE external_id = 'txn_test_new'")).toBe(1);
+    expect(await balances()).toEqual({ stripe_acct_test1: "matched" });
+  });
+
+  it("a first import that failed halfway reads on to the oldest the next time, though the first page is in the ledger", async () => {
+    const records = stripeAccount("acct_test1", fees(6));
+    const good = memoryStripes({ rk_test_a: records });
+    let pages = 0;
+    const breaks: StripeConnect = (a) => {
+      const s = good(a);
+      return { ...s, page: async (at, limit) => { if (++pages > 1) throw new Error("Stripe API 回應 500"); return s.page(at, limit); } };
+    };
+    await expect(syncStripe(db(), CONFIG, breaks, OPTS)).rejects.toThrow("讀 Stripe 帳戶「Example A」時，Stripe API 回應 500");
+    expect(await count("transactions")).toBe(2);
+    expect(await syncStripe(db(), CONFIG, good, OPTS)).toMatchObject({ inserted: 4, more: false });
+    expect(await count("transactions")).toBe(6);
+  });
+
+  it("once read to the end, a later run stops at the first page that writes nothing, also after a run cut short", async () => {
+    const records = stripeAccount("acct_test1", fees(20));
+    const connect = memoryStripes({ rk_test_a: records });
+    await syncStripe(db(), CONFIG, connect, OPTS);
+    const pagesRead = async (budget = 100) => {
+      records.reads = [];
+      const s = await syncStripe(db(), CONFIG, memoryStripes({ rk_test_a: records }), { ...OPTS, budget });
+      return { pages: records.reads.length, inserted: s.inserted, more: s.more };
+    };
+    expect(await pagesRead()).toEqual({ pages: 1, inserted: 0, more: false });
+    Object.assign(records, stripeAccount("acct_test1", fees(26)));
+    expect(await pagesRead(3)).toMatchObject({ inserted: 3, more: true });
+    // Goes on where it stopped until a page writes nothing, then looks at the top once
+    expect(await pagesRead()).toEqual({ pages: 4, inserted: 3, more: false });
+    expect(await count("transactions")).toBe(26);
+  });
+
+  it("Treasury's too: one that arrives between two runs of its import is there at the end", async () => {
+    const ledger = (n: number): TreasuryTxn[] => Array.from({ length: n }, (_, i) => ({ id: `i${n - i}`, type: "interestPosted", accountId: "T1", description: "interest", amount: 1, balance: n - i, canonicalDay: "2026-03-01" }));
+    const treasury = (n: number) => memoryMercury({ treasury: [{ id: "T1", status: "active", createdAt: "2025-08-01T12:00:00Z", currentBalance: n, availableBalance: 0 }], treasuryTxns: ledger(n) });
+    expect(await syncMercury(db(), treasury(150), "2026-03-20", 100)).toMatchObject({ inserted: 100, more: true });
+    // Its cursor counts from the newest, so one new 交易 shifts the pages by one
+    expect(await syncMercury(db(), treasury(151), "2026-03-20", 100)).toMatchObject({ inserted: 51, more: false });
+    expect(await count("transactions")).toBe(151);
+    expect((await account("mercury_T1"))!.position).toBeNull();
+    expect(await balances()).toEqual({ mercury_T1: "matched" });
+  });
+});

@@ -30,7 +30,8 @@ the owner. Every 分類 by an AI waits here.
 **待分類** (uncategorized, 9999): a 交易 with no 分類 yet.
 
 **對帳, 餘額核對** (reconciliation): comparing an account's 帳上餘額, the sum of
-its 已入帳 交易, with the balance the bank reports.
+its 已入帳 交易, with the balance the bank reports. It waits until every 交易
+behind that balance has been read (交易還沒讀完 until then).
 
 **內部轉帳** (transfer, 8000): money moved between the company's own accounts.
 Its two sides are paired by `linked_txn_id`.

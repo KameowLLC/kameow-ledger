@@ -15,6 +15,7 @@ import { classifyDeterministic, type ClassifyContext } from "../classify/engine"
 import { awaitsFiling, awaitsFilingSql, isStripeDeposit, maybeStripeDepositSql, payoutsForDeposit } from "../classify/stripe-deposit";
 import { classifiedBy } from "../ledger/provenance";
 import { CHANGED_SQL } from "../lib/audit";
+import { importedSql } from "../ledger/accounts";
 import { ownTxnSql } from "../ledger/readings";
 import { autoClassifiableSql, correctionFor, returnToReview, txnStateSql, type Txn } from "../ledger/write";
 import { LedgerError } from "../lib/errors";
@@ -39,9 +40,9 @@ export async function stripeTxnsRecorded(db: D1Database, ctx: ClassifyContext, i
 /** Every active Stripe account has been read to its oldest balance transaction (and there is one). */
 async function stripeHistoryImported(db: D1Database): Promise<boolean> {
   const r = await db
-    .prepare("SELECT COUNT(*) AS n, SUM(last_synced_at IS NULL OR sync_position IS NOT NULL) AS pending FROM money_accounts WHERE source = 'stripe' AND active = 1")
-    .first<{ n: number; pending: number | null }>();
-  return !!r && r.n > 0 && !r.pending;
+    .prepare(`SELECT COUNT(*) AS n, SUM(${importedSql("a")}) AS imported FROM money_accounts a WHERE a.source = 'stripe' AND a.active = 1`)
+    .first<{ n: number; imported: number | null }>();
+  return !!r?.n && r.imported === r.n;
 }
 
 /**

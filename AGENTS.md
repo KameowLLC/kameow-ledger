@@ -28,8 +28,8 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
   check; the rules.
 - `src/ai/` — the calls to Claude and OpenAI. `src/ai-view.ts` decides what an
   AI sees.
-- `src/sync/` — reading Mercury and Stripe (their APIs, and in-memory versions
-  for tests).
+- `src/sync/` — importing from Mercury and Stripe: what both do alike
+  (`import.ts`), and each one's API, with an in-memory version for tests.
 - `src/command/` — the AI command: conversations, read-only tools, proposals,
   the tool loop.
 - `src/pages/` — one module per page: data, view and routes. `src/views/` —

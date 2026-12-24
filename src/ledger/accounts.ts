@@ -28,6 +28,17 @@ export interface Account {
 export const bookBalanceSql = (asOf = false) =>
   `a.opening_balance_cents + COALESCE((SELECT SUM(amount_cents) FROM transactions WHERE account_id = a.id AND status = 'posted'${asOf ? " AND txn_date <= ?" : ""}), 0)`;
 
+/**
+ * SQL: the account's whole history has been read from its source, and no import of it is under way. `a` is the alias of
+ * money_accounts. src/sync/import.ts keeps the two columns.
+ */
+export const importedSql = (a = "a") => `(${a}.last_synced_at IS NOT NULL AND ${a}.sync_position IS NULL)`;
+/**
+ * SQL: every 交易 behind the balance the source last reported has been read, so the 帳上餘額 can be compared with it. It
+ * is not while an import is under way, nor when the balance was read but the listing after it failed.
+ */
+export const readToBalanceSql = (a = "a") => `(${importedSql(a)} AND ${a}.last_synced_at >= ${a}.source_balance_at)`;
+
 const COLS = "a.id, a.name, a.kind, a.subtype, a.source, a.opening_date, a.last_synced_at, a.source_balance_cents, a.source_balance_at, a.active";
 const COUNT_SQL = "(SELECT COUNT(*) FROM transactions WHERE account_id = a.id AND status != 'void')";
 

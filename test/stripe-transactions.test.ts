@@ -55,7 +55,7 @@ describe("Stripe balance transactions", () => {
       { external_id: "txn_test_pay1", amount_cents: 2000, payee_raw: "Stripe", description: "Example Term sponsorship", category_code: "9999", review_status: "needs_review", classified_by: null, txn_date: "2026-03-10", source_date: "2026-03-10" },
       { external_id: "txn_test_pay1:fee", amount_cents: -88, payee_raw: "Stripe", description: "Stripe 手續費", category_code: "6020", review_status: "auto", classified_by: "fixed", txn_date: "2026-03-10", source_date: "2026-03-10" },
     ]);
-    expect((await bookBalances(db())).find((b) => b.account_id === ACCT)).toMatchObject({ book_cents: 1912, source_cents: 1912, matched: true });
+    expect((await bookBalances(db())).find((b) => b.account_id === ACCT)).toMatchObject({ book_cents: 1912, source_cents: 1912, result: "matched" });
   });
 
   it("fees, refunds, disputes and payouts file themselves, with no card in 待確認; a payment goes to the AI", async () => {

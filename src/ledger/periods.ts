@@ -137,7 +137,7 @@ export interface CloseCheck {
   /** The month's own: 待確認, 待分類, 這個月還沒結束, 月份格式不對 */
   month: string[];
   /**
-   * The accounts': a balance that disagrees with the bank, or no bank balance yet. They belong to the accounts, so every
+   * The accounts': a balance that disagrees with the bank, or cannot be compared yet. They belong to the accounts, so every
    * month checked on the same day has the same ones (a malformed month stops at its own problem and has none).
    */
   accounts: string[];
@@ -153,15 +153,17 @@ function monthProblems(period: string, items: { review: number; uncategorized: n
 }
 
 /**
- * The accounts' problems from their current balances: one that disagrees with the bank, or has no bank balance yet. The
- * one definition of "an account stops a 關帳" (docs/adr/0004).
+ * The accounts' problems from their current balances: one that disagrees with the bank, or cannot be compared yet (the
+ * bank reported none, or its 交易 are not all read: what was read can add up to the balance by chance, with older 交易
+ * still missing). The one definition of "an account stops a 關帳" (docs/adr/0004).
  */
 function accountProblems(balances: BalanceRow[]): string[] {
   const accounts: string[] = [];
   for (const b of balances) {
-    if (b.source_cents == null) accounts.push(`${b.name} 還沒有銀行餘額`);
-    else if (!b.matched)
-      accounts.push(`${b.name} 的帳上餘額和銀行不一致：帳上 ${fmtMoney(b.book_cents)}，銀行 ${fmtMoney(b.source_cents)}${b.source_balance_at ? `（銀行餘額時間 ${bizDate(b.source_balance_at)}）` : ""}`);
+    if (b.result === "no_balance") accounts.push(`${b.name} 還沒有銀行餘額`);
+    if (b.result === "unread") accounts.push(`${b.name} 的交易還沒讀完，餘額還不能核對`);
+    if (b.result === "mismatched")
+      accounts.push(`${b.name} 的帳上餘額和銀行不一致：帳上 ${fmtMoney(b.book_cents)}，銀行 ${fmtMoney(b.source_cents!)}${b.source_balance_at ? `（銀行餘額時間 ${bizDate(b.source_balance_at)}）` : ""}`);
   }
   return accounts;
 }

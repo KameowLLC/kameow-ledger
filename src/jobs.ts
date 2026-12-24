@@ -38,8 +38,9 @@ export interface Deps {
 
 /**
  * One round of syncing: the sources (src/sync/round.ts: Stripe when STRIPE_ACCOUNTS is set, then Mercury, sharing one
- * write budget), AI 分類, transfer pairing, 餘額核對. `round` is what the sources did together; `stripe` and `sync`
- * (Mercury) each source's own result. more = true while a history import is not finished.
+ * write budget), AI 分類, transfer pairing, 餘額核對 (of the accounts read up to their balance: reconcileBalances).
+ * `round` is what the sources did together; `stripe` and `sync` (Mercury) each source's own result. more = true while an
+ * account has 交易 left to read.
  */
 export async function runSync(env: Env, deps: Deps = {}) {
   const db = env.DB;
@@ -52,8 +53,7 @@ export async function runSync(env: Env, deps: Deps = {}) {
   const round = await syncRound(db, jobs.map((job) => ({ job, run: run[job] }) as RoundSource));
   const ai = await runJob(db, "ai_classify", () => classifyQueueWithAI(db, (deps.ai ?? aiPorts(env)).classifier, deps.aiBatches ?? 1));
   const pair = await runJob(db, "transfer_pairing", () => pairTransfers(db));
-  // 歷史匯入還沒跑完時帳上餘額一定對不上，等跑完再核對，免得誤報。
-  const balances = round.more ? null : await runJob(db, "reconcile", () => reconcileBalances(db));
+  const balances = await runJob(db, "reconcile", () => reconcileBalances(db));
   return { round, stripe: round.runs.stripe_sync ?? null, sync: round.runs.mercury_sync!, ai, pair, balances, more: round.more, ai_remaining: ai.stats?.remaining ?? 0 };
 }
 

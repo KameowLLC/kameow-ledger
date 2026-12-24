@@ -33,7 +33,7 @@ export const JOBS = {
 
 export type Job = keyof typeof JOBS;
 
-/** 每個工作成功時回報的內容（存在 sync_runs.stats_json）。 */
+/** What each job reports (kept in sync_runs.stats_json). */
 export interface JobStats {
   stripe_sync: StripeSyncStats;
   mercury_sync: SyncStats;
@@ -67,11 +67,25 @@ const STALE_RUN_MS = 15 * 60_000;
 
 export interface JobResult<J extends Job> {
   ok: boolean;
+  /** What it reported; of a run that failed, only when it failed in part (PartialFailure) */
   stats?: JobStats[J];
   error?: string;
 }
 
-/** 跑一個工作並記一筆 sync_runs。失敗不會丟出去：記成失敗並發警示，成功時解除這個工作之前的失敗警示。 */
+/**
+ * A job that failed after doing part of its work (one of a source's accounts could not be read, say). What it did is
+ * recorded and counted as that of a run that succeeded is, beside the failure.
+ */
+export class PartialFailure<S> extends Error {
+  constructor(message: string, readonly stats: S, options?: ErrorOptions) {
+    super(message, options);
+  }
+}
+
+/**
+ * Runs a job and records it in sync_runs. A failure is not thrown: it is recorded, with what a PartialFailure says was
+ * done, and raises the job's job_failed 警示, which the next run that succeeds ends.
+ */
 export async function runJob<J extends Job>(db: D1Database, job: J, fn: () => Promise<JobStats[J]>, now = Date.now()): Promise<JobResult<J>> {
   const id = ulid();
   await db
@@ -86,11 +100,12 @@ export async function runJob<J extends Job>(db: D1Database, job: J, fn: () => Pr
     return { ok: true, stats };
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    await db.prepare("UPDATE sync_runs SET finished_at = ?, status = 'failed', error = ? WHERE id = ?").bind(nowIso(), error.slice(0, 1000), id).run();
+    const did = e instanceof PartialFailure ? { stats: e.stats as JobStats[J] } : {};
+    await db.prepare("UPDATE sync_runs SET finished_at = ?, status = 'failed', error = ?, stats_json = ? WHERE id = ?").bind(nowIso(), error.slice(0, 1000), did.stats ? JSON.stringify(did.stats) : null, id).run();
     // The message is in the run and the 警示; the log gets no more than what kind of error it was and where (`forLog`)
     console.error(`job ${job} failed: ${forLog(e)}`);
     await conditionHolds(db, "job_failed", job, `${JOBS[job].label}執行失敗：${error.slice(0, 300)}`, JOBS[job].onFail);
-    return { ok: false, error };
+    return { ok: false, error, ...did };
   }
 }
 

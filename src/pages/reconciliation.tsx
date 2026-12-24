@@ -3,10 +3,10 @@
 import type { FC } from "hono/jsx";
 import { RECON_ALERTS, openAlerts, type Alert } from "../alerts";
 import { accountTypeName } from "../ledger/accounts";
-import { bookBalances, type BalanceRow } from "../ledger/reconcile";
+import { bookBalances, compared, type BalanceRow } from "../ledger/reconcile";
 import { bizDate, fmtMoney } from "../lib/util";
 import { activeSync, type SyncProgress } from "../sync-workflow";
-import { AlertLink, SyncStatus } from "../views/status";
+import { AlertLink, BalanceChip, SyncStatus } from "../views/status";
 import { Money, PageHead, Tiles } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
@@ -23,9 +23,10 @@ export async function loadReconciliation(db: D1Database, now: number): Promise<R
 }
 
 export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, sync }) => {
-  const matched = balances.filter((b) => b.matched).length;
-  // 帳上 minus 銀行, over the accounts the bank has reported a balance for
-  const diff = balances.reduce((n, b) => (b.source_cents == null ? n : n + b.book_cents - b.source_cents), 0);
+  const matched = balances.filter((b) => b.result === "matched").length;
+  /** 帳上 minus 銀行; null while the two cannot be compared */
+  const difference = (b: BalanceRow) => (compared(b) ? b.book_cents - b.source_cents! : null);
+  const diff = balances.reduce((n, b) => n + (difference(b) ?? 0), 0);
   return (
     <>
       <PageHead title="對帳" sub="每天同步後，系統把每個銀行帳戶的帳上餘額（期初餘額加上所有已入帳交易）和銀行回報的餘額比對。內部轉帳超過 7 天沒配到另一邊也會列在下面。">
@@ -47,8 +48,8 @@ export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, s
                 <td><a href={`/transactions?account=${b.account_id}`}>{b.name}</a><div class="small muted">{accountTypeName({ kind: "bank", subtype: b.subtype })}</div></td>
                 <td class="num">{fmtMoney(b.book_cents)}</td>
                 <td class="num">{b.source_cents == null ? "—" : fmtMoney(b.source_cents)}</td>
-                <td class="num">{b.source_cents == null ? "—" : <Money cents={b.book_cents - b.source_cents} signed />}</td>
-                <td>{b.source_cents == null ? <span class="chip">還沒有銀行餘額</span> : b.matched ? <span class="chip ok">一致</span> : <span class="chip err">不一致（最後一致：{b.last_matched ?? "無"}）</span>}</td>
+                <td class="num">{difference(b) == null ? "—" : <Money cents={difference(b)!} signed />}</td>
+                <td><BalanceChip b={b} /></td>
                 <td class="small muted">{b.source_balance_at ? bizDate(b.source_balance_at) : "—"}</td>
               </tr>
             ))}

@@ -4,7 +4,7 @@ import { pairTransfers, reconcileBalances } from "../src/ledger/reconcile";
 import { getTxn, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
 import { buildOwner5472, buildReport } from "../src/reports/report";
 import { createManualTxn } from "../src/ledger/write";
-import { count, db, freshDb, lock, src } from "./helpers";
+import { bankReports, count, db, freshDb, lock, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -71,37 +71,38 @@ describe("轉帳配對", () => {
 
 describe("餘額核對", () => {
   it("帳上餘額 = 期初 + 已入帳交易；pending 和 void 不算", async () => {
-    await db().prepare("UPDATE money_accounts SET opening_balance_cents = 1000, source_balance_cents = 6000 WHERE id = 'chk'").run();
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = 0 WHERE id = 'sav'").run();
+    await db().prepare("UPDATE money_accounts SET opening_balance_cents = 1000 WHERE id = 'chk'").run();
+    await bankReports("chk", 6000);
+    await bankReports("sav", 0);
     await upsertSourceTxn(db(), src({ amount_cents: 10000 }));
     await upsertSourceTxn(db(), src({ amount_cents: -5000 }));
     await upsertSourceTxn(db(), src({ amount_cents: -777, status: "pending" }));
     await upsertSourceTxn(db(), src({ amount_cents: -888, status: "void" }));
     const rows = await reconcileBalances(db(), "2026-03-15");
-    expect(rows.find((r) => r.account_id === "chk")).toMatchObject({ book_cents: 6000, source_cents: 6000, matched: true });
+    expect(rows.find((r) => r.account_id === "chk")).toMatchObject({ book_cents: 6000, source_cents: 6000, result: "matched" });
     expect(await count("daily_balances WHERE date = '2026-03-15'")).toBe(2);
     expect(await count("alerts")).toBe(0);
   });
 
   it("不一致時記 error，並指出最後一次一致的日期；恢復一致後警示自動解除", async () => {
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = 0").run();
+    for (const id of ["chk", "sav"]) await bankReports(id, 0);
     await reconcileBalances(db(), "2026-03-14");
     await upsertSourceTxn(db(), src({ amount_cents: -5000 }));
     await reconcileBalances(db(), "2026-03-15");
     const alert = await db().prepare("SELECT severity, message FROM alerts WHERE kind = 'balance_mismatch' AND resolved_at IS NULL").first<{ severity: string; message: string }>();
     expect(alert!.severity).toBe("error");
     expect(alert!.message).toContain("2026-03-14");
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = -5000 WHERE id = 'chk'").run();
+    await bankReports("chk", -5000);
     await reconcileBalances(db(), "2026-03-16");
     expect(await count("alerts WHERE kind = 'balance_mismatch' AND resolved_at IS NULL")).toBe(0);
   });
 
   it("還沒解決的警示不重複記，但差額變了會更新成最新的數字", async () => {
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = 2703 WHERE id = 'chk'").run();
+    await bankReports("chk", 2703);
     await reconcileBalances(db(), "2026-03-14");
     const first = await db().prepare("SELECT id, created_at, message FROM alerts WHERE kind = 'balance_mismatch' AND ref = 'chk' AND resolved_at IS NULL").first<{ id: string; created_at: string; message: string }>();
     expect(first!.message).toContain("差 -$27.03");
-    await db().prepare("UPDATE money_accounts SET source_balance_cents = 901 WHERE id = 'chk'").run();
+    await bankReports("chk", 901);
     await reconcileBalances(db(), "2026-03-15");
     const { results } = await db().prepare("SELECT id, created_at, message FROM alerts WHERE kind = 'balance_mismatch' AND ref = 'chk' AND resolved_at IS NULL").all<{ id: string; created_at: string; message: string }>();
     expect(results).toHaveLength(1);

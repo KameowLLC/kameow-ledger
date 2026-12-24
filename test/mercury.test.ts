@@ -260,7 +260,7 @@ describe("Mercury 同步", () => {
     const r = await runSync(E, { mercury: m, ai: fakeAi({ classifier: async (items) => ({ model: "m", results: items.map((i) => ({ id: i.id, category_code: i.direction === "in" ? "4000" : "6200", confidence: 0.9, reason: "r" })) }) }) });
     expect(r.more).toBe(false);
     expect(r.ai.stats).toMatchObject({ classified: 2 });
-    expect(r.balances!.stats![0]).toMatchObject({ book_cents: 95100, source_cents: 95100, matched: true });
+    expect(r.balances.stats![0]).toMatchObject({ book_cents: 95100, source_cents: 95100, result: "matched" });
     expect(await count("alerts WHERE resolved_at IS NULL")).toBe(0);
   });
 
@@ -336,8 +336,8 @@ describe("信用卡和 Treasury", () => {
     expect(await one("SELECT kind, subtype, name, opening_date FROM money_accounts WHERE id = 'mercury_C1'")).toEqual({ kind: "bank", subtype: "credit", name: "Mercury 信用卡", opening_date: "2025-07-01" });
     expect(await count("transactions WHERE account_id = 'mercury_C1'")).toBe(3);
     expect(await count("transactions WHERE category_code = '8000' AND linked_txn_id IS NOT NULL")).toBe(2);
-    const bal = r.balances!.stats!.find((b) => b.account_id === "mercury_C1")!;
-    expect(bal).toMatchObject({ book_cents: 19950, source_cents: 19950, matched: true });
+    const bal = r.balances.stats!.find((b) => b.account_id === "mercury_C1")!;
+    expect(bal).toMatchObject({ book_cents: 19950, source_cents: 19950, result: "matched" });
   });
 
   it("a Mercury listing that fails names the account by its name, never by Mercury's id, in the 警示", async () => {
@@ -362,7 +362,7 @@ describe("信用卡和 Treasury", () => {
     // The listing no longer shows it, so it is asked for by id, and Mercury fails
     await runSync(E, { mercury: mercuryApi({ ...api, [`/account/${BANK}/transactions`]: { transactions: [] }, "/transaction/txn-6a1b3f90": 500 }), ai: noAi() });
     const message = await syncFailure();
-    expect(message).toBe("Mercury 同步執行失敗：讀 Example Checking 處理中的一筆交易（Example Hosting，-$12.50，2026-03-10）時，Mercury API 回應 500");
+    expect(message).toBe("Mercury 同步執行失敗：讀 Example Checking 的交易時，處理中的一筆（Example Hosting，-$12.50，2026-03-10）讀不到：Mercury API 回應 500");
     expect(message).not.toContain("txn-6a1b3f90");
   });
 
@@ -430,7 +430,7 @@ describe("信用卡和 Treasury", () => {
     expect(await one("SELECT classified_by, ai_attempts FROM transactions WHERE external_id = 'treasury:x1'")).toEqual({ classified_by: null, ai_attempts: 1 });
     expect(await count("transactions WHERE classified_by IS NULL AND account_id = 'mercury_T1'")).toBe(1);
     expect(await count("transactions WHERE category_code = '8000' AND linked_txn_id IS NOT NULL")).toBe(2);
-    expect(r.balances!.stats!.find((b) => b.account_id === "mercury_T1")).toMatchObject({ book_cents: 100581, matched: true });
+    expect(r.balances.stats!.find((b) => b.account_id === "mercury_T1")).toMatchObject({ book_cents: 100581, result: "matched" });
     expect(await count("alerts WHERE kind = 'treasury_amount_check'")).toBe(0);
   });
 

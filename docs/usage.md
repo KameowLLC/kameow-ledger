@@ -73,9 +73,9 @@ makes no rules. Cards that changed since the page was opened are skipped.
 
 ## Closing a month
 
-關帳 lists what an open month still needs: nothing left in 待確認 or 待分類, and
-every account's balance equal to the one the bank last reported. A month that
-cannot be closed has its button disabled.
+關帳 lists what an open month still needs: nothing left in 待確認 or 待分類, every
+account's 交易 read to the end, and its balance equal to the one the bank last
+reported. A month that cannot be closed has its button disabled.
 
 Closing stores the month's 交易 and profit and loss as CSV in R2, under
 `archives/YYYY-MM/`. December also stores the whole year and the owner

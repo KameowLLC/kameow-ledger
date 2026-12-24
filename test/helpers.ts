@@ -59,9 +59,9 @@ export async function categorise(id: string, code: string, ai?: { review: "auto"
  * check (most callers lock a month that still has 待確認 交易 on purpose). Closing itself is tested through lockPeriod.
  */
 export const lock = (period: string) => env.DB.prepare("INSERT INTO period_locks (period, locked_at) VALUES (?, ?)").bind(period, nowIso()).run();
-/** The bank reports this balance for an account, as the sync writes it. */
-export const bankReports = (accountId: string, cents: number) =>
-  env.DB.prepare("UPDATE money_accounts SET source_balance_cents = ?, source_balance_at = ? WHERE id = ?").bind(cents, nowIso(), accountId).run();
+/** The bank reports this balance for an account, and the sync read every 交易 behind it, as the sync writes it. */
+export const bankReports = (accountId: string, cents: number, at = nowIso()) =>
+  env.DB.prepare("UPDATE money_accounts SET source_balance_cents = ?1, source_balance_at = ?2, last_synced_at = ?2, sync_position = NULL WHERE id = ?3").bind(cents, at, accountId).run();
 export const one = <T = Record<string, unknown>>(sql: string, ...binds: unknown[]) => env.DB.prepare(sql).bind(...binds).first<T>();
 export const count = async (sql: string, ...binds: unknown[]) => (await one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, ...binds))!.n;
 

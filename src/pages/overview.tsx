@@ -14,7 +14,7 @@ import { presetRange, reportLink } from "../reports/period";
 import { buildReport, type Report } from "../reports/report";
 import { loadStatus, syncSummary, type LedgerStatus } from "../status";
 import { activeSync, getSyncRequest, startSync, syncProgress, type SyncProgress } from "../sync-workflow";
-import { AlertLink, DueChip, SyncStatus } from "../views/status";
+import { AlertLink, BalanceChip, DueChip, SyncStatus } from "../views/status";
 import { Money, OpenDialog, PageHead, Tiles } from "../views/ui";
 import { recentWebhookActivity } from "../webhook-delivery";
 import { page, pageRoutes } from "./page";
@@ -101,7 +101,7 @@ export const OverviewView: FC<Overview> = (o) => {
     <div class="acct">
       <span class="nm">
         {b.name}
-        {b.source_cents == null ? <span class="chip">還沒有銀行餘額</span> : !b.matched && <span class="chip err" title={`銀行 ${fmtMoney(b.source_cents)}`}>不一致（最後一致：{b.last_matched ?? "無"}）</span>}
+        {b.result !== "matched" && <BalanceChip b={b} />}
       </span>
       <span class="num">{fmtMoney(b.book_cents)}</span>
     </div>
