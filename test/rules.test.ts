@@ -47,7 +47,7 @@ describe("規則", () => {
     });
     expect(() => ruleFromForm({ payee_value: "x", payee_type: "regex", category_code: "6200" })).toThrow("包含或等於");
     expect(() => ruleFromForm({ payee_value: "x", amount_min: "abc", category_code: "6200" })).toThrow("金額");
-    expect(() => ruleFromForm({ payee_value: "x", category_code: "6200", priority: "0" })).toThrow("規則格式不對");
+    expect(() => ruleFromForm({ payee_value: "x", category_code: "6200", priority: "0" })).toThrow("優先順序要是 1 到 999 的整數");
   });
 
   it("停用不改已分好的交易；重新啟用時套用到待確認的交易", async () => {

@@ -2,7 +2,7 @@
 // the AI classifies by), its normal side, its IRS 對應 and how many 交易 use it; editing one in place, and adding one in a dialog.
 import type { FC } from "hono/jsx";
 import {
-  COA_LIMITS, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, newCategoryFromForm, normalSide,
+  COA_FIELDS as F, NEW_KINDS, NEW_SORT_ORDER, categoryFromForm, createCategory, deactivationBlocker, editOf, getCategories, newCategoryFromForm, normalSide,
   postedCountByCategory, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
 import { Dialog, Field, OpenDialog, PageHead, Tabs } from "../views/ui";
@@ -52,17 +52,17 @@ export const NewCoaFields: FC<{ id: string; type?: NewKind; code?: string }> = (
 export const CoaFields: FC<{ id: string; e?: CategoryEdit; active?: { locked: boolean }; narrow?: boolean }> = ({ id, e, active, narrow }) => {
   const more = (
     <>
-      <Field label="IRS 對應（選填）" id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} maxlength={COA_LIMITS.irs_ref} /></Field>
-      <Field label="排序（小的在前）" id={`${id}-sort_order`}>
-        <input id={`${id}-sort_order`} type="number" name="sort_order" value={String(e?.sort_order ?? NEW_SORT_ORDER)} min="0" max={String(COA_LIMITS.sort_order)} />
+      <Field label={`${F.irs_ref.label}（選填）`} id={`${id}-irs_ref`}><input id={`${id}-irs_ref`} type="text" name="irs_ref" value={e?.irs_ref ?? ""} {...F.irs_ref.input} /></Field>
+      <Field label={`${F.sort_order.label}（小的在前）`} id={`${id}-sort_order`}>
+        <input id={`${id}-sort_order`} name="sort_order" value={String(e?.sort_order ?? NEW_SORT_ORDER)} {...F.sort_order.input} />
       </Field>
     </>
   );
   return (
     <>
-      <Field label="名稱" id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} required maxlength={COA_LIMITS.name} /></Field>
-      <Field label="說明（AI 會照這個分類）" id={`${id}-description`}>
-        <textarea id={`${id}-description`} name="description" rows={3} required maxlength={COA_LIMITS.description}>{e?.description}</textarea>
+      <Field label={F.name.label} id={`${id}-name`}><input id={`${id}-name`} type="text" name="name" value={e?.name} {...F.name.input} /></Field>
+      <Field label={`${F.description.label}（AI 會照這個分類）`} id={`${id}-description`}>
+        <textarea id={`${id}-description`} name="description" rows={3} {...F.description.input}>{e?.description}</textarea>
       </Field>
       {narrow ? more : <div class="row">{more}</div>}
       <div class="field"><label><input type="checkbox" name="always_review" value="1" checked={!!e?.always_review} /> 一律人工確認</label></div>

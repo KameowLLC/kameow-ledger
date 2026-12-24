@@ -2,10 +2,9 @@
 // its own (src/pages/), mounted below the middleware so none of its routes can answer before the sign-in and Origin
 // checks; the only routes that skip sign-in are the Mercury and Stripe webhooks, which check their sender's signature instead.
 import { Hono } from "hono";
-import { z } from "zod";
 import { aiPorts } from "./ai";
 import { verifyAccess } from "./auth";
-import { LedgerError } from "./lib/errors";
+import { LedgerError, forLog } from "./lib/errors";
 import { accountsRoutes } from "./pages/accounts";
 import { activityRoutes } from "./pages/activity";
 import { categoriesRoutes } from "./pages/categories";
@@ -82,8 +81,8 @@ app.use("*", async (c, next) => {
 
 app.onError((e, c) => {
   if (e instanceof LedgerError) return c.text(e.message, e.status);
-  if (e instanceof z.ZodError) return c.text("輸入格式不對：" + e.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("；"), 400);
-  console.error(e);
+  // Never the error itself: its message can name a payee and an amount
+  console.error(forLog(e));
   return c.text("伺服器發生錯誤", 500);
 });
 

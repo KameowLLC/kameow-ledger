@@ -4,7 +4,7 @@ import type { FC } from "hono/jsx";
 import { FORM_DEFAULT } from "../category-roles";
 import { acceptsManualTxns, listAccounts } from "../ledger/accounts";
 import { countTxns, exportTxns, getTxnRow, listTxns, type TxnFilter } from "../ledger/query";
-import { NOTE_MAX, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
+import { TXN_FIELDS as F, createManualTxn, manualTxnFromForm, updateTxnByUser } from "../ledger/write";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { bizDate, fmtMoney } from "../lib/util";
@@ -30,16 +30,16 @@ export async function loadNewTxnDialog(db: D1Database): Promise<NewTxnChoices> {
 export const NewTxnDialog: FC<NewTxnChoices & { open?: boolean }> = ({ cats, accounts, open = false }) => (
   <Dialog id="dlg-txn" title="新增交易" action="/transactions" open={open}>
     <p class="small muted" style="margin-top:0">用來記股東代墊（你用個人的錢替公司付的費用）。銀行帳戶的交易由同步寫入，不在這裡新增。</p>
-    <Field label="帳戶" id="txn-new-account_id"><select id="txn-new-account_id" name="account_id">{accounts.map((a) => <option value={a.id}>{a.name}</option>)}</select></Field>
-    <Field label="日期" id="txn-new-txn_date"><input id="txn-new-txn_date" type="date" name="txn_date" value={bizDate()} required /></Field>
+    <Field label={F.account_id.label} id="txn-new-account_id"><select id="txn-new-account_id" name="account_id">{accounts.map((a) => <option value={a.id}>{a.name}</option>)}</select></Field>
+    <Field label={F.txn_date.label} id="txn-new-txn_date"><input id="txn-new-txn_date" type="date" name="txn_date" value={bizDate()} required /></Field>
     <div class="row">
-      <Field label="金額（美元）" id="txn-new-amount"><input id="txn-new-amount" type="text" name="amount" inputmode="decimal" placeholder="49.00" required /></Field>
+      <Field label={`${F.amount.label}（美元）`} id="txn-new-amount"><input id="txn-new-amount" type="text" name="amount" inputmode="decimal" placeholder="49.00" required /></Field>
       <Field label="方向" id="txn-new-direction"><select id="txn-new-direction" name="direction"><option value="out">支出</option><option value="in">收入／退款</option></select></Field>
     </div>
-    <Field label="對象" id="txn-new-payee"><input id="txn-new-payee" type="text" name="payee" required maxlength={200} /></Field>
-    <Field label="說明" id="txn-new-description"><input id="txn-new-description" type="text" name="description" maxlength={500} /></Field>
-    <Field label="分類" id="txn-new-category_code"><CategorySelect id="txn-new-category_code" cats={cats.filter((k) => k.kind === "expense" || k.kind === "asset")} value={FORM_DEFAULT} /></Field>
-    <Field label="備註" id="txn-new-note"><input id="txn-new-note" type="text" name="note" maxlength={NOTE_MAX} /></Field>
+    <Field label={F.payee.label} id="txn-new-payee"><input id="txn-new-payee" type="text" name="payee" {...F.payee.input} /></Field>
+    <Field label={F.description.label} id="txn-new-description"><input id="txn-new-description" type="text" name="description" {...F.description.input} /></Field>
+    <Field label={F.category_code.label} id="txn-new-category_code"><CategorySelect id="txn-new-category_code" cats={cats.filter((k) => k.kind === "expense" || k.kind === "asset")} value={FORM_DEFAULT} /></Field>
+    <Field label={F.note.label} id="txn-new-note"><input id="txn-new-note" type="text" name="note" {...F.note.input} /></Field>
   </Dialog>
 );
 

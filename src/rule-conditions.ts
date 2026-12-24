@@ -7,7 +7,7 @@
 import { z } from "zod";
 import type { Txn } from "./ledger/write";
 import { LedgerError } from "./lib/errors";
-import { str, type Form } from "./lib/form";
+import { str, textField, type Form } from "./lib/form";
 import { fmtDollars, fmtMoney, parseDollars } from "./lib/util";
 import { mercuryFacts, mercurySql, type MercuryFacts } from "./sync/mercury-facts";
 import { stripeFacts } from "./sync/stripe-facts";
@@ -112,11 +112,8 @@ export interface Condition {
   ai?: AiPart;
 }
 
-const textField = (form: Form, name: string, max: number, label: string) => {
-  const v = str(form[name]);
-  if (v.length > max) throw new LedgerError(`${label}最多 ${max} 字`);
-  return v || null;
-};
+/** A condition's text from the form; null when it is left empty. */
+const textOf = (form: Form, name: string, max: number, label: string) => textField(label, max).read(form[name]) || null;
 
 /** Free text compared with the transaction's payee or description; stored upper-case. */
 function text({ label, type, value, field, placeholder, ai }: {
@@ -133,7 +130,7 @@ function text({ label, type, value, field, placeholder, ai }: {
     columns: { [type]: `${label}比對方式`, [value]: label },
     input: { kind: "text", type, value, max, placeholder },
     parse: (form) => {
-      const v = textField(form, value, max, label)?.toUpperCase() ?? null;
+      const v = textOf(form, value, max, label)?.toUpperCase() ?? null;
       const t = str(form[type]) || "contains";
       if (v && t !== "equals" && t !== "contains") throw new LedgerError("比對方式只能是包含或等於");
       const match: MatchType | null = v ? (t as MatchType) : null;
@@ -173,7 +170,7 @@ function pick(o: {
     label: o.label,
     columns: { [o.column]: o.label },
     input: { kind: "pick", name: o.column, hint: o.hint },
-    parse: (form) => ({ [o.column]: textField(form, o.column, o.max, o.label) }),
+    parse: (form) => ({ [o.column]: textOf(form, o.column, o.max, o.label) }),
     isSet: (r) => !!r[o.column],
     matches: (r, _txn, facts) => {
       const vs = o.values(facts);

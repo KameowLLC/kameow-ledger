@@ -9,11 +9,11 @@ import { retryTurn, runTurn, startTurn, systemPrompt, type AgentTurn, type Comma
 import { PROPOSE_TOOLS, confirmProposal, dismissProposal } from "../src/command/proposals";
 import guide from "../docs/ai-guide.md";
 import { commandTools } from "../src/command/tools";
-import { COA_LIMITS } from "../src/categories";
+import { COA_FIELDS } from "../src/categories";
 import { unlockPeriod } from "../src/ledger/periods";
 import { correctCategory, getTxn, upsertSourceTxn } from "../src/ledger/write";
 import { saveRule } from "../src/rules";
-import { DEADLINE_LIMITS, addCustomDeadline } from "../src/deadlines";
+import { DEADLINE_FIELDS, addCustomDeadline } from "../src/deadlines";
 import { conditionHolds } from "../src/alerts";
 import { buildReport } from "../src/reports/report";
 import { startSync } from "../src/sync-workflow";
@@ -117,12 +117,12 @@ describe("AI 指令的工具", () => {
     expect(tools.filter((t) => t.name.startsWith("propose_")).map((t) => t.step)).toEqual(PROPOSE_TOOLS.map(() => "建立提案"));
     const input = (name: string) => tools.find((t) => t.name === name)!.input;
     const long = (n: number) => "字".repeat(n + 1);
-    expect(input("propose_coa_add").safeParse({ code: "6220", type: "expense", name: long(COA_LIMITS.name), description: "x" }).success).toBe(false);
-    expect(input("propose_coa_edit").safeParse({ code: "6220", description: long(COA_LIMITS.description) }).success).toBe(false);
-    expect(input("propose_coa_edit").safeParse({ code: "6220", sort_order: COA_LIMITS.sort_order + 1 }).success).toBe(false);
-    expect(input("propose_reminder").safeParse({ title: long(DEADLINE_LIMITS.title), due_date: "2026-04-01", repeat_months: 0, category: "other" }).success).toBe(false);
-    expect(input("propose_reminder").safeParse({ title: "x", due_date: "2026-04-01", repeat_months: 0, category: "other", note: long(DEADLINE_LIMITS.note) }).success).toBe(false);
-    expect(input("propose_reminder").safeParse({ title: "x", due_date: "2026-04-01", repeat_months: 0, category: "other", note: "字".repeat(DEADLINE_LIMITS.note) }).success).toBe(true);
+    expect(input("propose_coa_add").safeParse({ code: "6220", type: "expense", name: long(COA_FIELDS.name.max), description: "x" }).success).toBe(false);
+    expect(input("propose_coa_edit").safeParse({ code: "6220", description: long(COA_FIELDS.description.max) }).success).toBe(false);
+    expect(input("propose_coa_edit").safeParse({ code: "6220", sort_order: 9999 + 1 }).success).toBe(false);
+    expect(input("propose_reminder").safeParse({ title: long(DEADLINE_FIELDS.title.max), due_date: "2026-04-01", repeat_months: 0, category: "other" }).success).toBe(false);
+    expect(input("propose_reminder").safeParse({ title: "x", due_date: "2026-04-01", repeat_months: 0, category: "other", note: long(DEADLINE_FIELDS.note.max) }).success).toBe(false);
+    expect(input("propose_reminder").safeParse({ title: "x", due_date: "2026-04-01", repeat_months: 0, category: "other", note: "字".repeat(DEADLINE_FIELDS.note.max) }).success).toBe(true);
   });
 
   it("股東代墊提案：檢查分類、日期、檔案；編號接著之前的；不寫入", async () => {
@@ -585,7 +585,7 @@ describe("confirming a 提案 is one write", () => {
     await lock("2026-02");
 
     expect(await html(`/command/${r.conversationId}`)).toContain("調整原因（月份已關帳，會在今天記一對調整）");
-    await expect(confirmProposal(db(), env.BUCKET, p.id, { category_code: "3100", reason: "" }, TODAY)).rejects.toThrow("請填寫調整原因");
+    await expect(confirmProposal(db(), env.BUCKET, p.id, { category_code: "3100", reason: "" }, TODAY)).rejects.toThrow("調整原因要填，最多 500 字");
     expect(await proposalStatus(p.id)).toBe("open");
     await confirmProposal(db(), env.BUCKET, p.id, { category_code: "3100", reason: "轉給自己" }, TODAY);
     expect(await count("transactions WHERE adjusts_txn_id = ? AND txn_date = ?", t.id, TODAY)).toBe(2);

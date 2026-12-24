@@ -6,7 +6,7 @@ import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
 import { fmtDollars } from "../lib/util";
 import { RULE_CONDITIONS, describeConditions, describeRule, ruleChoices, sameValue, type Choice, type Condition, type ConditionKey, type RuleChoices } from "../rule-conditions";
-import { GL_RULE_PRIORITY, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, toggleRule, type ActiveRules, type Rule, type RuleInput } from "../rules";
+import { GL_RULE_PRIORITY, RULE_FIELDS, activeRules, isGlMapping, listRules, mapGlCode, removeRule, ruleFromForm, saveRule, toggleRule, type ActiveRules, type Rule, type RuleInput } from "../rules";
 import { CategorySelect, Dialog, Field, OpenDialog, PageHead } from "../views/ui";
 import { page, pageRoutes } from "./page";
 
@@ -50,7 +50,7 @@ export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: Rule
     ...conds.flatMap(([k, c]) =>
       c.input.kind === "pick" ? [<Field label={c.input.hint ? `${c.label}（${c.input.hint}）` : c.label} id={`${id}-${c.input.name}`}><OptSelect id={`${id}-${c.input.name}`} name={c.input.name} value={r?.[c.input.name]} items={opts[k]} /></Field>] : [],
     ),
-    <Field label="優先順序（小的先）" id={`${id}-priority`}><input id={`${id}-priority`} type="number" name="priority" value={String(r?.priority ?? 100)} min="1" max="999" /></Field>,
+    <Field label={`${RULE_FIELDS.priority.label}（小的先）`} id={`${id}-priority`}><input id={`${id}-priority`} name="priority" value={r ? String(r.priority) : RULE_FIELDS.priority.input.placeholder} {...RULE_FIELDS.priority.input} /></Field>,
   ];
   return (
     <>
@@ -69,7 +69,7 @@ export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: Rule
           <div class="row">{c.input.bounds.map((b) => <Field label={b.label} id={`${id}-${b.name}`}><input id={`${id}-${b.name}`} type="text" name={b.name} inputmode="decimal" value={dollars(r?.[b.column])} /></Field>)}</div>
         ),
       )}
-      <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats} value={r?.category_code ?? FORM_DEFAULT} /></Field>
+      <Field label={RULE_FIELDS.category_code.label} id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats} value={r?.category_code ?? FORM_DEFAULT} /></Field>
       <div class="field"><label><input type="checkbox" name="auto_confirm" value="1" checked={r ? !!r.auto_confirm : true} /> 命中後直接確認</label></div>
     </>
   );

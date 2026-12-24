@@ -4,7 +4,7 @@
 // For the owner only: no AI reads this loader (the AI 指令's list_reminders loads its own data).
 import type { FC } from "hono/jsx";
 import {
-  CATEGORIES, CATEGORY_LABEL, DEADLINE_LIMITS, REPEAT_LABEL, REPEAT_OPTIONS, URGENT_DAYS, addCustomDeadline, completeDeadline, deadlineFromForm,
+  CATEGORIES, CATEGORY_LABEL, DEADLINE_FIELDS as F, REPEAT_LABEL, REPEAT_OPTIONS, URGENT_DAYS, addCustomDeadline, completeDeadline, deadlineFromForm,
   deleteCustomDeadline, doneDeadlines, extendDeadline, openDeadlines, reopenDeadline, setDeadlineCategory,
   type Deadline, type DeadlineCategory, type OpenDeadline,
 } from "../deadlines";
@@ -65,10 +65,10 @@ const catLabel = (c: string) => CATEGORY_LABEL[c as DeadlineCategory] ?? c;
  */
 export const ReminderFields: FC<{ id: string; r?: Partial<Pick<Deadline, "title" | "due_date" | "note">> & { category?: DeadlineCategory; repeat_months?: number } }> = ({ id, r = {} }) => (
   <>
-    <Field label="項目" id={`${id}-title`}><input id={`${id}-title`} type="text" name="title" value={r.title} required maxlength={DEADLINE_LIMITS.title} placeholder="例如：註冊代理人續約" /></Field>
+    <Field label={F.title.label} id={`${id}-title`}><input id={`${id}-title`} type="text" name="title" value={r.title} {...F.title.input} placeholder="例如：註冊代理人續約" /></Field>
     <div class="row">
-      <Field label="到期日（重複的話填第一期）" id={`${id}-due_date`}><input id={`${id}-due_date`} type="date" name="due_date" value={r.due_date} required /></Field>
-      <Field label="類別" id={`${id}-category`}>
+      <Field label={`${F.due_date.label}（重複的話填第一期）`} id={`${id}-due_date`}><input id={`${id}-due_date`} type="date" name="due_date" value={r.due_date} required /></Field>
+      <Field label={F.category.label} id={`${id}-category`}>
         <select id={`${id}-category`} name="category">{CATEGORIES.map((k) => <option value={k} selected={k === (r.category ?? "other")}>{catLabel(k)}</option>)}</select>
       </Field>
     </div>
@@ -77,7 +77,7 @@ export const ReminderFields: FC<{ id: string; r?: Partial<Pick<Deadline, "title"
         {REPEAT_OPTIONS.map((n) => <option value={String(n)} selected={n === (r.repeat_months ?? 0)}>{REPEAT_LABEL[n]}{n > 0 ? "（完成後自動排下一期）" : ""}</option>)}
       </select>
     </Field>
-    <Field label="說明" id={`${id}-note`}><input id={`${id}-note`} type="text" name="note" value={r.note ?? ""} maxlength={DEADLINE_LIMITS.note} placeholder="例如：$125/年，從 Mercury 信用卡扣" /></Field>
+    <Field label={F.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name="note" value={r.note ?? ""} {...F.note.input} placeholder="例如：$125/年，從 Mercury 信用卡扣" /></Field>
   </>
 );
 

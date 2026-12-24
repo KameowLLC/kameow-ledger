@@ -7,6 +7,7 @@ import { CHANGED_SQL, auditEntry } from "../lib/audit";
 import { conditionEnded, conditionHoldsOnlyFor } from "../alerts";
 import { UNCATEGORIZED } from "../category-roles";
 import { LedgerError } from "../lib/errors";
+import { textField } from "../lib/form";
 import { bizDate, fmtMoney, nowIso, periodOf, shiftPeriod } from "../lib/util";
 import { ownTxnSql } from "./readings";
 import { bookBalances, type BalanceRow } from "./reconcile";
@@ -254,13 +255,16 @@ export async function lockPeriod(db: D1Database, period: string, today: string, 
   return { ...check, justLocked: true };
 }
 
+/** Why a closed month is reopened, which 紀錄 keeps. */
+export const UNLOCK_REASON = textField("解除原因", 300, { required: true });
+
 /** Reopens a closed month. If it should be closed by today, its period_unclosed 警示 is back at once. */
 export async function unlockPeriod(db: D1Database, period: string, reason: string, today: string): Promise<void> {
-  if (!reason.trim()) throw new LedgerError("解除關帳要填寫原因");
+  const why = UNLOCK_REASON.read(reason);
   if (!(await isLocked(db, period))) return;
   await db.batch([
     db.prepare("DELETE FROM period_locks WHERE period = ?").bind(period),
-    auditEntry(db, { actor: "user", action: "unlock", entity: "period", id: period, after: { reason: reason.trim() } }),
+    auditEntry(db, { actor: "user", action: "unlock", entity: "period", id: period, after: { reason: why } }),
   ]);
   await checkUnclosedPeriods(db, today);
 }

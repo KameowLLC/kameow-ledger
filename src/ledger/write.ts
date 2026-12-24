@@ -7,10 +7,9 @@ import { LedgerError, changedMeanwhile } from "../lib/errors";
 import { acceptsManualTxns, getAccount } from "./accounts";
 import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPeriodSql } from "./periods";
 import { effectiveCategorySql, ownTxnSql } from "./readings";
-import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, parseDollars, periodOf, ulid } from "../lib/util";
-import { DAY, optional, str, type Form } from "../lib/form";
+import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, periodOf, ulid } from "../lib/util";
+import { dayField, moneyField, pickField, readForm, str, textField, type Form } from "../lib/form";
 import { carriesSalesTax } from "../sync/stripe-facts";
-import { z } from "zod";
 import { classifiedBy, isAi, type ClassifiedBy } from "./provenance";
 
 /** A row of `transactions`, as this file writes it and everything else reads it. */
@@ -350,11 +349,19 @@ const needsSql = (needs: readonly Need[], t: string) => needs.map((n) => NEEDS[n
 /** Open to automatic 分類: 已入帳, not confirmed, in a month that is not closed, and not filed by the owner. */
 const AUTO_CLASSIFIABLE = ["posted", "unconfirmed", "open", "notOwnerFiled"] as const satisfies Need[];
 
-/** The longest 備註 a 交易 takes: every write of a 備註 checks it (`noteProblem`), and the forms type it. */
-export const NOTE_MAX = 500;
-
-/** Why `note` cannot be a 交易's 備註, or null. */
-const noteProblem = (note: string | null | undefined): LedgerError | null => ((note ?? "").length > NOTE_MAX ? new LedgerError(`備註最多 ${NOTE_MAX} 個字`) : null);
+/** What the owner writes on a 交易, by the field's name in a form: every write here checks it, whoever asks for it. */
+export const TXN_FIELDS = {
+  account_id: pickField("帳戶"),
+  txn_date: dayField("日期"),
+  /** In dollars, over zero: the direction is asked beside it */
+  amount: moneyField("金額"),
+  payee: textField("對象", 200, { required: true }),
+  description: textField("說明", 500),
+  category_code: pickField("分類"),
+  note: textField("備註", 500),
+  /** Why a 調整 is made; both its 交易 keep it as their 備註 */
+  reason: textField("調整原因", 500, { required: true }),
+};
 
 /**
  * Why the owner cannot change this 交易's 備註 now; null when they can. The 備註 is commentary, not an accounting
@@ -432,7 +439,7 @@ async function ownerChangeStatements(db: D1Database, t: StatedTxn, ch: OwnerChan
   if (review !== t.review_status && t.locked) throw lockedError(periodOf(t.txn_date), "不能確認");
   const note = ch.note === undefined ? t.note : ch.note || null;
   if (note !== t.note) {
-    const why = noteBlocker(t) ?? noteProblem(note);
+    const why = noteBlocker(t) ?? TXN_FIELDS.note.problem(note);
     if (why) throw why;
   }
   return asReadChange(db, {
@@ -542,6 +549,9 @@ export async function correctCategory(
   const how = correctionTo(t, to);
   if (how instanceof LedgerError) throw how;
   const { reason } = change;
+  // An edit takes a reason but does not need one
+  const tooLong = reason?.trim() ? TXN_FIELDS.reason.problem(reason) : null;
+  if (tooLong) throw tooLong;
   if (reason === undefined || correctionFor(t) === "edit") {
     await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }), { commitWith: opts.commitWith, refuseMeanwhile: true });
     return { via: "edit", txn: (await getTxn(db, id))! };
@@ -565,14 +575,11 @@ export async function correctCategory(
  */
 export const MAX_MANUAL_CENTS = 100_000_000_000;
 
-/** 新增交易表單：金額是正數，方向另選；日期不能是未來。格式不對丟 LedgerError 或 ZodError（400）。 */
+/** The 新增交易 form: a positive amount, with its direction beside it. Throws LedgerError on a value a field cannot take. */
 export function manualTxnFromForm(b: Form): ManualTxnInput {
-  const cents = parseDollars(str(b.amount));
-  if (cents == null || cents <= 0) throw new LedgerError("金額格式不對，請輸入正數，例如 49.00");
-  const v = z
-    .object({ account_id: z.string().min(1), txn_date: DAY, payee: z.string().min(1).max(200), category_code: z.string().min(1) })
-    .parse({ account_id: str(b.account_id), txn_date: str(b.txn_date), payee: str(b.payee), category_code: str(b.category_code) });
-  return { ...v, amount_cents: str(b.direction) === "in" ? cents : -cents, description: optional(b.description), note: optional(b.note) };
+  const { reason: _, ...fields } = TXN_FIELDS;
+  const { amount, ...v } = readForm(b, fields);
+  return { ...v, amount_cents: str(b.direction) === "in" ? amount : -amount, description: v.description || null, note: v.note || null };
 }
 
 export interface ManualTxnInput {
@@ -606,7 +613,9 @@ export async function manualTxnProblems(db: D1Database, input: ManualTxnInput, t
       : Math.abs(input.amount_cents) > MAX_MANUAL_CENTS
         ? new LedgerError(`金額太大，一筆最多 ${fmtMoney(MAX_MANUAL_CENTS)}`)
         : null,
-    noteProblem(input.note),
+    TXN_FIELDS.payee.problem(input.payee),
+    TXN_FIELDS.description.problem(input.description),
+    TXN_FIELDS.note.problem(input.note),
     // A day that does not exist is in no month, so in no report
     !isDay(input.txn_date) ? new LedgerError(`沒有 ${input.txn_date} 這一天`) : input.txn_date > today ? new LedgerError("日期不能是未來") : null,
     locked ? lockedError(period, "不能新增交易到這個月") : null,
@@ -711,11 +720,7 @@ export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
  */
 async function adjustStatements(db: D1Database, t: StatedTxn, newCategory: string, reason: string, today: string): Promise<D1PreparedStatement[]> {
   const from = t.effective_category_code;
-  const why = reason.trim();
-  if (!why) throw new LedgerError("請填寫調整原因");
-  // Both entries keep the reason as their 備註
-  const tooLong = noteProblem(why);
-  if (tooLong) throw tooLong;
+  const why = TXN_FIELDS.reason.read(reason);
   await assertOpen(db, today, "無法記調整");
   const { ids, statements } = adjustmentPair(db, t, from, newCategory, { today, reason: why });
   return [...statements, auditEntry(db, { actor: "user", action: "adjust", entity: "transaction", id: t.id, before: { category_code: from }, after: { category_code: newCategory, reason: why, entries: ids } })];

@@ -1,14 +1,27 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { categoryFromForm, newCategoryFromForm } from "../src/categories";
-import { deadlineFromForm } from "../src/deadlines";
-import { createManualTxn, manualTxnFromForm } from "../src/ledger/write";
-import { checkbox, optional, str } from "../src/lib/form";
-import { getSettings, saveSettings, settingsFromForm } from "../src/settings";
-import { count, db, freshDb } from "./helpers";
+import { COA_FIELDS, NEW_SORT_ORDER, categoryFromForm, newCategoryFromForm } from "../src/categories";
+import { DEADLINE_FIELDS, deadlineFromForm } from "../src/deadlines";
+import { UNLOCK_REASON } from "../src/ledger/periods";
+import { TXN_FIELDS, createManualTxn, manualTxnFromForm, upsertSourceTxn } from "../src/ledger/write";
+import { checkbox, choiceField, dayField, moneyField, numberField, optional, pickField, readForm, readSent, str, textField } from "../src/lib/form";
+import { RULE_FIELDS, ruleFromForm } from "../src/rules";
+import { SETTING_FIELDS, getSettings, saveSettings, settingsFromForm } from "../src/settings";
+import { categorise, count, db, freshDb, html, lock, post, src } from "./helpers";
 
 beforeEach(freshDb);
 
 const SETTINGS_FORM = { large_amount: "5,000", confidence_threshold: "0.85", ai_trust_min_confirmed: "2", formation_date: "2024-05-20", reminder_days: "30", owner_names: "" };
+const TXN_FORM = { account_id: "owner_paid", txn_date: "2026-03-05", amount: "1,234.5", direction: "out", payee: " Apple ", category_code: "1500", description: "", note: "筆電" };
+
+/** What reading a form is refused with, or null. */
+const refusal = (read: () => unknown): string | null => {
+  try {
+    read();
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+};
 
 describe("表單的小工具", () => {
   it("文字去空白；空的是 null；核取方塊沒送就不改", () => {
@@ -22,31 +35,78 @@ describe("表單的小工具", () => {
   });
 });
 
+describe("a field described once", () => {
+  it("text: the control, the check and the AI tool's schema hold the same limit; only a required one refuses nothing", () => {
+    const name = textField("名稱", 5, { required: true });
+    const note = textField("備註", 5);
+    expect([name.input, note.input]).toEqual([{ maxlength: 5, required: true }, { maxlength: 5, required: false }]);
+    expect([name.read(" abc "), note.read(" "), note.read(undefined)]).toEqual(["abc", "", ""]);
+    for (const bad of ["", "  ", undefined, "abcdef"]) expect(refusal(() => name.read(bad)), String(bad)).toBe("名稱要填，最多 5 字");
+    expect(refusal(() => note.read("abcdef"))).toBe("備註最多 5 字");
+    expect([name.problem("abcde"), note.problem(null)]).toEqual([null, null]);
+    expect([note.schema.safeParse("abcde").success, note.schema.safeParse("abcdef").success]).toEqual([true, false]);
+  });
+
+  it("a number: plain digits in its range; left empty it means what the field says, or is refused, and is never taken as 0", () => {
+    const rate = numberField("信心度", { min: 0, max: 1, integer: false });
+    const order = numberField("優先順序", { min: 1, max: 999, empty: 100 });
+    expect([rate.read("0"), rate.read(" 0.9 "), rate.read("1"), order.read("7"), order.read("")]).toEqual([0, 0.9, 1, 7, 100]);
+    for (const bad of ["", undefined, "85", "-0.1", "x", "0x1", "1e0", "0.5.5", "Infinity"]) expect(refusal(() => rate.read(bad)), String(bad)).toBe("信心度要是 0 到 1 的數字");
+    for (const bad of ["0", "1000", "1.5"]) expect(refusal(() => order.read(bad)), bad).toBe("優先順序要是 1 到 999 的整數");
+    // The browser asks for one that cannot be empty, and shows what an empty one means
+    expect(rate.input).toMatchObject({ required: true });
+    expect(order.input).toMatchObject({ min: "1", max: "999", required: false, placeholder: "100" });
+    expect([order.schema.safeParse(999).success, order.schema.safeParse(1000).success, order.schema.safeParse(1.5).success]).toEqual([true, false, false]);
+  });
+
+  it("a day that exists, an amount over zero in cents, one of a list", () => {
+    const [due, since] = [dayField("到期日"), dayField("成立日", { empty: "" })];
+    expect([due.read("2026-04-01"), since.read("")]).toEqual(["2026-04-01", ""]);
+    expect(refusal(() => due.read(""))).toBe("到期日：格式是 YYYY-MM-DD");
+    expect(refusal(() => due.read("2026-04-31"))).toBe("到期日：沒有這一天");
+    const amount = moneyField("金額");
+    expect([amount.read("$1,234.5"), amount.read("0.01")]).toEqual([123450, 1]);
+    for (const bad of ["", "abc", "0", "-5", "99999999999999999999"]) expect(refusal(() => amount.read(bad)), bad).toBe("金額格式不對，請輸入正數，例如 49.00");
+    const repeat = choiceField("重複方式", [0, 1, 12], { empty: 0 });
+    expect([repeat.read("12"), repeat.read("")]).toEqual([12, 0]);
+    for (const bad of ["2", "01", "x"]) expect(refusal(() => repeat.read(bad)), bad).toBe("重複方式不對");
+    expect(refusal(() => pickField("分類").read(" "))).toBe("要選一個分類");
+  });
+
+  it("a form is read whole: one refusal says everything wrong with it; the fields not sent can be left out", () => {
+    const fields = { name: textField("名稱", 5, { required: true }), days: numberField("天數", { min: 7, max: 120 }) };
+    expect(readForm({ name: "a", days: "30", other: "x" }, fields)).toEqual({ name: "a", days: 30 });
+    expect(refusal(() => readForm({ name: "", days: "3" }, fields))).toBe("名稱要填，最多 5 字；天數要是 7 到 120 的整數");
+    expect(readSent({ days: "30" }, fields)).toEqual({ days: 30 });
+    expect(refusal(() => readSent({ days: "" }, fields))).toBe("天數要是 7 到 120 的整數");
+  });
+});
+
 describe("新增交易表單", () => {
-  const ok = { account_id: "owner_paid", txn_date: "2026-03-05", amount: "1,234.5", direction: "out", payee: " Apple ", category_code: "1500", description: "", note: "筆電" };
   it.each([
     [{}, { amount_cents: -123450, payee: "Apple", description: null, note: "筆電" }],
     [{ direction: "in" }, { amount_cents: 123450 }],
     [{ amount: "$49" }, { amount_cents: -4900 }],
   ])("%j", (over, want) => {
-    expect(manualTxnFromForm({ ...ok, ...over })).toMatchObject(want);
+    expect(manualTxnFromForm({ ...TXN_FORM, ...over })).toMatchObject(want);
   });
   it.each([
     [{ amount: "abc" }, "金額格式不對"],
     [{ amount: "0" }, "金額格式不對"],
     [{ amount: "-5" }, "金額格式不對"],
-    [{ txn_date: "2026/03/05" }, "txn_date"],
+    [{ txn_date: "2026/03/05" }, "日期：格式是 YYYY-MM-DD"],
     // A day that does not exist: no report would have it, since its month is none
-    [{ txn_date: "2025-13-01" }, "沒有這一天"],
-    [{ txn_date: "2025-02-29" }, "沒有這一天"],
+    [{ txn_date: "2025-13-01" }, "日期：沒有這一天"],
+    [{ txn_date: "2025-02-29" }, "日期：沒有這一天"],
     // More than integer cents can hold
     [{ amount: "99999999999999999999" }, "金額格式不對"],
-    [{ payee: "" }, "payee"],
+    [{ payee: "" }, "對象要填，最多 200 字"],
+    [{ account_id: "", category_code: "" }, "要選一個帳戶；要選一個分類"],
   ])("擋下 %j", (over, msg) => {
-    expect(() => manualTxnFromForm({ ...ok, ...over })).toThrow(msg);
+    expect(() => manualTxnFromForm({ ...TXN_FORM, ...over })).toThrow(msg);
   });
   it("日期不能是未來：不經過表單也擋", async () => {
-    const input = manualTxnFromForm(ok);
+    const input = manualTxnFromForm(TXN_FORM);
     await expect(createManualTxn(db(), { ...input, txn_date: "2026-03-06" }, "2026-03-05")).rejects.toThrow("日期不能是未來");
     await createManualTxn(db(), input, "2026-03-05");
     expect(await count("transactions WHERE source = 'manual'")).toBe(1);
@@ -54,13 +114,31 @@ describe("新增交易表單", () => {
 });
 
 describe("設定", () => {
-  it("表單：金額、核取方塊沒送就不改、姓名一行一個", () => {
+  it("表單：金額、姓名一行一個；沒送的欄位不動", () => {
     const v = settingsFromForm({ ...SETTINGS_FORM, owner_names: "Jane\n\n  Lin \n", reminder_email: "1" });
-    expect(v).toMatchObject({ large_amount_cents: 500000, owner_names: ["Jane", "Lin"], reminder_email: true, archive_email: undefined, theme: "system", email_mode: "attention" });
-    expect(() => settingsFromForm({ ...SETTINGS_FORM, large_amount: "0" })).toThrow("大額門檻");
-    expect(() => settingsFromForm({ ...SETTINGS_FORM, reminder_days: "200" })).toThrow();
+    expect(v).toMatchObject({ large_amount_cents: 500000, owner_names: ["Jane", "Lin"], reminder_email: true });
+    for (const k of ["archive_email", "backup_email", "theme", "email_mode", "company_name", "ai_provider"] as const) expect(v[k], k).toBeUndefined();
+    expect(Object.values(settingsFromForm({})).every((x) => x === undefined)).toBe(true);
+    expect(() => settingsFromForm({ ...SETTINGS_FORM, large_amount: "0" })).toThrow("大額門檻格式不對");
+    expect(() => settingsFromForm({ ...SETTINGS_FORM, reminder_days: "200" })).toThrow("到期前幾天開始提醒要是 7 到 120 的整數");
     expect(settingsFromForm({ ...SETTINGS_FORM, formation_date: "" })).toMatchObject({ formation_date: "" });
-    expect(() => settingsFromForm({ ...SETTINGS_FORM, formation_date: "2024-02-30" })).toThrow("沒有這一天");
+    expect(() => settingsFromForm({ ...SETTINGS_FORM, formation_date: "2024-02-30" })).toThrow("公司成立日：沒有這一天");
+  });
+
+  it("a number left empty is refused, and the setting keeps its value: it does not become 0", async () => {
+    const saved = await getSettings(db());
+    for (const [name, label] of [
+      ["confidence_threshold", "AI 信心度門檻"], ["ai_trust_min_confirmed", "確認幾筆後預先勾選「這個對象以後都這樣分」"], ["reminder_days", "到期前幾天開始提醒"], ["large_amount", "大額門檻"],
+    ]) {
+      const res = await post("/settings", { ...SETTINGS_FORM, formation_date: "", [name]: "" });
+      expect([res.status, (await res.text()).startsWith(label)], name).toEqual([400, true]);
+    }
+    expect(await getSettings(db())).toEqual(saved);
+  });
+
+  it("85 for a threshold from 0 to 1: refused in the page's words, naming the field", async () => {
+    const res = await post("/settings", { ...SETTINGS_FORM, confidence_threshold: "85" });
+    expect([res.status, await res.text()]).toEqual([400, "AI 信心度門檻要是 0 到 1 的數字"]);
   });
 
   it("儲存：成立日不能是未來、姓名最多 20 個；有改才重新檢查提醒事項", async () => {
@@ -76,18 +154,80 @@ describe("設定", () => {
   });
 });
 
-describe("提醒事項和會計科目表單", () => {
-  it("提醒事項：沒選類別是其他；舊的每年重複核取方塊", () => {
+describe("提醒事項、規則和會計科目表單", () => {
+  it("提醒事項：沒選類別是其他；舊的每年重複核取方塊；寫錯的欄位都說出來", () => {
     expect(deadlineFromForm({ title: "網域", due_date: "2026-04-01", note: "", repeat_months: "1", category: "renewal" })).toEqual({ title: "網域", due_date: "2026-04-01", note: null, repeat_months: 1, category: "renewal" });
     expect(deadlineFromForm({ title: "x", due_date: "2026-04-01", repeat_yearly: "1" })).toMatchObject({ repeat_months: 12, category: "other" });
-    expect(() => deadlineFromForm({ title: "", due_date: "2026-04-01" })).toThrow();
-    expect(() => deadlineFromForm({ title: "x", due_date: "2026-04-31" })).toThrow("沒有這一天");
-    expect(() => deadlineFromForm({ title: "x", due_date: "2026-04-01", category: "subscription" })).toThrow();
+    expect(refusal(() => deadlineFromForm({ title: "", due_date: "2026-04-31" }))).toBe("項目要填，最多 200 字；到期日：沒有這一天");
+    expect(refusal(() => deadlineFromForm({ title: "x", due_date: "2026-04-01", category: "subscription", repeat_months: "2" }))).toBe("重複方式不對；類別不對");
   });
 
-  it("會計科目：新增一律啟用；類型不對擋下", () => {
-    expect(categoryFromForm({ name: " 雲端 ", description: "d", irs_ref: "", sort_order: "" })).toEqual({ name: "雲端", description: "d", irs_ref: null, always_review: false, active: false, sort_order: 0 });
-    expect(newCategoryFromForm({ kind: "expense", code: "6230", name: "n", description: "d" })).toMatchObject({ code: "6230", kind: "expense", edit: { active: true } });
-    expect(() => newCategoryFromForm({ kind: "nope", code: "6230" })).toThrow("類型不對");
+  it("規則：優先順序留空是 100；寫錯時說出欄位", () => {
+    const ok = { payee_type: "contains", payee_value: "x", category_code: "6200" };
+    expect(ruleFromForm({ ...ok, priority: "" }).priority).toBe(100);
+    expect(refusal(() => ruleFromForm({ ...ok, priority: "0", category_code: "" }))).toBe("優先順序要是 1 到 999 的整數；要選一個分類");
+  });
+
+  it("會計科目：新增一律啟用；類型不對擋下；排序留空就排在系統附的科目後面", () => {
+    expect(categoryFromForm({ name: " 雲端 ", description: "d", irs_ref: "", sort_order: "" })).toEqual({ name: "雲端", description: "d", irs_ref: null, always_review: false, active: false, sort_order: NEW_SORT_ORDER });
+    expect(newCategoryFromForm({ kind: "expense", code: "6230", name: "n", description: "d" })).toMatchObject({ code: "6230", kind: "expense", edit: { active: true, sort_order: NEW_SORT_ORDER } });
+    expect(refusal(() => newCategoryFromForm({ kind: "nope", code: "6230", name: "n", description: "d" }))).toBe("類型不對");
+  });
+});
+
+describe("a limit the page states is held by the server too", () => {
+  it("新增交易's 說明: over 500 is refused, with nothing recorded", async () => {
+    const res = await post("/transactions", { ...TXN_FORM, description: "x".repeat(501) });
+    expect([res.status, await res.text()]).toEqual([400, "說明最多 500 字"]);
+    expect(await count("transactions")).toBe(0);
+    // Not only through the form: the write itself holds it
+    await expect(createManualTxn(db(), { ...manualTxnFromForm(TXN_FORM), description: "x".repeat(501) }, "2026-03-05")).rejects.toThrow("說明最多 500 字");
+    await expect(createManualTxn(db(), { ...manualTxnFromForm(TXN_FORM), payee: "x".repeat(201) }, "2026-03-05")).rejects.toThrow("對象要填，最多 200 字");
+  });
+
+  it("解除關帳's reason: over 300 is refused, and the month stays closed", async () => {
+    await lock("2025-03");
+    for (const reason of ["x".repeat(301), " "]) {
+      const res = await post("/periods/2025-03/unlock", { reason });
+      expect([res.status, await res.text()]).toEqual([400, "解除原因要填，最多 300 字"]);
+    }
+    expect(await count("period_locks")).toBe(1);
+    expect((await post("/periods/2025-03/unlock", { reason: "x".repeat(300) })).status).toBe(303);
+    expect(await count("period_locks")).toBe(0);
+  });
+
+  it("a 調整's reason is refused under its own name, not 備註's", async () => {
+    const { id } = await upsertSourceTxn(db(), src({ date: "2025-03-05", amount_cents: -900 }));
+    await categorise(id, "6200");
+    await lock("2025-03");
+    for (const reason of ["x".repeat(501), ""]) {
+      const res = await post(`/transactions/${id}/adjust`, { category_code: "6210", reason });
+      expect([res.status, await res.text()]).toEqual([400, "調整原因要填，最多 500 字"]);
+    }
+    expect(await count("transactions WHERE adjusts_txn_id IS NOT NULL")).toBe(0);
+  });
+
+  it("every page's control carries the limits its field describes", async () => {
+    const control = (page: string, name: string) => new RegExp(`<(?:input|textarea)[^>]*name="${name}"[^>]*>`).exec(page)?.[0] ?? "";
+    const pages: [string, Record<string, { label: string; input?: object }>][] = [
+      ["/settings", SETTING_FIELDS], ["/transactions", TXN_FIELDS], ["/categories", COA_FIELDS], ["/deadlines", DEADLINE_FIELDS], ["/rules", RULE_FIELDS],
+    ];
+    let seen = 0;
+    for (const [path, fields] of pages) {
+      const page = await html(path);
+      for (const [name, f] of Object.entries(fields)) {
+        // 調整's reason is on 交易明細
+        if (!f.input || (path === "/transactions" && name === "reason")) continue;
+        const tag = control(page, name);
+        for (const [attr, v] of Object.entries(f.input)) {
+          if (v === true) expect(tag, `${path} ${name}`).toMatch(new RegExp(` ${attr}(=""|[ />])`));
+          else if (v === false || v === undefined) expect(tag, `${path} ${name}`).not.toMatch(new RegExp(` ${attr}(=|[ />])`));
+          else expect(tag, `${path} ${name}`).toContain(`${attr}="${v}"`);
+          seen++;
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
+    expect(UNLOCK_REASON.input).toEqual({ maxlength: 300, required: true });
   });
 });

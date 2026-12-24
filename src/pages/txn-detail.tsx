@@ -6,7 +6,7 @@ import type { FC } from "hono/jsx";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
 import { provenanceLabel } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
-import { NOTE_MAX, correctCategory, noteBlocker, updateTxnNote, voidManualTxn } from "../ledger/write";
+import { TXN_FIELDS as F, correctCategory, noteBlocker, updateTxnNote, voidManualTxn } from "../ledger/write";
 import { ACTION_LABEL, ACTOR_LABEL, changeLines, label } from "../lib/audit";
 import { getCategories, type Category } from "../categories";
 import { str } from "../lib/form";
@@ -132,7 +132,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       {can.edit && (
         <form class="panel" method="post" action={`/transactions/${id}/edit`} style="max-width:520px">
           <Field label="分類" id="txn-edit-category_code"><CategorySelect id="txn-edit-category_code" cats={cats} value={t.category_code} /></Field>
-          <Field label="備註" id="txn-edit-note"><input id="txn-edit-note" type="text" name="note" value={t.note ?? ""} maxlength={NOTE_MAX} /></Field>
+          <Field label={F.note.label} id="txn-edit-note"><input id="txn-edit-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
           <div class="field"><label><input type="checkbox" name="make_rule" value="1" /> 之後同一個對象（{t.payee_norm || "—"}）都用這個分類</label></div>
           <div class="row">
             <button type="submit">儲存並確認</button>
@@ -144,7 +144,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
         // The 分類 is corrected by 調整 here, but the 備註 is commentary: it changes alone, and nothing else does
         <form class="panel" method="post" action={`/transactions/${id}/note`} style="max-width:520px">
           <p class="small muted">{lockedPosted ? "這個月已關帳" : "這筆交易已經用調整改過分類"}，這裡只改備註：分類和確認狀態都不會變。</p>
-          <Field label="備註" id="txn-note"><input id="txn-note" type="text" name="note" value={t.note ?? ""} maxlength={NOTE_MAX} /></Field>
+          <Field label={F.note.label} id="txn-note"><input id="txn-note" type="text" name="note" value={t.note ?? ""} {...F.note.input} /></Field>
           <button type="submit">儲存備註</button>
         </form>
       )}
@@ -154,7 +154,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
           <strong>建議調整為 {d.stripeProposal.code} 內部轉帳</strong>
           <p class="small muted">這筆是 Stripe 撥款到 Mercury：收入已經記在 Stripe 帳戶，記成 {t.effective_category_code} 會算兩次。{lockedPosted ? "這個月已關帳" : "這筆交易已經調整過"}，原交易不會被修改；確認後系統在今天記一對金額相反的調整，帳戶餘額不變。要維持原本的分類，就把這筆交易的警示標成已處理。</p>
           <input type="hidden" name="category_code" value={d.stripeProposal.code} />
-          <Field label="原因" id="txn-stripe-reason"><input id="txn-stripe-reason" type="text" name="reason" value={d.stripeProposal.reason} required maxlength={500} /></Field>
+          <Field label={F.reason.label} id="txn-stripe-reason"><input id="txn-stripe-reason" type="text" name="reason" value={d.stripeProposal.reason} {...F.reason.input} /></Field>
           <button type="submit">確認調整為 {d.stripeProposal.code}</button>
         </form>
       )}
@@ -163,7 +163,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
           <strong>調整分類</strong>
           <p class="small muted">{lockedPosted ? "這個月已關帳，" : "這筆交易已經調整過，"}原交易不會被修改。系統會在今天記一對金額相反的調整：一筆沖回目前的分類，一筆記到新分類，帳戶餘額不變。</p>
           <Field label="新分類" id="txn-adjust-category_code"><CategorySelect id="txn-adjust-category_code" cats={cats} value={t.effective_category_code} /></Field>
-          <Field label="原因" id="txn-adjust-reason"><input id="txn-adjust-reason" type="text" name="reason" required maxlength={500} /></Field>
+          <Field label={F.reason.label} id="txn-adjust-reason"><input id="txn-adjust-reason" type="text" name="reason" {...F.reason.input} /></Field>
           <button type="submit">新增調整</button>
         </form>
       )}

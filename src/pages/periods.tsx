@@ -7,7 +7,7 @@ import type { FC } from "hono/jsx";
 import { emailConfigured, mailResultText } from "../email";
 import type { Env } from "../env";
 import { closeMonth, resendArchiveEmail } from "../ledger/close-month";
-import { checkClose, closeBoard, unlockPeriod, type BoardMonth, type CloseBoard, type CloseCheck } from "../ledger/periods";
+import { UNLOCK_REASON, checkClose, closeBoard, unlockPeriod, type BoardMonth, type CloseBoard, type CloseCheck } from "../ledger/periods";
 import { str } from "../lib/form";
 import { bizDate, monthEnd } from "../lib/util";
 import { monthReportLink } from "../reports/period";
@@ -82,7 +82,7 @@ export const PeriodsView: FC<PeriodsPage & { refused?: Refused }> = ({ months: p
               {p.locked_at ? (
                 <>
                   <form method="post" action={`/periods/${p.period}/unlock`} class="row">
-                    <input type="text" name="reason" placeholder="解除原因" aria-label={`解除 ${p.period} 關帳的原因`} required maxlength={300} />
+                    <input type="text" name="reason" placeholder="解除原因" aria-label={`解除 ${p.period} 關帳的原因`} {...UNLOCK_REASON.input} />
                     <button class="ghost" type="submit">解除</button>
                   </form>
                   {archiveEmail && (

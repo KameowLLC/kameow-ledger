@@ -9,8 +9,7 @@
 // changes the 提醒事項 once. The AI 指令's 提案 for 提醒事項 (src/command/proposals.ts) are confirmed through the same
 // changes, with the 提案's claim in the same batch.
 // The unclosed-month 警示 belongs to 關帳 (src/ledger/periods.ts).
-import { z } from "zod";
-import { DAY, str, type Form } from "./lib/form";
+import { choiceField, dayField, readForm, str, textField, type Form } from "./lib/form";
 import { LedgerError } from "./lib/errors";
 import { commitChange, guardedChange, rowAudit, type Actor, type CommitWith, type GuardedStatements } from "./lib/audit";
 import { getSettings } from "./settings";
@@ -305,7 +304,6 @@ export const CATEGORIES = ["renewal", "tax", "other"] as const;
 export type DeadlineCategory = (typeof CATEGORIES)[number];
 /** Each category's name, on the page and its tabs. */
 export const CATEGORY_LABEL: Record<DeadlineCategory, string> = { renewal: "續約", tax: "報稅", other: "其他" };
-const isCategory = (c: string): c is DeadlineCategory => (CATEGORIES as readonly string[]).includes(c);
 
 export interface DeadlineInput {
   title: string;
@@ -315,14 +313,18 @@ export interface DeadlineInput {
   category: DeadlineCategory;
 }
 
-/** The longest title and 說明 a 提醒事項 takes: the page's form and the AI's 提案 check these. */
-export const DEADLINE_LIMITS = { title: 200, note: 500 } as const;
+/** A new 提醒事項's fields, by name: the page's form, `addCustomDeadline` and the AI's 提案 take them from here. */
+export const DEADLINE_FIELDS = {
+  title: textField("項目", 200, { required: true }),
+  due_date: dayField("到期日"),
+  repeat_months: choiceField<number>("重複方式", REPEAT_OPTIONS, { empty: 0 }),
+  category: choiceField("類別", CATEGORIES, { empty: "other" }),
+  note: textField("說明", 500),
+};
 
-/** 新增提醒事項表單。沒選類別是「其他」；舊表單的「每年重複」核取方塊等於 12 個月。 */
+/** The form of a new 提醒事項. The 每年重複 checkbox of an old form is 12 months. Throws LedgerError on a value a field cannot take. */
 export function deadlineFromForm(b: Form): DeadlineInput {
-  const v = z
-    .object({ title: z.string().min(1).max(DEADLINE_LIMITS.title), due_date: DAY, note: z.string().max(DEADLINE_LIMITS.note), repeat_months: z.coerce.number().int(), category: z.enum(CATEGORIES) })
-    .parse({ title: str(b.title), due_date: str(b.due_date), note: str(b.note), repeat_months: str(b.repeat_months) || (b.repeat_yearly ? "12" : "0"), category: str(b.category) || "other" });
+  const v = readForm({ ...b, repeat_months: str(b.repeat_months) || (b.repeat_yearly ? "12" : "") }, DEADLINE_FIELDS);
   return { ...v, note: v.note || null };
 }
 
@@ -330,9 +332,10 @@ type CustomInput = { title: string; due_date: string; note: string | null; repea
 
 /** The statements that add custom 提醒事項 `id` and its audit entry (the row as written). */
 function insertCustom(db: D1Database, id: string, input: CustomInput, actor: Actor): GuardedStatements {
-  if (!(REPEAT_OPTIONS as readonly number[]).includes(input.repeat_months)) throw new LedgerError("重複方式不對");
   const category = input.category ?? "other";
-  if (!isCategory(category)) throw new LedgerError("類別不對");
+  const { title, note, repeat_months, category: kind } = DEADLINE_FIELDS;
+  const wrong = title.problem(input.title) ?? repeat_months.problem(input.repeat_months) ?? kind.problem(category) ?? note.problem(input.note);
+  if (wrong) throw wrong;
   return {
     entity: "deadline",
     statements: [
@@ -378,7 +381,7 @@ export function changeBlocker(d: Deadline, c: DeadlineChange): { refused: string
       return d.done_at ? { already: "已經完成了" } : d.extended ? { already: "已經延期了" } : null;
     case "category":
       if (d.kind !== "custom") return { refused: "系統產生的提醒事項類別不能改" };
-      if (!isCategory(c.category)) return { refused: "類別不對" };
+      if (!DEADLINE_FIELDS.category.has(c.category)) return { refused: DEADLINE_FIELDS.category.problem(c.category)!.message };
       return d.category === c.category ? { already: `已經是「${CATEGORY_LABEL[c.category]}」了` } : null;
   }
 }

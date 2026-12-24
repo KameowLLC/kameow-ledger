@@ -4,12 +4,11 @@
 // A caller's own statements (`commitWith`: the AI 指令 claims its 提案 there) go in the same batch as the write.
 // Matching: activeRules answers which 規則 applies to a transaction (the order they are matched in is kept here), and
 // recordHit counts it. What each condition is: src/rule-conditions.ts.
-import { z } from "zod";
 import { UNCATEGORIZED } from "./category-roles";
 import { reapplyRules } from "./classify/engine";
 import { asReadChange, auditEntry, commitChange, newRows, type CommitWith } from "./lib/audit";
 import { LedgerError } from "./lib/errors";
-import { str, type Form } from "./lib/form";
+import { numberField, pickField, readForm, type Form } from "./lib/form";
 import { nowIso, ulid } from "./lib/util";
 import {
   NO_CONDITIONS, checkConditions, conditionsForm, conditionsFromForm, conditionsMatch, onlyCondition, ruleFacts, sameConditions, sameValue, type Matchable, type RuleConditions,
@@ -44,14 +43,14 @@ export const isGlMapping = (r: RuleConditions) => onlyCondition(r) === "gl_code"
 /** The 待確認 page's 「這個對象以後都這樣分」: 對象 equals the payee, and nothing else. */
 const isPayeeRule = (r: RuleConditions) => onlyCondition(r) === "payee" && r.payee_type === "equals";
 
+/** A 規則's fields besides its conditions (RULE_CONDITIONS), by name. */
+export const RULE_FIELDS = {
+  priority: numberField("優先順序", { min: 1, max: 999, empty: 100 }),
+  category_code: pickField("分類"),
+};
+
 /** A 規則 from the form. Throws LedgerError on a value it cannot take. */
-export function ruleFromForm(b: Form): RuleInput {
-  const p = z
-    .object({ priority: z.coerce.number().int().min(1).max(999), category_code: z.string().min(1) })
-    .safeParse({ priority: str(b.priority) || "100", category_code: str(b.category_code) });
-  if (!p.success) throw new LedgerError(`規則格式不對：${p.error.issues.map((i) => i.path.join(".")).join("、")}`);
-  return { priority: p.data.priority, ...conditionsFromForm(b), category_code: p.data.category_code, auto_confirm: b.auto_confirm ? 1 : 0 };
-}
+export const ruleFromForm = (b: Form): RuleInput => ({ ...readForm(b, RULE_FIELDS), ...conditionsFromForm(b), auto_confirm: b.auto_confirm ? 1 : 0 });
 
 /** The page's form showing 規則 r: what ruleFromForm reads back to the same 規則. */
 export const ruleForm = (r: RuleInput): Record<string, string> => ({

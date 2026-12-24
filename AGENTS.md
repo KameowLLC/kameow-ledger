@@ -139,6 +139,10 @@ Also:
   purpose.
 - A bug starts with a failing test that reproduces it. A change visible on a
   page gets a test in `e2e/`.
+- A form's field is described once, beside the rule it states (`textField`,
+  `numberField` and the others in `src/lib/form.ts`): the page's control, the
+  server's check, the refusal and the AI tool's schema take its name and its
+  limits from there.
 - No front-end build step. New dependencies need a strong reason.
 - Add a line to `docs/CHANGELOG.md` under *Unreleased* for every user-visible
   change. When a change affects setup or behavior, update `docs/` and both

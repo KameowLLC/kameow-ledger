@@ -15,34 +15,34 @@
 // takes any kind PROPOSAL_KINDS names (migration 0021), so a new kind needs no migration.
 import { z } from "zod";
 import {
-  COA_LIMITS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
+  COA_FIELDS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
   newCategoryProblem, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
 import { OWNER_5472, UNCATEGORIZED } from "../category-roles";
 import { reclassifyWithAI, type AiClassifier } from "../classify/engine";
 import {
-  CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, DEADLINE_LIMITS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
+  CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, DEADLINE_FIELDS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
   nextPeriodDue, openDeadlines, renewalSkips, reopenDeadline, setDeadlineCategory, turnDownRenewal,
   type Deadline, type DeadlineCategory, type DeadlineChange, type RepeatMonths,
 } from "../deadlines";
 import { listAccounts } from "../ledger/accounts";
 import { getTxnRow, listTxns, type TxnRowData } from "../ledger/query";
 import {
-  NOTE_MAX, confirmTxn, correctCategory, correctionFor, correctionTo, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, updateTxnNote,
+  TXN_FIELDS, confirmTxn, correctCategory, correctionFor, correctionTo, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, updateTxnNote,
   type ManualTxnInput, type TxnState,
 } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
 import { CHANGED_SQL, label as named } from "../lib/audit";
 import { LedgerError } from "../lib/errors";
 import { ClosedMonthError } from "../ledger/periods";
-import { DAY, str, type Form } from "../lib/form";
+import { DAY, readForm, str, type Form } from "../lib/form";
 import { storedUpload } from "../lib/upload";
 import { fmtMoney, nowIso, ulid } from "../lib/util";
 import { listReceipts, newReceipts, receiptStatements, recordReceipts, sameReceipt, tooManyReceipts, type NewReceipts, type Receipt } from "../receipts";
 import { renewalReminder } from "../reminders-ai";
 import { AI_CONDITIONS, NO_CONDITIONS, aiConditionsForm, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
 import {
-  GL_RULE_PRIORITY, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, sameRules, saveRule, setRuleActive,
+  GL_RULE_PRIORITY, RULE_FIELDS, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, sameRules, saveRule, setRuleActive,
   type Rule, type RuleInput,
 } from "../rules";
 import { filesOf, type ConversationFiles, type StoredFile } from "./files";
@@ -519,9 +519,9 @@ const OWNER_PAID = {
       input: z.object({
         txn_date: DAY.describe("付款日期"),
         amount_cents: z.number().int().positive().describe("付了多少，美分，例如 96 美元是 9600"),
-        payee: z.string().min(1).max(200).describe("付給誰（店家、公司）"),
+        payee: TXN_FIELDS.payee.schema.min(1).describe("付給誰（店家、公司）"),
         category_code: z.string().describe("費用或資產分類代碼"),
-        description: z.string().max(500).optional().describe("買了什麼"),
+        description: TXN_FIELDS.description.schema.optional().describe("買了什麼"),
         file: z.number().int().min(1).optional().describe("當收據的檔案是對話裡的第幾個"),
       }),
       async propose(db, p, ctx) {
@@ -582,8 +582,6 @@ const ADJUST_BECAUSE = {
 
 const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
-const CategoryForm = z.object({ category_code: z.string().min(1), reason: z.string() });
-
 const CATEGORY = {
   tools: [
     proposeTool({
@@ -631,8 +629,8 @@ const CATEGORY = {
    * reason even if the month closed after the 提案 was made.
    */
   async confirm({ db, b, today, claim }, d) {
-    const f = CategoryForm.parse({ category_code: str(b[CARD_FIELDS.category_code]), reason: str(b[CARD_FIELDS.reason]) });
-    await correctCategory(db, d.txn_id, f, { today, commitWith: claim(d.txn_id) });
+    const { category_code } = readForm(b, { [CARD_FIELDS.category_code]: TXN_FIELDS.category_code });
+    await correctCategory(db, d.txn_id, { category_code, reason: str(b[CARD_FIELDS.reason]) }, { today, commitWith: claim(d.txn_id) });
     return d.txn_id;
   },
 } satisfies Kind<CategoryProposal, CardOf<"category">>;
@@ -665,11 +663,11 @@ const REMINDER_ADD = {
         "due_date 是到期日（會重複的填第一期）；repeat_months：0 不重複、1 每月、3 每季、12 每年（完成後系統自動排下一期）；category：renewal 續約、tax 報稅、other 其他。" +
         "每月的訂閱扣款不用提醒事項：提醒事項頁的訂閱清單從交易自動算出。Form 5472 和州年報系統會自己產生，不用提案。到期日、項目不清楚就先問負責人，不要猜。",
       input: z.object({
-        title: z.string().trim().min(1).max(DEADLINE_LIMITS.title).describe("項目，例如「註冊代理人續約」"),
+        title: DEADLINE_FIELDS.title.schema.trim().min(1).describe("項目，例如「註冊代理人續約」"),
         due_date: DAY.describe("到期日；會重複的填第一期"),
         repeat_months: z.literal(REPEAT_OPTIONS).describe("0 不重複、1 每月、3 每季、12 每年"),
         category: z.enum(DEADLINE_CATEGORIES).describe("renewal 續約、tax 報稅、other 其他"),
-        note: z.string().max(DEADLINE_LIMITS.note).optional().describe("說明，例如金額、從哪個帳戶扣"),
+        note: DEADLINE_FIELDS.note.schema.optional().describe("說明，例如金額、從哪個帳戶扣"),
       }),
       /** Its fields are checked by the tool's input, as the 提醒事項 page's form checks them; a duplicate is a warning. */
       async propose(db, p) {
@@ -688,7 +686,7 @@ const REMINDER_ADD = {
         "到期日和說明不用給：系統從最後一次扣款往後推下一期，說明寫上次扣款和近 13 個月的金額。reason 用一句繁體中文說明依據。",
       input: z.object({
         payee: z.string().min(1).max(200).describe("list_renewal_candidates 的 payee，照原樣"),
-        title: z.string().trim().min(1).max(DEADLINE_LIMITS.title).describe("項目，例如「Northwest 註冊代理人續約」"),
+        title: DEADLINE_FIELDS.title.schema.trim().min(1).describe("項目，例如「Northwest 註冊代理人續約」"),
         category: z.enum(DEADLINE_CATEGORIES).describe("renewal 續約、tax 報稅或規費、other 其他"),
         repeat_months: z.literal(RENEWAL_REPEATS).describe("3 每季、12 每年"),
         reason: z.string().trim().min(1).max(300).describe("依據，一句話"),
@@ -831,9 +829,9 @@ const COA_ADD = {
       input: z.object({
         code: z.string().describe("4 位數代碼，例如 6220"),
         type: z.enum(["income", "expense", "asset"]).describe("income 收入、expense 費用、asset 資本支出"),
-        name: z.string().max(COA_LIMITS.name).describe(`名稱，最多 ${COA_LIMITS.name} 字`),
-        description: z.string().max(COA_LIMITS.description).describe("什麼交易放這裡，AI 分類會照它判斷"),
-        irs_ref: z.string().max(COA_LIMITS.irs_ref).optional().describe("IRS 對應，例如「Schedule C 第 27a 行」"),
+        name: COA_FIELDS.name.schema.describe(`名稱，最多 ${COA_FIELDS.name.max} 字`),
+        description: COA_FIELDS.description.schema.describe("什麼交易放這裡，AI 分類會照它判斷"),
+        irs_ref: COA_FIELDS.irs_ref.schema.optional().describe("IRS 對應，例如「Schedule C 第 27a 行」"),
         always_review: z.boolean().optional().describe("是否一律人工確認，預設 false"),
       }),
       /** Checked as `createCategory` checks it (the code's pattern for its 類型, the text, a code already taken): any problem refuses it. */
@@ -886,12 +884,12 @@ const COA_EDIT = {
         "irs_ref 給空字串是清掉。代碼和類型不能改，也不能刪除科目：負責人要這樣做的話，請他到會計科目頁。",
       input: z.object({
         code: z.string().describe("要改的科目代碼"),
-        name: z.string().max(COA_LIMITS.name).optional(),
-        description: z.string().max(COA_LIMITS.description).optional().describe("AI 分類會照說明判斷"),
-        irs_ref: z.string().max(COA_LIMITS.irs_ref).optional().describe("空字串是清掉"),
+        name: COA_FIELDS.name.schema.optional(),
+        description: COA_FIELDS.description.schema.optional().describe("AI 分類會照說明判斷"),
+        irs_ref: COA_FIELDS.irs_ref.schema.optional().describe("空字串是清掉"),
         always_review: z.boolean().optional(),
         active: z.boolean().optional().describe("false 停用、true 啟用"),
-        sort_order: z.number().int().min(0).max(COA_LIMITS.sort_order).optional().describe("排序，小的在前"),
+        sort_order: COA_FIELDS.sort_order.schema.optional().describe("排序，小的在前"),
       }),
       /** Only fields it changes, checked as `updateCategory` checks them (a 會計科目 that must stay active, 規則 that use it). */
       async propose(db, { code, ...fields }) {
@@ -936,9 +934,9 @@ const COA_EDIT = {
 // ---- 規則: 新增, 修改, 啟用, 停用, GL code 對照 ----
 
 /** A 規則's fields as the AI gives them: the conditions that say how it gives them (src/rule-conditions.ts), and its 優先順序. */
-const RULE_FIELDS = {
+const AI_RULE_FIELDS = {
   ...AI_CONDITIONS.fields,
-  priority: z.number().int().min(1).max(999).optional().describe("優先順序，數字小的先比對，預設 100"),
+  priority: RULE_FIELDS.priority.schema.optional().describe(`優先順序，數字小的先比對，預設 ${RULE_FIELDS.priority.input.placeholder}`),
 };
 type RuleFieldsInput = { priority?: number; category_code?: string; auto_confirm?: boolean };
 
@@ -1002,7 +1000,7 @@ const RULE_ADD = {
         `條件至少要有一個：${AI_CONDITIONS.how}。設了的條件都符合才套用。${AI_CONDITIONS.cannot}` +
         "priority 是優先順序（1–999，數字小的先比對，預設 100）。auto_confirm true 是命中後直接確認、不用再到待確認；不確定就給 false（標成自動）。",
       input: z.object({
-        ...RULE_FIELDS,
+        ...AI_RULE_FIELDS,
         category_code: z.string().describe("分類代碼"),
         auto_confirm: z.boolean().describe("命中後直接確認（true）或標成自動、留給負責人看（false）"),
       }),
@@ -1041,7 +1039,7 @@ const RULE_EDIT = {
         "啟用或停用用 propose_rule_switch，GL code 對照用 propose_gl_mapping。不能刪除規則：負責人要刪的話，請他到規則頁。",
       input: z.object({
         id: z.string().describe("規則的 id（list_rules）"),
-        ...RULE_FIELDS,
+        ...AI_RULE_FIELDS,
         category_code: z.string().optional().describe("改成哪個分類"),
         auto_confirm: z.boolean().optional(),
       }),
@@ -1243,13 +1241,13 @@ const TXN_CHANGE = {
       description:
         "提案對帳上的一筆交易做負責人在待確認頁和交易明細頁做的事，一筆交易一個提案；先用 search_txns 或 get_txn 找到 txn_id。不會寫入，負責人在畫面上確認後才做。" +
         "action：confirm 是確認它目前的分類（待分類的不能確認；分類不對的話改用 propose_category_change，不要先確認）；" +
-        `edit 是改備註（note，最多 ${NOTE_MAX} 字，空字串是清掉）；` +
+        `edit 是改備註（note，最多 ${TXN_FIELDS.note.max} 字，空字串是清掉）；` +
         `reclassify 是請 AI 重新分類（hint 是給 AI 的補充說明，選填，最多 ${HINT_MAX} 字；負責人確認時才呼叫 AI，AI 的分類留在待確認，等負責人確認；已經確認過的不能）。` +
         "不能作廢交易：負責人要作廢的話，請他到交易明細頁。已關帳月份的交易要先解除關帳才能 confirm 或 reclassify；edit（改備註）不用，只改備註，分類和確認狀態不變。",
       input: z.object({
         txn_id: z.string(),
         action: z.enum(["confirm", "edit", "reclassify"]),
-        note: z.string().max(NOTE_MAX).optional().describe("edit：新的備註"),
+        note: TXN_FIELDS.note.schema.optional().describe("edit：新的備註"),
         hint: z.string().max(HINT_MAX).optional().describe("reclassify：給 AI 的補充說明"),
       }),
       async propose(db, p) {

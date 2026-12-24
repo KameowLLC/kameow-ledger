@@ -15,14 +15,14 @@ import {
 import { conversationFiles, fileUrl, filesOf, openFile, type StoredFile } from "../command/files";
 import { PRESETS, presetById } from "../command/presets";
 import { PRIMARY_AIS, type AiProvider } from "../ai/providers";
-import { MAX_COMMAND_FILES, retryTurn, startTurn } from "../command/run";
+import { MAX_COMMAND_FILES, MAX_COMMAND_TEXT, retryTurn, startTurn } from "../command/run";
 import {
   CARD_FIELDS, PROPOSAL_KINDS, confirmProposal, dismissProposal, proposalNow, proposalsNow,
   type Proposal, type ProposalKind, type ProposalNow, type ProposalResult, type ProposalRow, type ReminderChangeKind, type RuleSwitchKind, type TxnChangeKind,
 } from "../command/proposals";
 import { NEW_SORT_ORDER, deactivationBlocker, getCategories, type Category } from "../categories";
 import type { TxnRowData } from "../ledger/query";
-import { NOTE_MAX } from "../ledger/write";
+import { TXN_FIELDS } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
 import { CoaFields, NewCoaFields } from "./categories";
 import { ReminderFields } from "./deadlines";
@@ -216,7 +216,7 @@ const TXN_CHANGE_CARD: Card<TxnChangeKind> = {
       <Would would={would} />
       {x.kind === "txn_confirm" && txn && <input type="hidden" name={CARD_FIELDS.category_code} value={txn.category_code} />}
       {x.kind === "txn_edit" && (
-        <Field label="備註" id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} maxlength={NOTE_MAX} /></Field>
+        <Field label={TXN_FIELDS.note.label} id={`${id}-note`}><input id={`${id}-note`} type="text" name={CARD_FIELDS.note} value={x.note ?? ""} {...TXN_FIELDS.note.input} /></Field>
       )}
       {x.kind === "txn_reclassify" && (
         <Field label="給 AI 的補充說明（選填）" id={`${id}-hint`}><input id={`${id}-hint`} type="text" name={CARD_FIELDS.hint} value={x.hint ?? ""} maxlength={HINT_MAX} /></Field>
@@ -238,12 +238,12 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
     body: ({ data: o, file }, { id, cats }) => (
       <>
         <div class="row">
-          <Field label="日期" id={`${id}-txn_date`}><input id={`${id}-txn_date`} type="date" name="txn_date" value={o.txn_date} required /></Field>
-          <Field label="金額（美元）" id={`${id}-amount`}><input id={`${id}-amount`} type="text" name="amount" inputmode="decimal" value={fmtDollars(o.amount_cents)} required size={10} /></Field>
-          <div class="grow"><Field label="付給誰" id={`${id}-payee`}><input id={`${id}-payee`} type="text" name="payee" value={o.payee} required /></Field></div>
+          <Field label={TXN_FIELDS.txn_date.label} id={`${id}-txn_date`}><input id={`${id}-txn_date`} type="date" name="txn_date" value={o.txn_date} required /></Field>
+          <Field label={`${TXN_FIELDS.amount.label}（美元）`} id={`${id}-amount`}><input id={`${id}-amount`} type="text" name="amount" inputmode="decimal" value={fmtDollars(o.amount_cents)} required size={10} /></Field>
+          <div class="grow"><Field label={TXN_FIELDS.payee.label} id={`${id}-payee`}><input id={`${id}-payee`} type="text" name="payee" value={o.payee} {...TXN_FIELDS.payee.input} /></Field></div>
         </div>
         <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats.filter((c) => c.kind === "expense" || c.kind === "asset")} value={o.category_code} /></Field>
-        <Field label="說明" id={`${id}-description`}><input id={`${id}-description`} type="text" name="description" value={o.description ?? ""} /></Field>
+        <Field label={TXN_FIELDS.description.label} id={`${id}-description`}><input id={`${id}-description`} type="text" name="description" value={o.description ?? ""} {...TXN_FIELDS.description.input} /></Field>
         {file && (
           <label class="small row" style="gap:6px">
             <input type="checkbox" name={CARD_FIELDS.attach} value="1" checked />
@@ -262,8 +262,8 @@ const CARDS: { [K in ProposalKind]: Card<Family<K>> } = {
       <>
         <TxnNow txn={txn}><div class="muted">目前：{txn && cat(txn.effective_category_code)}</div></TxnNow>
         <Field label="改成" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} name={CARD_FIELDS.category_code} cats={cats} value={c.category_code} /></Field>
-        <Field label={adjust ? `調整原因（${adjust}）` : "原因"} id={`${id}-reason`}>
-          <input id={`${id}-reason`} type="text" name={CARD_FIELDS.reason} value={c.reason} required={!!adjust} />
+        <Field label={adjust ? `${TXN_FIELDS.reason.label}（${adjust}）` : "原因"} id={`${id}-reason`}>
+          <input id={`${id}-reason`} type="text" name={CARD_FIELDS.reason} value={c.reason} {...TXN_FIELDS.reason.input} required={!!adjust} />
         </Field>
       </>
     ),
@@ -503,7 +503,7 @@ export const Composer: FC<{ conversationId?: string; text?: string }> = ({ conve
     <form class="composer" method="post" action={action} hx-post={action} hx-target="#chat" hx-swap="beforeend" hx-encoding="multipart/form-data" hx-disabled-elt="find button[type=submit]">
       {/* One box, as a chat's: the text on top, 附檔案 and 送出 along its foot */}
       <div class="composer-box">
-        <textarea name="text" rows={2} maxlength={4000} placeholder={conversationId ? "接著問，或請 AI 再記一筆…" : "問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？"} aria-label="訊息" autofocus={!conversationId}>{text ?? ""}</textarea>
+        <textarea name="text" rows={2} maxlength={MAX_COMMAND_TEXT} placeholder={conversationId ? "接著問，或請 AI 再記一筆…" : "問帳，或請 AI 記一筆，例如：三月 AWS 一共花了多少？"} aria-label="訊息" autofocus={!conversationId}>{text ?? ""}</textarea>
         <div class="composer-bar">
           <label class="btn ghost" title={`附發票、收據的照片或 PDF（最多 ${MAX_COMMAND_FILES} 個）`}>
             ＋ 附檔案

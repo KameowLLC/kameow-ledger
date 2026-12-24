@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { assertOpen, checkClose, checkUnclosedPeriods, closeBoard, listPeriods, lockedPeriods, lockPeriod, unclosedPeriods, unlockPeriod } from "../src/ledger/periods";
 import { reconcileBalances } from "../src/ledger/reconcile";
 import { conditionHolds } from "../src/alerts";
-import { MAX_MANUAL_CENTS, NOTE_MAX, confirmTxn, correctCategory, createManualTxn, getTxn, manualTxnProblems, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
+import { MAX_MANUAL_CENTS, TXN_FIELDS, confirmTxn, correctCategory, createManualTxn, getTxn, manualTxnProblems, updateTxnByUser, updateTxnNote, upsertSourceTxn, voidManualTxn, type Txn } from "../src/ledger/write";
 import { auditHistory } from "../src/lib/audit";
 import { buildReport } from "../src/reports/report";
 import { bankReports, categorise, count, db, freshDb, lock, one, post, racing, src } from "./helpers";
@@ -539,11 +539,11 @@ describe("a 交易's 備註 is commentary, not an accounting field: it changes i
 });
 
 describe("the write module owns a 交易's 備註 limit and the 分類 a 確認 was decided on", () => {
-  const LONG = "x".repeat(NOTE_MAX + 1);
-  const TOO_LONG = { status: 400, message: `備註最多 ${NOTE_MAX} 個字` };
+  const LONG = "x".repeat(501);
+  const TOO_LONG = { status: 400, message: "備註最多 500 字" };
 
   it("a 備註 longer than 500 is refused by every write of a 備註, with nothing written; 500 is taken", async () => {
-    expect(NOTE_MAX).toBe(500);
+    expect(TXN_FIELDS.note.max).toBe(500);
     const t = await upsertSourceTxn(db(), src());
     await categorise(t.id, "6200", { review: "needs_review", confidence: 0.6 });
     const entries = await count("audit_log WHERE entity_id = ?", t.id);
@@ -551,22 +551,22 @@ describe("the write module owns a 交易's 備註 limit and the 分類 a 確認 
     await expect(updateTxnByUser(db(), t.id, { category_code: "6210", note: LONG })).rejects.toMatchObject(TOO_LONG);
     await expect(createManualTxn(db(), { account_id: "owner_paid", txn_date: "2026-03-05", amount_cents: -4200, payee: "Example Paper Co", category_code: "6200", note: LONG }, "2026-03-20")).rejects.toMatchObject(TOO_LONG);
     expect([(await getTxn(db(), t.id))!.note, await count("audit_log WHERE entity_id = ?", t.id), await count("transactions WHERE source = 'manual'")]).toEqual([null, entries, 0]);
-    expect((await updateTxnNote(db(), t.id, "x".repeat(NOTE_MAX))).note).toHaveLength(NOTE_MAX);
+    expect((await updateTxnNote(db(), t.id, "x".repeat(500))).note).toHaveLength(500);
   });
 
   it("a 調整's reason, which both its entries keep as their 備註, is held to the same limit", async () => {
     const a = await upsertSourceTxn(db(), src({ amount_cents: -4900 }));
     await updateTxnByUser(db(), a.id, { category_code: "6200" });
     await lock("2026-03");
-    await expect(correctCategory(db(), a.id, { category_code: "6210", reason: LONG }, { today: "2026-04-08" })).rejects.toMatchObject(TOO_LONG);
+    await expect(correctCategory(db(), a.id, { category_code: "6210", reason: LONG }, { today: "2026-04-08" })).rejects.toMatchObject({ status: 400, message: "調整原因要填，最多 500 字" });
     expect(await count("transactions WHERE adjusts_txn_id = ?", a.id)).toBe(0);
-    expect((await correctCategory(db(), a.id, { category_code: "6210", reason: "x".repeat(NOTE_MAX) }, { today: "2026-04-08" })).via).toBe("adjust");
+    expect((await correctCategory(db(), a.id, { category_code: "6210", reason: "x".repeat(500) }, { today: "2026-04-08" })).via).toBe("adjust");
   });
 
   it("the 交易明細 page's 備註 form is refused on the server too", async () => {
     const t = await upsertSourceTxn(db(), src());
     const res = await post(`/transactions/${t.id}/note`, { note: LONG });
-    expect([res.status, await res.text()]).toEqual([400, `備註最多 ${NOTE_MAX} 個字`]);
+    expect([res.status, await res.text()]).toEqual([400, "備註最多 500 字"]);
     expect((await getTxn(db(), t.id))!.note).toBeNull();
   });
 

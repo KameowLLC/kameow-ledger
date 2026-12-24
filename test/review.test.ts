@@ -190,7 +190,7 @@ describe("確認一筆交易", () => {
     await lock("2026-01");
     // Without a reason it cannot be a 調整: a caller with no reason field gets the edit's refusal, a blank reason is asked for
     await expect(correctCategory(db(), closed.id, { category_code: "6210" })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("請用「調整」") });
-    await expect(correctCategory(db(), closed.id, { category_code: "6210", reason: " " })).rejects.toThrow("請填寫調整原因");
+    await expect(correctCategory(db(), closed.id, { category_code: "6210", reason: " " })).rejects.toThrow("調整原因要填，最多 500 字");
     expect(await correctCategory(db(), closed.id, { category_code: "6210", reason: "其實是 AI 服務" }, { today: "2026-03-20" })).toMatchObject({ via: "adjust" });
     expect(await count("transactions WHERE adjusts_txn_id = ? AND txn_date = '2026-03-20'", closed.id)).toBe(2);
     expect((await getTxn(db(), closed.id))!.category_code).toBe("6200");

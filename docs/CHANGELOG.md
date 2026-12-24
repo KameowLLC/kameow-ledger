@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format follows
   follows from it.
 - Staging backs up when it has the secret `CF_API_TOKEN`. If another backup
   setting is then missing, the backup fails with a 警示, as in production.
+- A form that is refused names every field that is wrong, in the page's words.
+- A 會計科目 whose 排序 is left empty is listed after the ones the system comes
+  with, not first.
 
 ### Fixed
 
@@ -68,3 +71,7 @@ All notable changes to this project are documented here. The format follows
   files.
 - A job that was cut off reads as failed on 總覽 and 紀錄 after 15 minutes, not as
   running until it is run again, and the next daily run raises its 警示.
+- 設定: a number left empty is refused. AI 信心度門檻 and the number of 交易 for
+  the ticked 規則 box were saved as 0.
+- The 說明 of a 新增交易 (500 characters) and the reason for 解除關帳 (300) are
+  limited by the server too, not only by the page.
