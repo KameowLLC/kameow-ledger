@@ -2,7 +2,7 @@
 // repository, and deploy/deploy.mjs merges them over this file (docs/deployment.md). It also fills in what follows from
 // them, for production and staging alike:
 //   vars.D1_DATABASE_ID   the database_id of DB: the daily backup exports it
-//   vars.SITE_URL         the first custom domain in routes: the links in mails
+//   vars.SITE_URL         the custom domain in routes (of several the first, unless SITE_URL names one): the links in mails
 //   workflows[].name      the installation's Worker name in place of the one here
 //   send_email            the binding EMAIL, when STATUS_EMAIL_FROM is set
 {
@@ -68,7 +68,8 @@
         }
       ],
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "ledger-staging-backups" }],
-      // For `npm run dev:sandbox`, which reads this file as it is. A mail sent there is only written to a local file
+      // For `npm run dev:sandbox`, which reads this file as it is, as is the sender below. A mail sent there is only
+      // written to a local file
       "send_email": [{ "name": "EMAIL" }],
       "workflows": [
         { "name": "ledger-staging-sync", "binding": "SYNC", "class_name": "SyncWorkflow" },

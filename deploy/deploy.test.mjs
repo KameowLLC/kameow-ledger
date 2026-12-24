@@ -89,6 +89,16 @@ test("and is refused when they do not, without showing the IDs", () => {
   }
 });
 
+test("with several custom domains, SITE_URL says which of them mails link to; without it, the first", () => {
+  const routes = [...own.routes, { pattern: "Books.test", custom_domain: true }];
+  for (const target of TARGETS) {
+    const url = (vars) => settings(target, { ...own, routes, vars }).vars.SITE_URL;
+    assert.equal(url({}), "https://ledger.books.test");
+    assert.equal(url({ SITE_URL: "https://books.test/" }), "https://books.test");
+    assert.throws(() => url({ SITE_URL: "https://old.test" }), /SITE_URL and routes differ/);
+  }
+});
+
 test("a site without a custom domain states its own address, and has to when it sends mail", () => {
   const SITE_URL = "https://books.test/ledger";
   const STATUS_EMAIL_FROM = "ledger@books.test";
@@ -96,6 +106,10 @@ test("a site without a custom domain states its own address, and has to when it 
     for (const routes of [["books.test/ledger/*"], []]) {
       const vars = (own) => settings(target, { routes, vars: own }).vars;
       assert.equal(vars({ SITE_URL, STATUS_EMAIL_FROM }).SITE_URL, SITE_URL);
+      // The sender here is an example for running it on this computer, not one of the installation's
+      assert.deepEqual([vars({}).STATUS_EMAIL_FROM, vars({}).SITE_URL], ["", undefined]);
+      for (const wrong of ["books.test/ledger", "http://books.test/ledger", "https://"])
+        assert.throws(() => vars({ SITE_URL: wrong }), { message: `${target}: SITE_URL has to be a whole address, with https:// in front.` });
       assert.equal(vars({ STATUS_EMAIL_FROM: "" }).SITE_URL, undefined);
       assert.throws(() => vars({ STATUS_EMAIL_FROM }), {
         message: `${target}: mails link to the site, and routes has no custom domain to take its address from. Give it in vars, as SITE_URL.`,
@@ -109,13 +123,42 @@ test("staging has nothing of production's: it would sync the sandbox into the bo
   const over = (of, own) => (own?.constructor === Object ? { ...of, ...Object.fromEntries(Object.entries(own).map(([k, v]) => [k, over(of?.[k], v)])) } : own);
   for (const [what, own] of Object.entries({
     name: { name: production.name },
-    routes: { routes: production.routes },
     "d1_databases.database_id": { d1_databases: [{ binding: "DB", database_id: ID }] },
     "r2_buckets.bucket_name": { r2_buckets: production.r2_buckets },
     "workflows.name": { workflows: [{ binding: "SYNC", name: production.workflows[0].name }] },
   }))
     assert.throws(() => share(own), { message: `staging: ${what} is production's. Give staging its own.` });
   assert.ok(env.staging);
+});
+
+test("nor does it answer at an address of production's, however the two write it", () => {
+  const domain = (pattern) => ({ pattern, custom_domain: true });
+  const SITE_URL = "https://books.test/ledger";
+  const both = (production, staging) => merge(base, { ...production, env: { staging } });
+  const taken = { message: "staging: routes takes requests of production's. Give staging an address of its own." };
+  for (const [production, staging] of [
+    [domain("ledger.books.test"), "ledger.books.test/*"],
+    [domain("ledger.books.test"), { pattern: "ledger.books.test/staging/*", zone_name: "books.test" }],
+    [domain("ledger.books.test"), "*books.test/*"],
+    [domain("ledger.books.test"), "https://*.books.test/*"],
+    [domain("ledger.books.test"), domain("Ledger.Books.test")],
+    ["ledger.books.test/*", domain("ledger.books.test")],
+    ["*.books.test/*", domain("ledger-staging.books.test")],
+    ["books.test/ledger/*", "books.test/ledger/staging/*"],
+  ])
+    assert.throws(() => both({ routes: [production] }, { routes: [staging] }), taken, JSON.stringify([production, staging]));
+  for (const [production, staging] of [
+    [domain("ledger.books.test"), domain("ledger-staging.books.test")],
+    [domain("ledger.books.test"), "books.test/*"],
+    [domain("books.test"), "*.books.test/*"],
+    ["books.test/ledger/*", "books.test/staging/*"],
+  ])
+    both({ routes: [production] }, { routes: [staging] });
+
+  // Without a custom domain each says where its mails link to
+  const at = (path, SITE_URL) => ({ routes: [`books.test/${path}/*`], vars: { SITE_URL } });
+  both(at("ledger", SITE_URL), at("staging", "https://books.test/staging"));
+  assert.throws(() => both(at("ledger", SITE_URL), at("staging", `${SITE_URL}/`)), { message: "staging: vars.SITE_URL is production's. Give staging its own." });
 });
 
 test("a renamed Worker gets Workflows of its own: two installations in one account must not share one", () => {
@@ -308,14 +351,21 @@ test("nor a file that is only in app/: wrangler applies every migration it finds
   const local = join(ledger, "app/migrations/0099_mine.sql");
   mkdirSync(join(ledger, "app/migrations"), { recursive: true });
   writeFileSync(local, "DROP TABLE transactions;\n");
-  for (const hidden of ["", "git config --global status.showUntrackedFiles no; "]) {
-    const { status, output } = sh(`${hidden}./deploy.sh production`, { input: "y\n", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") });
-    assert.deepEqual([status, calls()], [1, []]);
+  // Also when git was told to say nothing of it: for every repository, for this one, or in the folder itself
+  for (const hidden of [
+    "",
+    "git config --global status.showUntrackedFiles no",
+    "echo '*.sql' > ../ignored; git config --global core.excludesFile $PWD/../ignored",
+    "echo '*.sql' >> $(git -C app rev-parse --git-dir)/info/exclude",
+    "echo '*' > app/migrations/.gitignore",
+  ]) {
+    const { status, output } = sh(`${hidden}\n./deploy.sh production`, { input: "y\n", GIT_CONFIG_GLOBAL: join(dir, "gitconfig") });
+    assert.deepEqual([status, calls()], [1, []], hidden);
     assert.match(output, /Not deployed\. app\/ has files that are not in kameow-ledger: migrations\/0099_mine\.sql/);
   }
-  // Notes beside app/ go nowhere, and staging gets the folder as it is
-  rmSync(local);
-  writeFileSync(join(ledger, "notes.txt"), "mine\n");
+  // Notes beside app/ go nowhere, what macOS leaves in a folder it showed does no harm, and staging gets the folder as it is
+  rmSync(join(ledger, "app/migrations"), { recursive: true });
+  for (const name of ["app/.DS_Store", "app/deploy/.DS_Store", "notes.txt"]) writeFileSync(join(ledger, name), "mine\n");
   done("./deploy.sh production", { input: "y\n" });
 });
 

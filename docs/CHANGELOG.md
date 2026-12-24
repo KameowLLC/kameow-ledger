@@ -122,10 +122,10 @@ All notable changes to this project are documented here. The format follows
   exporting the old one.
 - Two installations in one Cloudflare account no longer share Workflows when only
   `name` was changed.
-- A deployment stops when staging has production's database, bucket, address or
-  name, and when a site without a custom domain sends mail but has no `SITE_URL`.
-  One to production also stops when `app/` has a file that is not in this
-  repository: a migration left there was applied.
+- A deployment stops when staging has production's database, bucket or name, or
+  answers at an address of production's, and when a site without a custom domain
+  sends mail but has no `SITE_URL`. One to production also stops when `app/` has a
+  file that is not in this repository: a migration left there was applied.
 - A private repository made from the template ignores `.env` and `.dev.vars`
   files.
 - A job that was cut off reads as failed on 總覽 and 紀錄 after 15 minutes, not as

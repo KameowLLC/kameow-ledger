@@ -102,7 +102,8 @@ see each new version before production gets it.
 
 2. Set the same values under `env.staging`, which inherits nothing from
    production. It needs [sign-in](#sign-in) of its own. `deploy.sh` refuses
-   settings in which the two share a database, a bucket, an address or a name.
+   settings in which the two share a database, a bucket or a name, or in which one
+   answers at an address of the other's.
 3. Copy `secrets.example` to `.secrets.staging` and fill it in: a Mercury token
    made in the sandbox, and Stripe test keys (`rk_test_…`). Staging makes no
    backups unless you give it a `CF_API_TOKEN`.
@@ -131,8 +132,8 @@ git pull
 ```
 
 Production gets what `main` has on GitHub and nothing else: `deploy.sh` refuses
-if your folder differs or `app/` has a file of its own, shows the version and
-asks first.
+if your folder differs or `app/` has a file of its own, also one your git ignores,
+shows the version and asks first.
 
 - **Update now**: run the `follow` workflow from the Actions tab.
 - **Stay on a version**: disable the `follow` workflow on the Actions tab.
@@ -146,7 +147,9 @@ asks first.
   ```
 
 - **Go back**: disable `follow`, run `git -C app checkout <commit>`, commit, push
-  and deploy. The database keeps its newer tables.
+  and deploy. The database keeps its newer tables. If 對帳 shows an account whose
+  交易 are not all read yet, let that import finish first: an older version may not
+  know where it stopped.
 
 GitHub counts at least a minute for every run in a private repository, so once
 an hour is about 720 minutes a month. For fewer, change the `cron` line.
