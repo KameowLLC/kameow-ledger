@@ -1,14 +1,16 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { loadContext } from "../src/classify/engine";
 import { runSync } from "../src/jobs";
 import { PartialFailure, runJob } from "../src/job-runs";
 import { closeBoard } from "../src/ledger/periods";
 import { bookBalances } from "../src/ledger/reconcile";
+import { sourceTxnsByExternalId } from "../src/ledger/write";
 import { runSyncRound, syncProgress, type SyncRequest } from "../src/sync-workflow";
 import { syncMercury } from "../src/sync/mercury";
 import { memoryMercury, type MercuryRecords, type MercurySource, type MercuryTxn, type TreasuryTxn } from "../src/sync/mercury-source";
 import { MAX_WRITES_PER_RUN, syncRound } from "../src/sync/round";
-import { syncStripe } from "../src/sync/stripe";
+import { recordStripeBalanceTxn, syncStripe } from "../src/sync/stripe";
 import { memoryStripes, type StripeBalanceTxnRecord, type StripeConnect, type StripeRecords } from "../src/sync/stripe-source";
 import { envWith } from "./env";
 import { count, db, fakeAi, freshDb, html, one, syncRequest } from "./helpers";
@@ -218,6 +220,108 @@ describe("a listing that gives the newest first (Stripe, Treasury)", () => {
     // Goes on where it stopped until a page writes nothing, then looks at the top once
     expect(await pagesRead()).toEqual({ pages: 4, inserted: 3, more: false });
     expect(await count("transactions")).toBe(26);
+  });
+
+  /** The same Stripe: its listing fails from the nth page read on */
+  const breaksAt = (good: StripeConnect, n: number): StripeConnect => {
+    let pages = 0;
+    return (a) => {
+      const s = good(a);
+      return { ...s, page: async (at, limit) => { if (++pages >= n) throw new Error("Stripe API 回應 500"); return s.page(at, limit); } };
+    };
+  };
+  const untilDone = async (connect: StripeConnect, budget = 100) => {
+    for (let runs = 1; (await syncStripe(db(), CONFIG, connect, { ...OPTS, budget })).more; runs++) expect(runs).toBeLessThan(50);
+  };
+
+  it("a run that fails just below what an earlier one was cut short in leaves nothing unread", async () => {
+    const records = stripeAccount("acct_test1", fees(2));
+    const connect = memoryStripes({ rk_test_a: records });
+    await untilDone(connect);
+    Object.assign(records, stripeAccount("acct_test1", fees(12)));
+    // Cut short within the first page; the next run finishes that page and fails on the one below it
+    expect(await syncStripe(db(), CONFIG, connect, { ...OPTS, budget: 1 })).toMatchObject({ inserted: 1, more: true });
+    await expect(syncStripe(db(), CONFIG, breaksAt(connect, 2), OPTS)).rejects.toThrow("500");
+    await untilDone(connect);
+    expect(await count("transactions")).toBe(12);
+    expect(await balances()).toEqual({ stripe_acct_test1: "matched" });
+  });
+
+  it("nor does a run that fails below a page it recorded whole", async () => {
+    const records = stripeAccount("acct_test1", fees(2));
+    const connect = memoryStripes({ rk_test_a: records });
+    await untilDone(connect);
+    Object.assign(records, stripeAccount("acct_test1", fees(12)));
+    await expect(syncStripe(db(), CONFIG, breaksAt(connect, 2), OPTS)).rejects.toThrow("500");
+    await untilDone(connect);
+    expect(await count("transactions")).toBe(12);
+  });
+
+  it("a page with nothing for the books (another currency) is not taken for the end of what is new", async () => {
+    const records = stripeAccount("acct_test1", fees(2));
+    const connect = memoryStripes({ rk_test_a: records });
+    await untilDone(connect);
+    const euros = ["e2", "e1"].map((x) => ({ ...bt(`txn_test_${x}`), currency: "eur" }));
+    Object.assign(records, stripeAccount("acct_test1", [...euros, ...fees(5)]));
+    await untilDone(connect);
+    expect(await count("transactions")).toBe(5);
+  });
+
+  it("a run that another one overlaps leaves nothing unread, whichever ends last", async () => {
+    const records = stripeAccount("acct_test1", fees(2));
+    const connect = memoryStripes({ rk_test_a: records });
+    await untilDone(connect);
+    Object.assign(records, stripeAccount("acct_test1", fees(14)));
+    // While the daily run waits for its first page, a whole 立刻同步 round records that page and one more, and is cut short
+    let first = true;
+    const slow: StripeConnect = (a) => {
+      const s = connect(a);
+      return { ...s, page: async (at, limit) => { if (first) { first = false; await syncStripe(db(), CONFIG, connect, { ...OPTS, budget: 4 }); } return s.page(at, limit); } };
+    };
+    await syncStripe(db(), CONFIG, slow, OPTS);
+    await untilDone(connect);
+    expect(await count("transactions")).toBe(14);
+    expect(await balances()).toEqual({ stripe_acct_test1: "matched" });
+  });
+
+  it("a run that ends after one that began later does not take back that the account was read up to the later balance", async () => {
+    const connect = memoryStripes({ rk_test_a: stripeAccount("acct_test1", fees(3)) });
+    let first = true;
+    const slow: StripeConnect = (a) => {
+      const s = connect(a);
+      return { ...s, page: async (at, limit) => { if (first) { first = false; await syncStripe(db(), CONFIG, connect, OPTS); } return s.page(at, limit); } };
+    };
+    await syncStripe(db(), CONFIG, slow, OPTS);
+    expect(await balances()).toEqual({ stripe_acct_test1: "matched" });
+  });
+
+  it("whatever cuts it short, once a run ends with nothing left every 交易 is in the ledger", async () => {
+    // The same made-up histories every time
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let history = 0; history < 12; history++) {
+      const [acct, ours] = [`acct_h${history}`, `account_id = 'stripe_acct_h${history}'`];
+      const made = (n: number) => stripeAccount(acct, fees(n, `txn_h${history}_`));
+      let n = 1 + random(8);
+      const records = made(n);
+      const connect = memoryStripes({ rk_test_a: records });
+      for (let step = 0; step < 12; step++) {
+        const run = (c: StripeConnect) => syncStripe(db(), CONFIG, c, { ...OPTS, budget: 1 + random(8) }).catch(() => null);
+        const what = random(5);
+        if (what === 0) Object.assign(records, made((n += 1 + random(9))));
+        else if (what === 1) await run(breaksAt(connect, 2 + random(2)));
+        else if (what === 2) await Promise.all([run(connect), run(connect)]);
+        else if (what === 3 && (await count(`money_accounts WHERE id = 'stripe_${acct}'`))) {
+          // The webhook records one from anywhere in the listing
+          const b = records.balanceTransactions![random(n)];
+          const known = await sourceTxnsByExternalId(db(), "stripe", [b.id]);
+          await recordStripeBalanceTxn(db(), connect({ name: "Example A", key: "rk_test_a" }), b, { accountId: `stripe_${acct}`, livemode: false, known, ctx: await loadContext(db()), today: OPTS.today });
+        } else await run(connect);
+      }
+      await untilDone(connect, 5);
+      expect([history, await count(`transactions WHERE ${ours}`)]).toEqual([history, n]);
+      expect((await balances())[`stripe_${acct}`]).toBe("matched");
+    }
   });
 
   it("Treasury's too: one that arrives between two runs of its import is there at the end", async () => {

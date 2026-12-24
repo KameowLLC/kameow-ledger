@@ -65,7 +65,9 @@ All notable changes to this project are documented here. The format follows
   on with the others, counts what they brought, and says when something is left
   instead of 全部完成.
 - Stripe and Treasury: what arrives while a long import is under way is read when
-  it ends, and a first import that failed halfway goes on to the oldest 交易.
+  it ends, and a sync that failed halfway, was cut short or ran beside another one
+  leaves no 交易 unread. The first sync after this update reads each account's
+  whole listing once.
 - A month whose 關帳 was cut off before its files were stored has a 警示.
 - Two 關帳 sent at once no longer show an error, and a 交易 that arrives at that
   moment keeps the month open.

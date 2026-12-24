@@ -82,10 +82,26 @@ describe("資料表遷移", () => {
       env.DB.prepare("INSERT INTO money_accounts (id, name, kind, subtype, source, external_id, opening_date, sync_position) VALUES ('mercury_A1', 'Checking', 'bank', 'deposit', 'mercury', 'A1', '2025-06-01', ?)").bind(bank),
       env.DB.prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('mercury_cursors', ?, 'x'), ('company_name', '\"Example LLC\"', 'x')").bind(JSON.stringify({ mercury_A1: JSON.parse(bank) })),
     ]);
-    await applyD1Migrations(env.DB, all.slice(i));
+    await applyD1Migrations(env.DB, all.slice(i, i + 1));
     expect(await count("settings WHERE key = 'mercury_cursors'")).toBe(0);
     expect(await one("SELECT sync_position FROM money_accounts WHERE id = 'mercury_A1'")).toEqual({ sync_position: bank });
     expect(await one("SELECT value_json FROM settings WHERE key = 'company_name'")).toEqual({ value_json: '"Example LLC"' });
+  });
+
+  it("read_to: an import cut short before goes on at its page; how far down each listing was read is not known", async () => {
+    await reset();
+    const all = env.TEST_MIGRATIONS;
+    const i = all.findIndex((m) => m.name.endsWith("_read_to.sql"));
+    expect(i).toBeGreaterThan(0);
+    await applyD1Migrations(env.DB, all.slice(0, i));
+    const add = "INSERT INTO money_accounts (id, name, kind, subtype, source, external_id, opening_date, sync_position) VALUES";
+    await env.DB.batch([
+      env.DB.prepare(`${add} ('mercury_A1', 'Checking', 'bank', 'deposit', 'mercury', 'A1', '2025-06-01', '{"start":"2025-04-02","offset":200}')`),
+      env.DB.prepare(`${add} ('mercury_A2', 'Savings', 'bank', 'deposit', 'mercury', 'A2', '2025-06-01', NULL)`),
+    ]);
+    await applyD1Migrations(env.DB, all.slice(i, i + 1));
+    const { results } = await env.DB.prepare("SELECT sync_position, read_to FROM money_accounts WHERE source = 'mercury' ORDER BY id").all();
+    expect(results).toEqual([{ sync_position: '{"page":{"start":"2025-04-02","offset":200}}', read_to: null }, { sync_position: null, read_to: null }]);
   });
 
   it("command_provider: an AI 指令 conversation records the AI it started with, and every one so far started on Claude", async () => {

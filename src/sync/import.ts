@@ -4,9 +4,14 @@
 //
 // What differs between the sources is their adapter, one AccountListing per account: where its listing starts, its
 // pages, and how an entry is recorded (src/sync/mercury.ts, src/sync/stripe.ts). This module alone reads and writes how
-// far an account has been read: `sync_position` (where an import cut short goes on; NULL when none is under way) and
-// `last_synced_at` (when the source reported the balance everything has been read up to). Whether an account's balance
-// can be compared follows from the two: readToBalanceSql in src/ledger/accounts.ts.
+// far an account has been read:
+// - `sync_position`: where an import cut short goes on (Position); NULL when none is under way.
+// - `last_synced_at`: when the source reported the balance everything has been read up to. Whether an account's balance
+//   can be compared follows from these two: readToBalanceSql in src/ledger/accounts.ts.
+// - `read_to`, of a listing that gives the newest first: the newest entry there was then. A run reads down to it at least.
+//   That a page has nothing new does not mean that what is below it is in the ledger: a run that failed after it, a
+//   webhook or another run at the same time may have recorded that page and nothing else.
+// Two runs at once (the daily one and 立刻同步) read an account each on its own, and every entry is recorded once.
 import { loadContext, type ClassifyContext } from "../classify/engine";
 import { PartialFailure } from "../job-runs";
 import { lockedPeriods } from "../ledger/periods";
@@ -74,6 +79,14 @@ export interface ImportResult {
   ctx: ClassifyContext;
 }
 
+/** Where an import cut short goes on */
+interface Position<P> {
+  page: P;
+  /** Of a listing that gives the newest first: the newest entry when this reading of it began, and the one it reads down to (none: to the end) */
+  newest?: string | null;
+  downTo?: string | null;
+}
+
 /** The account's row, made or brought up to date, and how far it has been read. */
 async function saveAccount<E, P>(db: D1Database, a: AccountListing<E, P>["account"]) {
   return (await db
@@ -81,10 +94,10 @@ async function saveAccount<E, P>(db: D1Database, a: AccountListing<E, P>["accoun
       `INSERT INTO money_accounts (id, name, kind, subtype, source, external_id, opening_balance_cents, opening_date, source_balance_cents, source_balance_at)
        VALUES (?, ?, 'bank', ?, ?, ?, 0, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, subtype = excluded.subtype, source_balance_cents = excluded.source_balance_cents, source_balance_at = excluded.source_balance_at
-       RETURNING opening_date, last_synced_at, sync_position`,
+       RETURNING opening_date, last_synced_at, sync_position, read_to`,
     )
     .bind(a.id, a.name, a.subtype, a.source, a.external_id, a.opening_date, a.balance_cents, a.balance_at)
-    .first<{ opening_date: string; last_synced_at: string | null; sync_position: string | null }>())!;
+    .first<{ opening_date: string; last_synced_at: string | null; sync_position: string | null; read_to: string | null }>())!;
 }
 
 /**
@@ -115,44 +128,51 @@ export async function importAccounts<E, P>(db: D1Database, accounts: AccountToIm
     const { id, source, balance_at } = a.account;
     const row = await saveAccount(db, a.account);
     const inLedger = (entries: E[]) => sourceTxnsByExternalId(db, source, entries.flatMap((e) => a.externalIds(e)));
-    let page = row.sync_position ? (JSON.parse(row.sync_position) as P) : a.first(row);
+    let position: Position<P> = row.sync_position ? (JSON.parse(row.sync_position) as Position<P>) : { page: a.first(row), downTo: row.read_to };
+    /** Keeps how far this run got, unless one that began after it has read the account to its end meanwhile */
+    const keep = (columns: string, ...binds: (string | null)[]) =>
+      db.prepare(`UPDATE money_accounts SET ${columns} WHERE id = ? AND COALESCE(last_synced_at, '') <= ?`).bind(...binds, id, balance_at).run();
     // The page is read again next time: what this run recorded of it is in the ledger by then and costs no write
     const cutShort = async () => {
-      await db.prepare("UPDATE money_accounts SET sync_position = ? WHERE id = ?").bind(JSON.stringify(page), id).run();
+      await keep("sync_position = ?", JSON.stringify(position));
       return false;
     };
     let resumed = row.sync_position !== null;
-    /** The listing was read to its end before, so what is older than all of that is in the ledger */
-    let readBefore = row.last_synced_at !== null;
+    /** The entry to read down to has been seen */
+    let reached = false;
     const seen = new Set<string>();
 
     while (true) {
       if (budget <= 0) return cutShort();
-      const { entries, next } = await a.page(page);
+      const { entries, next } = await a.page(position.page);
+      if (a.newestFirst && entries.length) position.newest ??= a.externalIds(entries[0])[0];
       const known = await inLedger(entries);
       let news = false;
       for (const e of entries) {
         if (budget <= 0) return cutShort();
         stats.seen++;
-        for (const x of a.externalIds(e)) seen.add(x);
+        for (const x of a.externalIds(e)) {
+          seen.add(x);
+          reached ||= x === position.downTo;
+        }
         if (await record(a, e, known)) news = true;
       }
-      // Newest first: after a page without news, the rest is older and in the ledger already
-      if (next && !(a.newestFirst && readBefore && !news)) {
-        page = next;
+      // Newest first: once down to that entry, and on a page the ledger has already, the rest is in the ledger too
+      if (next && !(reached && !news)) {
+        position = { ...position, page: next };
         continue;
       }
       if (!a.newestFirst || !resumed) break;
-      // What the source made since the import was cut short is at the top, above the page this run went on at
-      page = a.first(row);
+      // What the source made since the import was cut short is at the top, above what that run began with
+      position = { page: a.first(row), downTo: position.newest };
       resumed = false;
-      readBefore = true;
+      reached = false;
     }
     for await (const e of a.unlisted?.(seen) ?? []) {
       if (budget <= 0) return cutShort();
       await record(a, e, await inLedger([e]));
     }
-    await db.prepare("UPDATE money_accounts SET last_synced_at = ?, sync_position = NULL WHERE id = ?").bind(balance_at, id).run();
+    await keep("last_synced_at = ?, read_to = ?, sync_position = NULL", balance_at, position.newest ?? null);
     return true;
   }
 
