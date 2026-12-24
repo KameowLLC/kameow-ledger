@@ -9,7 +9,7 @@ beforeEach(freshDb);
 
 
 const state = (over: Partial<TxnState> = {}): TxnState => ({
-  status: "posted", source: "mercury", review_status: "needs_review", txn_date: "2026-03-10", amount_cents: -4900, adjusts_txn_id: null,
+  status: "posted", source: "mercury", review_status: "needs_review", txn_date: "2026-03-10", amount_cents: -4900, adjusts_txn_id: null, raw_json: null,
   category_code: "6200", effective_category_code: "6200", locked: 0, ...over,
 });
 const on = (t: TxnState) => Object.entries(txnActions(t)).filter(([, v]) => v).map(([k]) => k).sort();

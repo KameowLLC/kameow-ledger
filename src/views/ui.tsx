@@ -1,6 +1,7 @@
 import type { Child, FC } from "hono/jsx";
 import { APP_NAME, type Theme } from "../settings";
 import type { Category } from "../categories";
+import { UNCATEGORIZED } from "../category-roles";
 import type { TxnRowData } from "../ledger/query";
 import { txnActions, type Txn } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
@@ -162,10 +163,15 @@ export const Money: FC<{ cents: number; signed?: boolean }> = ({ cents, signed }
   <span class={signed ? (cents < 0 ? "neg" : cents > 0 ? "pos" : "") : ""}>{fmtMoney(cents)}</span>
 );
 
-export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; name?: string; attrs?: Record<string, string> }> = ({ cats, value, id, name = "category_code", attrs = {} }) => (
+/**
+ * A 會計科目 to file under: the active ones, and `value` whatever it is, so opening a form never replaces it. 待分類 is a
+ * choice only where picking it is taken: `unfile`, on the 交易 list, sends the 交易 back to 待確認. Every other form ends
+ * confirmed, which 待分類 cannot be.
+ */
+export const CategorySelect: FC<{ cats: Category[]; value: string; id?: string; name?: string; unfile?: boolean; attrs?: Record<string, string> }> = ({ cats, value, id, name = "category_code", unfile, attrs = {} }) => (
   <select id={id} name={name} {...attrs}>
     {cats
-      .filter((c) => c.active || c.code === value)
+      .filter((c) => c.code === value || (c.active && (unfile || c.code !== UNCATEGORIZED)))
       .map((c) => (
         <option value={c.code} selected={c.code === value}>
           {c.code} {c.name}
@@ -195,7 +201,7 @@ export const TxnRow: FC<{ t: TxnRowData; cats: Category[] }> = ({ t, cats }) => 
     </td>
     <td>
       {txnActions(t).edit ? (
-        <CategorySelect cats={cats} value={t.category_code} attrs={{ class: "cat-pick", "hx-patch": `/transactions/${t.id}`, "hx-target": `#t-${t.id}`, "hx-swap": "outerHTML", "aria-label": "分類" }} />
+        <CategorySelect cats={cats} value={t.category_code} unfile attrs={{ class: "cat-pick", "hx-patch": `/transactions/${t.id}`, "hx-target": `#t-${t.id}`, "hx-swap": "outerHTML", "aria-label": "分類" }} />
       ) : (
         <span class="small">
           {t.category_code} {cats.find((c) => c.code === t.category_code)?.name}

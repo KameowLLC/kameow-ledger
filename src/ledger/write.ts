@@ -9,6 +9,7 @@ import { assertOpen, isLocked as isLockedDb, lockedError, lockedFlagSql, openPer
 import { effectiveCategorySql, ownTxnSql } from "./readings";
 import { bizDate, fmtMoney, isDay, normalizeDay, normPayee, nowIso, parseDollars, periodOf, ulid } from "../lib/util";
 import { DAY, optional, str, type Form } from "../lib/form";
+import { carriesSalesTax } from "../sync/stripe-facts";
 import { z } from "zod";
 import { classifiedBy, isAi, type ClassifiedBy } from "./provenance";
 
@@ -198,7 +199,7 @@ const CANNOT_EDIT = "不能修改。要更正分類請用「調整」。";
  */
 export type TxnAction = "edit" | "void" | "adjust" | "reclassify";
 /** What the action rules read of a 交易: its own columns, and those `txnStateSql` adds. */
-export type TxnState = Pick<Txn, "status" | "source" | "review_status" | "txn_date" | "amount_cents" | "category_code" | "adjusts_txn_id"> & {
+export type TxnState = Pick<Txn, "status" | "source" | "review_status" | "txn_date" | "amount_cents" | "category_code" | "adjusts_txn_id" | "raw_json"> & {
   /** Its month is closed */
   locked: number | boolean;
   /** Its effective 分類: its own, or the one its latest 調整 booked */
@@ -210,7 +211,9 @@ export type TxnState = Pick<Txn, "status" | "source" | "review_status" | "txn_da
  * check the same, so the two never disagree. `confirm` is not a button of its own: it says whether the 交易 can end
  * confirmed with the 分類 it has (only 已入帳, never 待分類, not in a closed month, ADR 0003); the owner's write
  * (`ownerChangeStatements`) checks it whenever a change confirms the 交易, and the AI 指令's 確認交易 提案 reads it. A 交易
- * already confirmed is not refused by it: confirming it again changes nothing.
+ * already confirmed is not refused by it: confirming it again changes nothing. Under which 會計科目 a 交易 can be filed
+ * is `correctionTo`'s to say.
+ * A Stripe payment that carries sales tax is never sent to the AI (ADR 0011 §11), so `reclassify` is refused for it.
  * A 調整 is changed only by adjusting its original 交易 again, so neither of its two 交易 can be edited, voided or
  * adjusted: each would leave the pair not summing to 0 or reversing a 分類 the original no longer has. For the same
  * reason a 交易 its 調整 moved to another 分類 is corrected only by another 調整, also once its month is reopened.
@@ -246,7 +249,7 @@ export function txnBlockers(t: TxnState): Record<TxnAction | "confirm", LedgerEr
           ? lockedError(period, "不能重新分類")
           : t.adjusts_txn_id
             ? new LedgerError("調整分錄不能重新分類")
-            : adjusted("不能重新分類"),
+            : (adjusted("不能重新分類") ?? (carriesSalesTax(t) ? new LedgerError("這筆 Stripe 收款含銷售稅，不送 AI 分類，請自己選分類（見 ADR 0011）") : null)),
     confirm: !posted
       ? new LedgerError("只有已入帳的交易可以確認")
       : t.category_code === UNCATEGORIZED
@@ -428,7 +431,7 @@ export type Correction = "edit" | "adjust";
 
 /**
  * How a correction of this 交易's 分類 would be made now, or why it cannot be (it is not 已入帳, it is one of a 調整's
- * two 交易, or it is $0 in a closed month).
+ * two 交易, or it is $0 in a closed month), whatever the 會計科目: `correctionTo` judges that too.
  */
 export function correctionFor(t: TxnState): Correction | LedgerError {
   const b = txnBlockers(t);
@@ -436,6 +439,27 @@ export function correctionFor(t: TxnState): Correction | LedgerError {
   if (!b.adjust) return "adjust";
   // In a closed month the edit's refusal only says to use a 調整, so the 調整's own refusal says why
   return (t.locked ? b.adjust : b.edit)!;
+}
+
+/** The 會計科目 a correction names: not `active` when it was turned off or there is none by that code. */
+export interface CorrectionTarget {
+  code: string;
+  active: boolean;
+}
+const targetOf = async (db: D1Database, code: string): Promise<CorrectionTarget> => ({ code, active: await isActiveCategory(db, code) });
+
+/**
+ * What correcting this 交易 to a 會計科目 would be now: an edit, a 調整, "unchanged" (it counts there already), or why
+ * it cannot be. Either way the 交易 ends confirmed, so never on 待分類: a 調整 to it would wait where no page lists it,
+ * and the month it is dated in could not be closed. The one answer: `correctCategory` writes by it, and the AI 指令's
+ * 改分類 提案 is made, shown and confirmed by it.
+ */
+export function correctionTo(t: TxnState, to: CorrectionTarget): Correction | "unchanged" | LedgerError {
+  const how = correctionFor(t);
+  if (how instanceof LedgerError) return how;
+  if (to.code === t.effective_category_code) return "unchanged";
+  if (to.code === UNCATEGORIZED) return how === "adjust" ? new LedgerError("調整要選一個分類，不能調整成待分類") : txnBlockers({ ...t, category_code: to.code }).confirm!;
+  return to.active ? how : inactiveCategory(to.code);
 }
 
 /**
@@ -457,14 +481,16 @@ export async function correctCategory(
   opts: { today?: string; decidedOn?: DecidedOn } & CommitWith = {},
 ): Promise<{ via: Correction; txn: Txn }> {
   const t = await requireTxnAsDecided(db, id, opts.decidedOn);
-  const now = correctionFor(t);
-  if (now instanceof LedgerError) throw now;
-  const via = change.reason === undefined ? "edit" : now;
-  if (via === "edit") {
+  const to = await targetOf(db, change.category_code ?? t.effective_category_code);
+  const how = correctionTo(t, to);
+  if (how instanceof LedgerError) throw how;
+  const { reason } = change;
+  if (reason === undefined || correctionFor(t) === "edit") {
     await commitChange(db, await ownerChangeStatements(db, t, { ...change, confirm: true }), { commitWith: opts.commitWith, refuseMeanwhile: true });
-    return { via, txn: (await getTxn(db, id))! };
+    return { via: "edit", txn: (await getTxn(db, id))! };
   }
-  const stmts = await adjustStatements(db, t, change.category_code ?? t.effective_category_code, change.reason ?? "", opts.today ?? bizDate());
+  if (how === "unchanged") throw new LedgerError(`新分類和目前的分類 ${to.code} 相同`);
+  const stmts = await adjustStatements(db, t, to.code, reason, opts.today ?? bizDate());
   try {
     await commitChange(db, newRows("transaction", stmts), { commitWith: opts.commitWith });
   } catch (e) {
@@ -473,7 +499,7 @@ export async function correctCategory(
     if (e instanceof Error && e.message.includes("adjusted meanwhile")) throw new LedgerError("這筆交易剛剛已經調整過了，請重新整理再看一次", 409);
     throw e;
   }
-  return { via, txn: (await getTxn(db, id))! };
+  return { via: "adjust", txn: (await getTxn(db, id))! };
 }
 
 /**
@@ -604,19 +630,16 @@ export async function voidManualTxn(db: D1Database, id: string): Promise<void> {
  * A 調整: the correction of a 交易's 分類 once its month is closed, or once an earlier 調整 moved it. Two 交易 dated
  * `today`, of opposite amounts, on the 交易's account, so they sum to 0 and its balance does not change: one reverses
  * the effective 分類, one books the new one. Starting from the effective 分類 is what makes corrections chain: a
- * second 調整 reverses the first one's 分類, never the 交易's own a second time, and one to the 分類 the 交易 already
- * has is refused. Its two statements, then the audit entry, after its checks.
+ * second 調整 reverses the first one's 分類, never the 交易's own a second time. Its two statements, then the audit
+ * entry, after the checks `correctionTo` (which allowed it) does not make: the reason, and today's month.
  */
 async function adjustStatements(db: D1Database, t: StatedTxn, newCategory: string, reason: string, today: string): Promise<D1PreparedStatement[]> {
-  assertTxnAction(t, "adjust");
   const from = t.effective_category_code;
-  if (newCategory === from) throw new LedgerError(`新分類和目前的分類 ${from} 相同`);
   if (!reason.trim()) throw new LedgerError("請填寫調整原因");
   // Both entries keep the reason as their 備註
   const tooLong = noteProblem(reason.trim());
   if (tooLong) throw tooLong;
   await assertOpen(db, today, "無法記調整");
-  await requireActiveCategory(db, newCategory);
   const now = nowIso();
   const mk = (amount: number, code: string, what: string) => {
     const id = ulid();

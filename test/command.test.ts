@@ -606,7 +606,7 @@ describe("confirming a 提案 is one write", () => {
     // A 提案 made before the page's 調整, which makes the same correction
     const early = await propose("6210");
     expect((await post(`/transactions/${t.id}/adjust`, { category_code: "6210", reason: "記錯了" })).status).toBe(303);
-    await expect(confirmProposal(db(), env.BUCKET, early.p.id, { category_code: "6210", reason: "記錯了" }, TODAY)).rejects.toThrow("和目前的分類 6210 相同");
+    await expect(confirmProposal(db(), env.BUCKET, early.p.id, { category_code: "6210", reason: "記錯了" }, TODAY)).rejects.toThrow("已經是這個分類了，沒有變更");
     expect(await proposalStatus(early.p.id)).toBe("open");
     expect(await pl()).toEqual({ "6210": 4900 });
 

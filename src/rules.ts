@@ -5,6 +5,7 @@
 // Matching: activeRules answers which 規則 applies to a transaction (the order they are matched in is kept here), and
 // recordHit counts it. What each condition is: src/rule-conditions.ts.
 import { z } from "zod";
+import { UNCATEGORIZED } from "./category-roles";
 import { reapplyRules } from "./classify/engine";
 import { asReadChange, auditEntry, commitChange, newRows, type CommitWith } from "./lib/audit";
 import { LedgerError } from "./lib/errors";
@@ -59,9 +60,11 @@ export const ruleForm = (r: RuleInput): Record<string, string> => ({
 
 /**
  * Why a 規則 cannot use 會計科目 `code`, or null: it must exist and be active. `keep` is the one the 規則 has now, which
- * it may keep even once inactive.
+ * it may keep even once inactive. Never 待分類: a 規則 is what files a 交易, and one that files nothing would still take
+ * the 交易 it matches out of the AI's queue.
  */
 async function categoryProblem(db: D1Database, code: string, keep?: string): Promise<LedgerError | null> {
+  if (code === UNCATEGORIZED) return new LedgerError("規則要選一個分類，不能是待分類");
   const ok = await db.prepare("SELECT 1 FROM categories WHERE code = ? AND (active = 1 OR code = ?)").bind(code, keep ?? "").first();
   return ok ? null : new LedgerError("分類不存在或已停用");
 }

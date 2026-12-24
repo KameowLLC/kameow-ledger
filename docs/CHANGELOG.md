@@ -21,3 +21,11 @@ All notable changes to this project are documented here. The format follows
   the totals of the 交易 list (which now show 調整 apart), and in 沒有收據.
 - Form 5472 figures: a loan corrected to a contribution or a distribution was
   counted as three dealings.
+- A 調整 to 待分類 is refused: it waited where no page listed it, and its month
+  could not be closed. The forms that confirm no longer offer 待分類.
+- A 改分類 提案 says when it cannot be confirmed (its 會計科目 was turned off, the
+  交易 is there already), and one to 待分類 is not made.
+- A 規則 or a GL code 對照 to 待分類 is refused: it took 交易 out of the AI's queue
+  without filing them.
+- 請 AI 重新分類 is not offered for a Stripe payment with sales tax, which is never
+  sent to the AI.

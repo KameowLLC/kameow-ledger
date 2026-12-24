@@ -179,8 +179,8 @@ async function buildAiItem(db: D1Database, t: QueuedTxn, hint = "", hintBy?: Hin
 /**
  * The owner pressed 請 AI 重新分類 (on 待確認 or a 交易's page), or confirmed the AI 指令's 提案 of it: asks the AI again
  * however many times it was tried, with a hint if any. `hintBy`: who wrote the hint, the owner unless it says the AI,
- * whose hint is sent as the AI's (`ClassifierItem.ai_hint`). Only for a 交易 that is 已入帳, not confirmed, in an open
- * month and not a 調整 (`txnActions`' reclassify), checked before the call so no call is wasted. Like every AI 分類, the
+ * whose hint is sent as the AI's (`ClassifierItem.ai_hint`). Only for a 交易 `txnActions`' reclassify allows (已入帳,
+ * not confirmed, in an open month, not a 調整, no sales tax), checked before the call so no call is wasted. Like every AI 分類, the
  * answer waits in 待確認 for the owner (`finalReview`). Returns the 交易 after. The owner's request is in the audit log
  * with the 分類.
  * If the owner confirmed or filed the 交易, or the month closed, while the AI was answering, the answer is dropped
@@ -197,7 +197,6 @@ export async function reclassifyWithAI(db: D1Database, classify: AiClassifier, i
     .first<QueuedTxn & { locked: number; effective_category_code: string }>();
   if (!t) throw new LedgerError("找不到這筆交易", 404);
   assertTxnAction(t, "reclassify");
-  if (carriesSalesTax(t)) throw new LedgerError("這筆 Stripe 收款含銷售稅，不送 AI 分類，請自己選分類（見 ADR 0011）");
 
   const ctx = await loadContext(db);
   const item = await buildAiItem(db, t, hint, opts.hintBy);

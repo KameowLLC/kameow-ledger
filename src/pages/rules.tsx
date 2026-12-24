@@ -40,8 +40,6 @@ const OptSelect = ({ id, name, value, items }: { id: string; name: string; value
  */
 export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: RuleChoices; r?: RuleInput; id: string }) => {
   const dollars = (c: number | null | undefined) => (c == null ? "" : fmtDollars(c));
-  // An inactive 會計科目 cannot be picked, but the one the 規則 uses now stays, or opening the form would replace it
-  const choices = cats.filter((k) => (k.active && k.code !== UNCATEGORIZED) || k.code === r?.category_code);
   const TypeSel = ({ name, v, label }: { name: string; v: string | null | undefined; label: string }) => (
     <select name={name} style="max-width:6em" aria-label={label}><option value="contains" selected={v !== "equals"}>包含</option><option value="equals" selected={v === "equals"}>等於</option></select>
   );
@@ -71,7 +69,7 @@ export const RuleFields = ({ cats, opts, r, id }: { cats: Category[]; opts: Rule
           <div class="row">{c.input.bounds.map((b) => <Field label={b.label} id={`${id}-${b.name}`}><input id={`${id}-${b.name}`} type="text" name={b.name} inputmode="decimal" value={dollars(r?.[b.column])} /></Field>)}</div>
         ),
       )}
-      <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={choices} value={r?.category_code ?? FORM_DEFAULT} /></Field>
+      <Field label="分類" id={`${id}-category_code`}><CategorySelect id={`${id}-category_code`} cats={cats} value={r?.category_code ?? FORM_DEFAULT} /></Field>
       <div class="field"><label><input type="checkbox" name="auto_confirm" value="1" checked={r ? !!r.auto_confirm : true} /> 命中後直接確認</label></div>
     </>
   );

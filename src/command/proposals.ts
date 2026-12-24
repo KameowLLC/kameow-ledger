@@ -18,7 +18,7 @@ import {
   COA_LIMITS, NEW_SORT_ORDER, categoryChanges, categoryEditProblem, categoryFromForm, createCategory, editOf, getCategories, getCategory, newCategoryFromForm,
   newCategoryProblem, updateCategory, type Category, type CategoryEdit, type NewKind,
 } from "../categories";
-import { OWNER_5472 } from "../category-roles";
+import { OWNER_5472, UNCATEGORIZED } from "../category-roles";
 import { reclassifyWithAI, type AiClassifier } from "../classify/engine";
 import {
   CATEGORIES as DEADLINE_CATEGORIES, CATEGORY_LABEL, DEADLINE_LIMITS, RENEWAL_REPEATS, REPEAT_OPTIONS, addCustomDeadline, changeBlocker, completeDeadline, deadlineFromForm, extendDeadline, extendedDueDate, getDeadline,
@@ -28,7 +28,7 @@ import {
 import { listAccounts } from "../ledger/accounts";
 import { getTxnRow, listTxns, type TxnRowData } from "../ledger/query";
 import {
-  NOTE_MAX, confirmTxn, correctCategory, correctionFor, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, updateTxnNote,
+  NOTE_MAX, confirmTxn, correctCategory, correctionFor, correctionTo, createManualTxn, manualTxnFromForm, manualTxnProblems, noteBlocker, txnBlockers, updateTxnNote,
   type ManualTxnInput, type TxnState,
 } from "../ledger/write";
 import { HINT_MAX } from "../ai-view";
@@ -580,12 +580,7 @@ const ADJUST_BECAUSE = {
   adjusted: { note: "這筆交易已經用調整改過分類，確認時會再記一對調整。", card: "這筆交易已經用調整改過分類，會在今天再記一對調整" },
 } as const;
 
-/** How a 改分類 of this 交易 would be made now: an edit, a 調整 and why, or why it cannot be (`correctionFor`). */
-function correctionNow(t: TxnState) {
-  const via = correctionFor(t);
-  if (via instanceof LedgerError || via === "edit") return via;
-  return ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
-}
+const adjustBecause = (t: TxnState) => ADJUST_BECAUSE[t.locked ? "locked" : "adjusted"];
 
 const CategoryForm = z.object({ category_code: z.string().min(1), reason: z.string() });
 
@@ -598,33 +593,38 @@ const CATEGORY = {
         "先用 search_txns 找到那筆，再提案改分類。",
       description:
         `提案把帳上一筆交易改成另一個分類，例如從 Mercury 轉給負責人自己的錢改成 ${OWNER_5472.distribution} 股東提領、還股東代墊的錢改成 ${OWNER_5472.reimbursement}。` +
-        "銀行帳戶的交易不能手動新增，所以股東提領一定是找到那筆已同步的交易再改分類。先用 search_txns 找到 txn_id。不會寫入，使用者確認後才改。",
+        "銀行帳戶的交易不能手動新增，所以股東提領一定是找到那筆已同步的交易再改分類。先用 search_txns 找到 txn_id。" +
+        `改分類就是確認，所以不能改成 ${UNCATEGORIZED} 待分類。不會寫入，使用者確認後才改。`,
       input: z.object({
         txn_id: z.string(),
         category_code: z.string(),
         reason: z.string().min(1).max(300).describe("為什麼改，一句話"),
       }),
-      /** From the 交易's effective 分類: a 調整 may already have moved it (`correctCategory`). */
+      /** From the 交易's effective 分類: a 調整 may already have moved it. Whether it can be made at all is `state`'s to say. */
       async propose(db, p) {
-        const [t, cat] = await Promise.all([
-          getTxnRow(db, p.txn_id),
-          db.prepare("SELECT active FROM categories WHERE code = ?").bind(p.category_code).first<{ active: number }>(),
-        ]);
+        const t = await getTxnRow(db, p.txn_id);
         if (!t) return { error: "找不到這筆交易" };
-        if (!cat?.active) return { error: `沒有啟用中的分類 ${p.category_code}` };
-        if (t.effective_category_code === p.category_code) return { error: "已經是這個分類了" };
-        const how = correctionNow(t);
         const d = { kind: "category", txn_id: p.txn_id, from_code: t.effective_category_code, category_code: p.category_code, reason: p.reason } as const;
-        return { data: d, answer: () => (how === "edit" || how instanceof LedgerError ? { via: "edit" as const, note: "已列在畫面上等使用者確認。" } : { via: "adjust" as const, note: how.note }) };
+        return { data: d, answer: ({ card }) => (card.adjust ? { via: "adjust" as const, note: adjustBecause(t).note } : { via: "edit" as const, note: "已列在畫面上等使用者確認。" }) };
       },
     }),
   ],
 
+  /** As `correctCategory` would make it now (`correctionTo`). */
   async state(db, d) {
-    const txn = await getTxnRow(db, d.txn_id);
-    const how = txn ? correctionNow(txn) : new LedgerError("找不到這筆交易", 404);
-    return { problems: how instanceof LedgerError ? [how] : [], card: { txn, adjust: how instanceof LedgerError || how === "edit" ? null : how.card } };
+    const [txn, cat] = await Promise.all([getTxnRow(db, d.txn_id), getCategory(db, d.category_code)]);
+    if (!txn) return { problems: [new LedgerError("找不到這筆交易", 404)], card: { txn, adjust: null } };
+    const how = correctionTo(txn, { code: d.category_code, active: !!cat?.active });
+    return {
+      problems: how instanceof LedgerError ? [how] : [],
+      already: how === "unchanged" ? "已經是這個分類了" : null,
+      // Said whatever the 會計科目 proposed: the owner may pick another on the card, and a 調整 needs its reason
+      card: { txn, adjust: correctionFor(txn) === "adjust" ? adjustBecause(txn).card : null },
+    };
   },
+
+  /** With the card's 會計科目. */
+  asConfirmed: (d, b) => ({ ...d, category_code: str(b[CARD_FIELDS.category_code]) || d.category_code }),
 
   /**
    * Corrected as the 交易 is when the confirmation arrives (`correctCategory`): an edit, or a 調整, which needs the
