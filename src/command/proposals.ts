@@ -37,10 +37,10 @@ import { LedgerError } from "../lib/errors";
 import { ClosedMonthError } from "../ledger/periods";
 import { DAY, str, type Form } from "../lib/form";
 import { storedUpload } from "../lib/upload";
-import { fmtDollars, fmtMoney, nowIso, ulid } from "../lib/util";
+import { fmtMoney, nowIso, ulid } from "../lib/util";
 import { listReceipts, newReceipts, receiptStatements, recordReceipts, sameReceipt, tooManyReceipts, type NewReceipts, type Receipt } from "../receipts";
 import { renewalReminder } from "../reminders-ai";
-import { NO_CONDITIONS, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
+import { AI_CONDITIONS, NO_CONDITIONS, aiConditionsForm, describeRule, ruleChoices, sameValue, type RuleChoices } from "../rule-conditions";
 import {
   GL_RULE_PRIORITY, getRule, glMappingOf, glMappingProblem, mapGlCode, ruleChanges, ruleForm, ruleFromForm, ruleProblem, sameRules, saveRule, setRuleActive,
   type Rule, type RuleInput,
@@ -935,64 +935,27 @@ const COA_EDIT = {
 
 // ---- 規則: 新增, 修改, 啟用, 停用, GL code 對照 ----
 
-const MATCH = z.enum(["equals", "contains"]);
-const CENTS = z.number().int().min(0).nullable().optional();
-
-/**
- * A 規則's fields as the AI gives them: named as the 規則 page's form names them, the amounts in cents. A Mercury 對象
- * or card is not among them: the AI never sees their ids (docs/usage.md, What is sent to the AI); the owner picks them on the card. A Stripe
- *  商品 is given by its name on the 規則 page's list (stripeProductField), the AI is sent names, not IDs; "" takes the
- * condition off. Its own checks run on the 提案.
- */
+/** A 規則's fields as the AI gives them: the conditions that say how it gives them (src/rule-conditions.ts), and its 優先順序. */
 const RULE_FIELDS = {
-  payee_type: MATCH.optional().describe("對象的比對方式：equals 等於、contains 包含"),
-  payee_value: z.string().max(200).optional().describe("對象（交易上的對象名稱）"),
-  desc_type: MATCH.optional().describe("描述的比對方式"),
-  desc_value: z.string().max(200).optional().describe("描述"),
-  gl_code: z.string().max(200).optional().describe("GL code（list_rules 的 gl_codes）"),
-  txn_kind: z.string().max(100).optional().describe("Mercury 的交易類型，例如 outgoingPayment、debitCardTransaction"),
-  stripe_product: z.string().max(200).optional().describe("Stripe 商品的名稱（list_rules 的 stripe_products）"),
-  direction: z.enum(["in", "out", ""]).optional().describe("out 流出、in 流入"),
-  amount_min_cents: CENTS.describe("金額下限，美分"),
-  amount_max_cents: CENTS.describe("金額上限，美分"),
+  ...AI_CONDITIONS.fields,
   priority: z.number().int().min(1).max(999).optional().describe("優先順序，數字小的先比對，預設 100"),
 };
-type RuleFieldsInput = z.infer<z.ZodObject<typeof RULE_FIELDS>> & { category_code?: string; auto_confirm?: boolean };
-
-const TEXT_FIELDS = ["payee_type", "payee_value", "desc_type", "desc_value", "gl_code", "txn_kind", "direction", "category_code"] as const;
-const dollars = (cents: number | null) => (cents == null ? "" : fmtDollars(cents));
-
-/** The fields the AI gave, as the 規則 page's form sends them; the others are left out. */
-function ruleFormFields(p: RuleFieldsInput): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const k of TEXT_FIELDS) if (p[k] !== undefined) out[k] = p[k];
-  if (p.amount_min_cents !== undefined) out.amount_min = dollars(p.amount_min_cents);
-  if (p.amount_max_cents !== undefined) out.amount_max = dollars(p.amount_max_cents);
-  if (p.priority !== undefined) out.priority = String(p.priority);
-  if (p.auto_confirm !== undefined) out.auto_confirm = p.auto_confirm ? "1" : "";
-  return out;
-}
+type RuleFieldsInput = { priority?: number; category_code?: string; auto_confirm?: boolean };
 
 /**
- * The 「Stripe 商品」 the AI named, as the form's field: the product on the 規則 page's list with that name (the case
- * rule), stored by its ID. Nothing when not given; an empty field when given empty. An unknown name, or one two products
- * share, is refused: the owner can pick the product on the card of a 提案 made without it.
+ * The 規則 of the fields the AI gave, or why there is none: read as the 規則 page's form reads them (`ruleFromForm`), for a
+ * change over 規則 `before` as its edit form shows it.
  */
-async function stripeProductField(db: D1Database, name: string | undefined): Promise<{ fields: Record<string, string> } | { error: string }> {
-  if (name === undefined) return { fields: {} };
-  if (!name.trim()) return { fields: { stripe_product_id: "" } };
-  const hits = (await ruleChoices(db)).stripe_product.filter((c) => sameValue(c.name, name));
-  if (!hits.length) return { error: `帳上沒有叫「${name.trim()}」的 Stripe 商品（list_rules 的 stripe_products）` };
-  if (hits.length > 1) return { error: `有 ${hits.length} 個 Stripe 商品叫「${name.trim()}」，不提這個條件，請負責人在卡片上選` };
-  return { fields: { stripe_product_id: hits[0].value } };
-}
-
-/** The 規則 the page's form reads from `form` (`ruleFromForm`), or why it cannot. */
-function readRule(form: Form): RuleInput | LedgerError {
+async function ruleFromAi(db: D1Database, p: RuleFieldsInput, before?: Rule): Promise<{ rule: RuleInput } | { error: string }> {
   try {
-    return ruleFromForm(form);
+    const given: Form = await aiConditionsForm(db, p);
+    if (p.category_code !== undefined) given.category_code = p.category_code;
+    if (p.priority !== undefined) given.priority = String(p.priority);
+    if (p.auto_confirm !== undefined) given.auto_confirm = p.auto_confirm ? "1" : "";
+    if (!Object.keys(given).length) return { error: "沒有要改的欄位" };
+    return { rule: ruleFromForm({ ...(before && ruleForm(before)), ...given }) };
   } catch (e) {
-    if (e instanceof LedgerError) return e;
+    if (e instanceof LedgerError) return { error: e.message };
     throw e;
   }
 }
@@ -1032,12 +995,11 @@ const RULE_ADD = {
   tools: [
     proposeTool({
       name: "propose_rule",
-      promptLine: "幫忙新增分類規則：符合條件（對象、描述、GL code、交易類型、Stripe 商品，加上方向和金額範圍）的交易，以後自動分到同一個分類。",
+      promptLine: `幫忙新增分類規則：符合條件（${AI_CONDITIONS.list}）的交易，以後自動分到同一個分類。`,
       description:
         "提案新增一條分類規則（規則頁 /rules），例如負責人說某個對象以後都分到某個分類。不會寫入，負責人在畫面上確認後才新增；" +
         "確認後會重新套用到還沒確認的交易（已經確認的不會變），和規則頁一樣。先用 list_rules 看有沒有一樣的規則（有的話提案修改它）。" +
-        `條件至少要有一個：對象（payee_value，交易上的對象名稱，不分大小寫；payee_type equals 等於、contains 包含，預設 contains）、描述（desc_value、desc_type）、GL code、交易類型（Mercury 的 kind，例如 outgoingPayment）、Stripe 商品（stripe_product，list_rules 的 stripe_products 裡的名稱；收款的商品都是這一個才符合）；` +
-        "方向（direction：out 流出、in 流入）和金額範圍（美分，不分正負）只能縮小範圍。設了的條件都符合才套用。Mercury 對象和卡片這兩個條件你不能設，負責人可以在卡片上選。" +
+        `條件至少要有一個：${AI_CONDITIONS.how}。設了的條件都符合才套用。${AI_CONDITIONS.cannot}` +
         "priority 是優先順序（1–999，數字小的先比對，預設 100）。auto_confirm true 是命中後直接確認、不用再到待確認；不確定就給 false（標成自動）。",
       input: z.object({
         ...RULE_FIELDS,
@@ -1046,11 +1008,9 @@ const RULE_ADD = {
       }),
       /** Read and checked as the 規則 page's form and `saveRule` check it: any problem refuses it; the same conditions are a warning. */
       async propose(db, p) {
-        const product = await stripeProductField(db, p.stripe_product);
-        if ("error" in product) return product;
-        const rule = readRule({ ...ruleFormFields(p), ...product.fields });
-        if (rule instanceof LedgerError) return { error: rule.message };
-        return { data: { kind: "rule_add", rule } as const, answer: ({ warnings, card }) => ({ rule: card.words, warnings, note: NOT_WRITTEN }) };
+        const read = await ruleFromAi(db, p);
+        if ("error" in read) return read;
+        return { data: { kind: "rule_add", rule: read.rule } as const, answer: ({ warnings, card }) => ({ rule: card.words, warnings, note: NOT_WRITTEN }) };
       },
     }),
   ],
@@ -1077,7 +1037,7 @@ const RULE_EDIT = {
       promptLine: "幫忙修改分類規則：條件、分類、優先順序、是否直接確認。不能刪除規則。",
       description:
         "提案修改一條現有的分類規則；先用 list_rules 找到它的 id 和現在的條件。只給要改的欄位（欄位的意思和 propose_rule 一樣）；" +
-        "文字條件給空字串、金額給 null 是拿掉那個條件，但至少要留一個條件。不會寫入，負責人在畫面上確認後才改；確認後會重新套用到還沒確認的交易。" +
+        `${AI_CONDITIONS.off} 是拿掉那個條件，但至少要留一個條件。不會寫入，負責人在畫面上確認後才改；確認後會重新套用到還沒確認的交易。` +
         "啟用或停用用 propose_rule_switch，GL code 對照用 propose_gl_mapping。不能刪除規則：負責人要刪的話，請他到規則頁。",
       input: z.object({
         id: z.string().describe("規則的 id（list_rules）"),
@@ -1089,14 +1049,10 @@ const RULE_EDIT = {
       async propose(db, { id, ...fields }) {
         const before = await getRule(db, id);
         if (!before) return { error: "找不到這條規則" };
-        const product = await stripeProductField(db, fields.stripe_product);
-        if ("error" in product) return product;
-        const given = { ...ruleFormFields(fields), ...product.fields };
-        if (!Object.keys(given).length) return { error: "沒有要改的欄位" };
-        const after = readRule({ ...ruleForm(before), ...given });
-        if (after instanceof LedgerError) return { error: after.message };
+        const read = await ruleFromAi(db, fields, before);
+        if ("error" in read) return read;
         const ctx = await ruleContext(db);
-        return { data: { kind: "rule_edit", rule_id: id, was: ctx.words(before), changes: ruleChanges(before, after) } as const, answer: ({ would, warnings }) => ({ will: would, warnings, note: NOT_WRITTEN }) };
+        return { data: { kind: "rule_edit", rule_id: id, was: ctx.words(before), changes: ruleChanges(before, read.rule) } as const, answer: ({ would, warnings }) => ({ will: would, warnings, note: NOT_WRITTEN }) };
       },
     }),
   ],

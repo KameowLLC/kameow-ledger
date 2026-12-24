@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { commandTools } from "../src/command/tools";
+import { upsertSourceTxn } from "../src/ledger/write";
 import type { Form } from "../src/lib/form";
 import {
   CONDITION_COLUMN_LABEL, NO_CONDITIONS, RULE_CONDITIONS, checkConditions, conditionsFromForm, conditionsMatch, describeConditions, describeRule,
-  onlyCondition, type Choice, type ConditionKey, type Matchable, type RuleConditions, type RuleFacts,
+  onlyCondition, type Choice, type Condition, type ConditionKey, type Matchable, type RuleConditions, type RuleFacts,
 } from "../src/rule-conditions";
-import { db, freshDb } from "./helpers";
+import { ruleFromForm, saveRule } from "../src/rules";
+import { db, freshDb, src } from "./helpers";
 
 beforeEach(freshDb);
 
@@ -135,13 +137,81 @@ describe("規則的條件, as the AI 指令 gives and sees them", () => {
   const TODAY = "2026-03-20";
   const ROWS = Object.entries(CASES) as [ConditionKey, (typeof CASES)[ConditionKey]][];
   const labels = (offered: boolean) => ROWS.filter(([, c]) => !!c.given === offered).map(([k]) => RULE_CONDITIONS[k].label);
+  const aiPart = (key: ConditionKey) => (RULE_CONDITIONS[key] as Condition).ai;
+  /** The rest of the 規則, given in the same fields by the form and by the AI: another condition, since 方向 and 金額範圍 only narrow. */
+  const rest = (key: ConditionKey) => ({ ...(key === "desc" ? { payee_value: "example" } : { desc_value: "example" }), category_code: "6200" });
+  /** What takes a condition off, as propose_rule_edit's description says: an empty text, a null amount. */
+  const off = (given: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(given).filter(([k]) => !k.endsWith("_type")).map(([k, v]) => [k, typeof v === "number" ? null : ""]));
+
+  /** The tools of one answer, each called as the AI calls it, and the 提案 they make. */
+  function answer() {
+    const { tools, proposals } = commandTools(db(), { today: TODAY });
+    const tool = (name: string) => tools.find((t) => t.name === name)!;
+    return { tool, proposals, call: async (name: string, input: object = {}) => JSON.parse(await tool(name).run(tool(name).input.parse(input))) };
+  }
+
+  /** 交易 that carry the values in CASES, so the lists have their names. */
+  async function onLedger() {
+    const mercury = { kind: "wireFee", counterpartyId: "cp-1", counterpartyName: "GitHub", cardId: "card-aaaa-1111", generalLedgerCodeName: "500 - Office" };
+    const stripe = { part: "gross", products: [{ id: "prod_test_tee", name: "Example Tee" }] };
+    await upsertSourceTxn(db(), src({ raw_json: JSON.stringify(mercury) }));
+    await upsertSourceTxn(db(), src({ source: "stripe", raw_json: JSON.stringify(stripe) }));
+  }
+
+  it("the rows of the conditions with an AI part, and only those, say what the AI gives", () => {
+    expect(ROWS.filter(([, c]) => c.given).map(([k]) => k)).toEqual(ROWS.filter(([k]) => aiPart(k)).map(([k]) => k));
+  });
 
   it("propose_rule names every condition the AI can give, in the system prompt and in its description", () => {
-    const t = commandTools(db(), { today: TODAY }).tools.find((x) => x.name === "propose_rule")!;
+    const t = answer().tool("propose_rule");
     // Those it cannot give are taken out first: 對象 is not named by Mercury 對象
     const unnamed = (text: string) => labels(true).filter((l) => !labels(false).reduce((s, x) => s.replaceAll(x, ""), text).includes(l));
     expect({ promptLine: unnamed(t.promptLine), description: unnamed(t.description) }).toEqual({ promptLine: [], description: [] });
   });
+
+  for (const [key, c] of ROWS.filter(([, x]) => x.given)) {
+    it(`${key}: what the AI gives makes the 規則 the page's form makes, and list_rules shows it back`, async () => {
+      await onLedger();
+      const { tool, call, proposals } = answer();
+      const [rule, without] = [ruleFromForm({ ...rest(key), ...c.form }), ruleFromForm(rest(key))];
+      expect(await call("propose_rule", { ...rest(key), ...c.given, auto_confirm: false })).toMatchObject({ ok: true });
+      expect(proposals).toEqual([{ kind: "rule_add", label: "P1", rule }]);
+
+      // On a 規則 that is there: added to it, then taken off
+      const id = await saveRule(db(), without);
+      expect(await call("propose_rule_edit", { id, ...c.given })).toMatchObject({ ok: true });
+      expect(proposals[1]).toMatchObject({ kind: "rule_edit", rule_id: id, changes: c.stored });
+      await saveRule(db(), rule, id);
+      expect(await call("propose_rule_edit", { id, ...off(c.given!) })).toMatchObject({ ok: true });
+      expect({ ...rule, ...(proposals[2] as { changes?: object }).changes }).toEqual(without);
+
+      const seen = await call("list_rules");
+      const sentence = c.named?.[1] ?? c.reads;
+      expect(seen.rules[0].conditions).toContain(sentence);
+      const list = aiPart(key)!.list;
+      if (!list) return;
+      expect(tool("list_rules").description).toContain(`${list.name} 是${list.about}`);
+      expect(seen[list.name].map((x: Record<string, string>) => sentence.includes(`「${x[list.item]}」`))).toEqual([true]);
+    });
+  }
+
+  for (const [key, c] of ROWS.filter(([, x]) => !x.given)) {
+    it(`${key}: the AI cannot set it, and propose_rule says so`, async () => {
+      await onLedger();
+      const { tool, call, proposals } = answer();
+      const without = ruleFromForm(rest(key));
+      const tried = { ...c.stored, ...c.form };
+      expect(await call("propose_rule", { ...rest(key), ...tried, auto_confirm: false })).toMatchObject({ ok: true });
+      expect(proposals).toEqual([{ kind: "rule_add", label: "P1", rule: without }]);
+      expect(await call("propose_rule_edit", { id: await saveRule(db(), without), ...tried })).toEqual({ error: "沒有要改的欄位" });
+
+      const { label } = RULE_CONDITIONS[key];
+      const { promptLine, description } = tool("propose_rule");
+      expect(promptLine).not.toContain(label);
+      expect(description.split("。").filter((s) => s.includes(label))).toEqual([expect.stringMatching(/條件你不能設，負責人可以在卡片上選$/)]);
+    });
+  }
 });
 
 const emptyChoices = () => Object.fromEntries(Object.keys(RULE_CONDITIONS).map((k) => [k, []])) as unknown as Record<ConditionKey, Choice[]>;

@@ -9,7 +9,7 @@
 // page change is not an AI change.
 import { z } from "zod";
 import {
-  commandCoaEntry, commandDoneReminder, commandGlCode, commandRecurringCheck, commandStripeProduct, commandReminder, commandRule, commandSubscription, commandTxn,
+  commandCoaEntry, commandDoneReminder, commandRecurringCheck, commandReminder, commandRule, commandRuleLists, commandSubscription, commandTxn,
   commandTxnDetail, DETAIL_HISTORY, usd,
 } from "../ai-view";
 import { openAlerts } from "../alerts";
@@ -17,7 +17,7 @@ import { doneDeadlines, openDeadlines } from "../deadlines";
 import { summarizePayees } from "../reminders-ai";
 import { listPeriods } from "../ledger/periods";
 import { activeRules, listRules } from "../rules";
-import { CONDITION_LIST, ruleChoices } from "../rule-conditions";
+import { AI_CONDITIONS, CONDITION_LIST, ruleChoices } from "../rule-conditions";
 import { accountTypeName, listAccounts } from "../ledger/accounts";
 import { listTxns, txnWithSurroundings } from "../ledger/query";
 import { getCategories, type Category } from "../categories";
@@ -138,17 +138,12 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
       description:
         `分類規則（規則頁 /rules）：同步進來的交易符合條件就自動套上分類。rules 是每一條規則：id、條件（${CONDITION_LIST}；設了的條件都符合才套用）、` +
         "分類、優先順序（數字小的先比對）、是否直接確認、是否啟用、套用過幾次、是不是 GL code 對照（只有 GL code 一個條件的規則）。" +
-        "gl_codes 是規則頁下方的 GL code 對照表：帳上交易帶的每個 GL code、幾筆交易、對照到哪個分類（null 是不對照）。" +
-        "stripe_products 是帳上 Stripe 收款的商品：名稱（最近一筆收款上的名稱）和幾筆收款。" +
+        AI_CONDITIONS.lists.map((l) => `${l.name} 是${l.about}。`).join("") +
         "提案修改、啟用或停用一條規則（propose_rule_edit、propose_rule_switch）時用它的 id。",
       input: z.object({}),
       run: async () => {
         const [c, choices, rules, active] = await Promise.all([categories(), ruleChoices(db), listRules(db), activeRules(db)]);
-        return JSON.stringify({
-          rules: rules.map((r) => commandRule(r, choices, c)),
-          gl_codes: choices.gl_code.map((g) => commandGlCode(g, active.glMapping(g.value), c)),
-          stripe_products: choices.stripe_product.map(commandStripeProduct),
-        });
+        return JSON.stringify({ rules: rules.map((r) => commandRule(r, choices, c)), ...commandRuleLists(choices, active, c) });
       },
     }),
     tool({
