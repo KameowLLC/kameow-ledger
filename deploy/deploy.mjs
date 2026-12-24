@@ -39,23 +39,32 @@ function over(base, own, path = "") {
 const host = (url) => (URL.canParse(url) ? new URL(url).host : undefined);
 
 /**
- * The settings of `target` with the vars that follow from them: the database the backup exports is the one the Worker
- * uses, and mails link to the site's address. A file from before may state the two as well, but not differently.
+ * The settings of `target` with what follows from them: the database the backup exports is the one the Worker uses, and
+ * mails link to the site's address. A file from before may state the two as well, but not differently. The Workflows
+ * have the Worker's name in theirs, as in `base`: a Workflow belongs to the account, so two Workers need two.
  */
-function complete(target, settings) {
-  const { vars } = settings;
+function complete(target, settings, base, own) {
+  const { name, vars } = settings;
   const id = settings.d1_databases.find((d) => d.binding === "DB").database_id;
   const domain = settings.routes.find((route) => route.custom_domain)?.pattern;
-  const differ = (name, from) => new Error(`${target}: ${name} and ${from} differ. Check ${from}, then delete ${name}: it is taken from there.`);
+  const differ = (stated, from) => new Error(`${target}: ${stated} and ${from} differ. Check ${from}, then delete ${stated}: it is taken from there.`);
   if (vars.D1_DATABASE_ID && vars.D1_DATABASE_ID !== id) throw differ("D1_DATABASE_ID", "database_id");
   if (vars.SITE_URL && domain && host(vars.SITE_URL) !== host(`https://${domain}`)) throw differ("SITE_URL", "routes");
-  return { ...settings, vars: { ...vars, D1_DATABASE_ID: id, ...(domain && { SITE_URL: `https://${domain}` }) } };
+  const named = ({ binding }) => own.workflows?.some((w) => w.binding === binding && w.name);
+  return {
+    ...settings,
+    workflows: settings.workflows.map((w) => (named(w) ? w : { ...w, name: w.name.replace(base.name, name) })),
+    vars: { ...vars, D1_DATABASE_ID: id, ...(domain && { SITE_URL: `https://${domain}` }) },
+  };
 }
 
 /** The settings of an installation: its own over those here, completed for production and staging. */
 export function merge(base, own) {
   const { env, ...production } = over(base, own);
-  return { ...complete("production", production), env: { ...env, staging: complete("staging", env.staging) } };
+  return {
+    ...complete("production", production, base, own),
+    env: { ...env, staging: complete("staging", env.staging, base.env.staging, own.env?.staging ?? {}) },
+  };
 }
 
 /** The first example value left in the settings of `target`, if any. */

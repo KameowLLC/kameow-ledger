@@ -89,6 +89,16 @@ test("a site without a custom domain states its own address", () => {
   for (const target of TARGETS) assert.equal(settings(target, { routes: ["books.test/ledger/*"], vars }).vars.SITE_URL, vars.SITE_URL);
 });
 
+test("a renamed Worker gets Workflows of its own: two installations in one account must not share one", () => {
+  for (const target of TARGETS) {
+    const names = (own) => settings(target, own).workflows.map((w) => w.name);
+    assert.deepEqual(names({}), (target === "staging" ? base.env.staging : base).workflows.map((w) => w.name));
+    assert.deepEqual(names({ name: "books" }), ["books-sync", "books-command"]);
+    // A name the file gives stays, also the one the Worker had before
+    assert.deepEqual(names({ name: "books", workflows: [{ binding: "SYNC", name: "ledger-sync" }] }), ["ledger-sync", "books-command"]);
+  }
+});
+
 test("the template asks for every value that wrangler.jsonc only gives an example of", () => {
   const config = merge(base, parse(filledIn));
   assert.equal(exampleLeft(config, "production"), undefined);

@@ -60,8 +60,8 @@ in your private repository.
 
    You can set any other value of `app/wrangler.jsonc` as well, such as
    `AI_MODEL` under `vars`. You never set a value twice: mails link to the
-   hostname in `routes`, and the daily backup exports the database in
-   `database_id`.
+   hostname in `routes`, the daily backup exports the database in
+   `database_id`, and the Workflows are named after the Worker's `name`.
 
 4. Copy `secrets.example` to `.secrets.production` and fill in the keys. git
    ignores the copy.

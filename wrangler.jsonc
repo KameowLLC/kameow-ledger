@@ -3,6 +3,7 @@
 // them, for production and staging alike:
 //   vars.D1_DATABASE_ID   the database_id of DB: the daily backup exports it
 //   vars.SITE_URL         the first custom domain in routes: the links in mails
+//   workflows[].name      the installation's Worker name in place of the one here
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ledger",
