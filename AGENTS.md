@@ -34,6 +34,8 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
   the tool loop.
 - `src/pages/` — one module per page: data, view and routes. `src/views/` —
   parts shared by pages; `send.tsx` is the form every write is sent with.
+- `src/i18n.ts` — the languages: every text the owner reads goes through it.
+  `src/i18n/en.ts` has each of them in English.
 - `src/reports/`, `src/backup/`, `src/lib/` — reports and CSV; backups; shared
   helpers.
 - `public/` — static files. `htmx.min.js` is vendored: do not edit.
@@ -131,9 +133,13 @@ Also:
 - Never write a token, key or secret to a log, an error message or the database.
   Log a caught error with `forLog` (`src/lib/errors.ts`), not its message, which
   can name a payee and an amount.
-- User-facing text is in Traditional Chinese. Everything else is in English:
-  docs, commits, issues and new code comments. Translate existing Chinese
-  comments when you substantially edit the code around them.
+- Text the owner reads is written in Traditional Chinese, through `src/i18n.ts`
+  (`say`, `msg`, `rich`), with its English in `src/i18n/en.ts` in the same commit
+  ([ADR 14](docs/adr/0014-languages.md)). Read a new translation on its page, in
+  both languages: no test sees one that is wrong where it stands.
+- Everything else is in English: docs, commits, issues and new code comments.
+  Translate existing Chinese comments when you substantially edit the code around
+  them.
 - `docs/ai-guide.md` is compiled into the Worker as the AI command's system
   prompt, so it is product text. Update it when a page is added or changes
   purpose.
