@@ -25,10 +25,15 @@ Nobody who works on this program reads all of these languages. A wrong word is n
   the owner compares them with Mercury, Stripe and an IRS form, which write `$1,234.56` for everybody: a decimal comma
   beside them would have every figure read twice. A date with the year first is read the same in every country.
 - **A translation is made by one and read by another**, who has not written it, against the source and on the pages.
+- **The first translations were read again, and the corrections voted on.** Three readers read each language, each alone.
+  What they proposed went to three voters who had proposed nothing and were not told which text was the present one, and
+  only what two of them chose was changed: one reader's correction is often a matter of taste. A later correction needs no
+  vote, but a term is changed everywhere or nowhere.
 - **`test/translations.test.mjs` is the check**, by itself in CI and in `make check`. For every text of every language it
   looks at what can be told without knowing what the text means: its values, elements, figures and plural forms; that it
   calls a page or a button what that is called where it stands; that no text was left in another language, or in the
-  characters or the words of another region; its punctuation. How a language is written is a table in it, so the reason
+  characters or the words of another region; its punctuation. The Chinese source is checked for one thing: each name it
+  gives in 「」 is what a page, a button or a field is called. How a language is written is a table in it, so the reason
   for a refusal is beside the rule. `e2e/languages.e2e.ts` opens every page in every language, at the width of a computer
   and of a phone, and finds the words that have no room there.
 - **Before the settings are read, the browser's language counts with its script**: zh-TW and zh-HK are Traditional

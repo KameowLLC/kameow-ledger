@@ -18,6 +18,7 @@ import { runDaily, runSync } from "../src/jobs";
 import { addDays, bizDate, nowIso, periodOf, shiftPeriod, ulid } from "../src/lib/util";
 import { addReceipts } from "../src/receipts";
 import { buildReminderMail } from "../src/reminder-email";
+import { syncSummary } from "../src/status";
 import { memoryMercury, type MercuryRecords, type MercuryTxn } from "../src/sync/mercury-source";
 import { memoryStripes, type StripeBalanceTxnRecord } from "../src/sync/stripe-source";
 import { aiKeys, backups, brokenMail, envWith, mailer, mercuryWebhook, oneStripe, STRIPE } from "./env";
@@ -449,6 +450,37 @@ describe("in the language of now", () => {
     expect(en).toContain("200 No webhook secret is set, so the event was not processed<");
   });
 
+  it("a rate, the size of a file and whose webhook it was are written as the language writes them", async () => {
+    const { id } = await upsertSourceTxn(db(), src({ date: TODAY, amount_cents: 5000 }));
+    await categorise(id, "4000");
+    await addReceipts(db(), env.BUCKET, id, [PDF]);
+    await db().prepare("UPDATE receipts SET size_bytes = 2048").run();
+    await db().prepare("INSERT INTO webhook_events (id, event_type, outcome, received_at, source) VALUES ('w1', 'no_secret', '200', ?, 'stripe')").bind(nowIso()).run();
+    const read = async (l: Lang, path: string) => {
+      await setSetting(db(), "language", l);
+      return (await get(path, { env: E })).text();
+    };
+    const rate = (l: Lang) => `<span>${inLang(l, () => say("費用率"))}</span>`;
+    expect(await read("fr", "/")).toContain(`${rate("fr")}<span>0\u00a0%</span>`);
+    expect(await read("en", "/")).toContain(`${rate("en")}<span>0%</span>`);
+    expect(await read("fr", `/transactions/${id}`)).toContain("2\u00a0ko");
+    expect(await read("en", `/transactions/${id}`)).toContain("2 KB");
+    expect(await read("en", "/activity?tab=webhook")).toContain(`Stripe: ${inLang("en", () => say("還沒設密鑰（沒處理）"))}`);
+    expect(await read("zh-Hant", "/activity?tab=webhook")).toContain("Stripe：還沒設密鑰（沒處理）");
+  });
+
+  it("what stands in brackets behind a day or a month begins with a small letter", async () => {
+    const ran = (error: string | null) => [{ job: "mercury_sync" as const, started_at: "", finished_at: "2026-03-10T18:00:00Z", status: error ? "failed" as const : "ok" as const, error, stats: null }];
+    const last = (l: Lang) => inLang(l, () => [syncSummary(ran(null)), syncSummary(ran("HTTP 500"))]);
+    expect(last("en")).toEqual(["2026-03-10 (succeeded)", "2026-03-10 (failed: HTTP 500)"]);
+    expect(last("de")).toEqual(["2026-03-10 (erfolgreich)", "2026-03-10 (fehlgeschlagen: HTTP 500)"]);
+    const year = Number(TODAY.slice(0, 4)) - 1;
+    await lock(`${year}-01`);
+    const [zh, en] = await inBoth(`/reports?year=${year}`);
+    expect(zh).toContain("1 月（已關帳）</option>");
+    expect(en).toContain("Jan (closed)</option>");
+  });
+
   it("the end of a 立刻同步 and its link are two sentences", async () => {
     await syncRequest("q1", nowIso(), "done");
     await db().prepare("UPDATE sync_requests SET round = 2, finished_at = started_at WHERE id = 'q1'").run();
@@ -461,7 +493,7 @@ describe("in the language of now", () => {
     const { conversationId } = await inLang("zh-Hant", () => sendMessage(db(), env.BUCKET, scripted({ answer: "" }).agent, { text: "x", files: [] }, TODAY));
     const [zh, en] = await inBoth(`/command/${conversationId}`);
     expect(zh).toContain("（AI 沒有回覆文字）");
-    expect(en).toContain("(The AI gave no text)");
+    expect(en).toContain("(The AI&#39;s answer had no text)");
   });
 
   it("the AI 指令 reads the ledger's own reason for a 分類 as the page has it, and an AI's as it was written", async () => {

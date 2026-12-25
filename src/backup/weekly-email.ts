@@ -45,7 +45,7 @@ async function latestBackup(bucket: R2Bucket, from: string, to: string) {
   return best;
 }
 
-const fmtSize = (n: number) => (n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const fmtSize = (n: number) => (n < 1024 * 1024 ? say("{n} KB", { n: (n / 1024).toFixed(1) }) : say("{n} MB", { n: (n / 1024 / 1024).toFixed(1) }));
 
 /**
  * Called by the daily schedule after the daily backup. Sends at most once a week (Monday to Sunday, business time

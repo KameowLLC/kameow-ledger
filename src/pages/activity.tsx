@@ -128,7 +128,7 @@ export const ActivityTable = ({ rows, txnsOf }: { rows: ActivityRow[]; txnsOf: M
                 {when}
                 <td><span class="chip">{say("Webhook")}</span></td>
                 <td>
-                  {stripe ? `Stripe ${what}` : what}
+                  {stripe ? say("{name}：{value}", { name: "Stripe", value: what }) : what}
                   {(txnsOf.get(r.id) ?? []).map(({ id, txn }) => (
                     <div class="small muted">{txn ? <a href={`/transactions/${txn}`}>{say("查看交易")}</a> : `${stripe ? say("Stripe 餘額異動") : say("Mercury 交易")} ${id}`}</div>
                   ))}

@@ -99,7 +99,7 @@ describe("提醒事項通知信", () => {
     expect(await sendReminderEmail(E, "2027-04-06")).toMatchObject({ sent: false, reason: "nothing_due" });
     await completeDeadline(db(), await builtIn("wy_annual_report:2027"), "2027-05-20");
     expect(await sendReminderEmail(E, "2027-10-05")).toMatchObject({ sent: true, count: 1 }); // 再次進入提醒期
-    expect(sent.map((m) => m.subject)).toEqual(Array(2).fill("Ledger Book 提醒：2026 年度 Form 5472 + Form 1120（pro forma）（還有 10 天）"));
+    expect(sent.map((m) => m.subject)).toEqual(Array(2).fill("Ledger Book 提醒：2026 年度 Form 5472 + pro forma Form 1120（還有 10 天）"));
   });
 
   it("組信只是讀：組兩次一樣，沒寄出就不算寄過", async () => {

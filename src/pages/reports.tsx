@@ -83,7 +83,7 @@ export const ReportsView: FC<ReportsPage> = ({ picker, report: r, owner: o, toda
           <select id="period-month" name="month" data-autosubmit>
             <option value="all" selected={pick.month === "all"}>{say("全年")}</option>
             {picker.ytd && <option value="ytd" selected={pick.month === "ytd"}>{say("今年至今")}</option>}
-            {picker.months.map((m) => <option value={m.value} selected={pick.month === m.value} disabled={m.disabled}>{m.locked ? say("{name}（{note}）", { name: monthName(Number(m.value)), note: msg("已關帳") }) : monthName(Number(m.value))}</option>)}
+            {picker.months.map((m) => <option value={m.value} selected={pick.month === m.value} disabled={m.disabled}>{m.locked ? say("{name}（{note}）", { name: monthName(Number(m.value)), note: msg("已關帳##括號裡") }) : monthName(Number(m.value))}</option>)}
             <option value="custom" selected={pick.month === "custom"}>{say("自訂日期…")}</option>
           </select>
         </div>

@@ -42,7 +42,7 @@ export function mercuryDetailRows(rawJson: string | null): DetailRow[] {
   add("Treasury 證券", f.security);
   add("Mercury 分類", ai.mercury_category ?? null, { ai: true });
   add("分類", ai.category ?? null, { ai: true });
-  add("Mercury 會計科目", ai.gl_code ?? null, { ai: true });
+  add("Mercury GL code", ai.gl_code ?? null, { ai: true });
   add("商家類別", ai.merchant_category ?? null, { ai: true });
   add("幣別", ai.currency ?? null, { ai: true });
   add("外幣換算", say(listOf(f.exchange.map(([k, v]) => `${k}: ${v}`))));

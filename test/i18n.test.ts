@@ -134,14 +134,14 @@ describe("the words of the pages, for an AI whose instructions are in Chinese", 
     const text = "分類沒把握的交易留在待確認頁";
     expect(wordsIn(text)).toEqual([]);
     // 待確認 is a page's name and a status, each with its words
-    expect(Object.fromEntries(inEnglish(() => wordsIn(text)))).toEqual({ 交易: "Transactions", 分類: "Category", "分類##數字": "Classified", 待確認: "Review", "待確認##狀態": "Needs review", 待確認頁: "Review page", 確認: "Confirm" });
+    expect(Object.fromEntries(inEnglish(() => wordsIn(text)))).toEqual({ 交易: "Transactions", 分類: "Category", "分類##數字": "Categorized", 待確認: "Review", "待確認##狀態": "Needs review", 待確認頁: "Review page", 確認: "Confirm" });
     // What 紀錄 says was done (上傳收據 is "Uploaded a receipt" there) is no name on a page
-    expect(Object.fromEntries(inEnglish(() => wordsIn("在關帳頁按關帳，再上傳收據")))).toEqual({ 關帳: "Closing", "關帳##按鈕": "Close month", 上傳: "Upload", 收據: "Receipts", "收據##一個": "Receipt" });
+    expect(Object.fromEntries(inEnglish(() => wordsIn("在關帳頁按關帳，再上傳收據")))).toEqual({ 關帳: "Month-end close", "關帳##按鈕": "Close month", 上傳: "Upload", 收據: "Receipts", "收據##一個": "Receipt" });
   });
 
   it("are given without what a page puts into them", () => {
     const words = Object.fromEntries(inEnglish(() => wordsIn("按「確認全部有把握的」；勾「之後同一個對象都用這個分類」；每月訂閱；按「確認調整為 8000」")));
-    expect(words).toMatchObject({ 確認全部有把握的: "Confirm all that are sure", 之後同一個對象都用這個分類: "Use this category for this payee from now on", 訂閱: "Subscriptions", 確認調整為: "Confirm adjustment to" });
+    expect(words).toMatchObject({ 確認全部有把握的: "Confirm all marked “Looks right”", 之後同一個對象都用這個分類: "Use this category for this payee from now on", 訂閱: "Subscriptions", 確認調整為: "Confirm adjustment to" });
     expect(Object.entries(words).flat().filter((x) => /[{}]/.test(x))).toEqual([]);
   });
 });
@@ -151,7 +151,7 @@ describe("rich", () => {
 
   it("puts its elements where the language wants them, and escapes the values", () => {
     expect(shown("zh-Hant")).toBe('<p><a href="/x">規則</a> 目前：&lt;b&gt;</p>');
-    expect(shown("en")).toBe('<p><a href="/x">Rule</a> now: &lt;b&gt;</p>');
+    expect(shown("en")).toBe('<p>Current <a href="/x">rule</a>: &lt;b&gt;</p>');
   });
 });
 

@@ -3,7 +3,7 @@
 // are all this module imports: src/lib/audit.ts reads it while it loads, and the modules that own these columns import that one.
 import type { Category } from "./categories";
 import type { DeadlineCategory, RepeatMonths } from "./deadlines";
-import { labels, type Message } from "./i18n";
+import { labels, say, type Message } from "./i18n";
 import type { Txn } from "./ledger/write";
 import type { Settings } from "./settings";
 
@@ -11,6 +11,9 @@ export const STATUS_LABEL = labels<Txn["status"]>({ posted: "已入帳", pending
 export const REVIEW_LABEL = labels<Txn["review_status"]>({ needs_review: "待確認##狀態", auto: "自動", confirmed: "已確認" });
 
 export const KIND_LABEL = labels<Category["kind"]>({ income: "收入", expense: "費用##類型", asset: "資產##類型", equity: "權益", transfer: "轉帳", suspense: "待分類" });
+
+/** Where a 交易 or an account comes from: two names that no language translates, and a word */
+export const sourceName = (source: Txn["source"]): string => ({ mercury: "Mercury", stripe: "Stripe", manual: say("手動") })[source];
 
 /** The 類別 of a 提醒事項, on the page and its tabs, and how often it repeats. */
 export const CATEGORY_LABEL = labels<DeadlineCategory>({ renewal: "續約", tax: "報稅", other: "其他" });

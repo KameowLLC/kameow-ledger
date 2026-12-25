@@ -4,6 +4,7 @@
 // For the owner only: no AI reads this loader (the AI 指令's get_txn is shaped in src/ai-view.ts).
 import type { FC } from "hono/jsx";
 import { dots, msg, named, say } from "../i18n";
+import { sourceName } from "../labels";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
 import { provenanceLabel, reasonInWords } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
@@ -68,7 +69,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
           <dt>{say("分類來源")}</dt><dd>{provenanceLabel(t.classified_by)}{t.ai_confidence != null && say("（信心度 {n}）", { n: t.ai_confidence.toFixed(2) })}</dd>
           {t.ai_reason && (<><dt>{say("原因")}</dt><dd>{reasonInWords(t)}</dd></>)}
           <dt>{say("備註")}</dt><dd>{t.note || "—"}</dd>
-          <dt>{say("來源")}</dt><dd>{t.source}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>
+          <dt>{say("來源")}</dt><dd>{sourceName(t.source)}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>
         </dl>
         {can.reclassify && (
           <div class="row" style="margin-top:12px">
@@ -121,7 +122,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
                 <a class="file" href={`/receipts/${r.id}`} target="_blank" rel="noopener">{fileKind(r.content_type).label}</a>
               )}
               <div class="small"><a href={`/receipts/${r.id}`} target="_blank" rel="noopener">{r.filename}</a></div>
-              <div class="small muted">{dots(`${(r.size_bytes / 1024).toFixed(0)} KB`, bizDate(r.uploaded_at))}</div>
+              <div class="small muted">{dots(say("{n} KB", { n: (r.size_bytes / 1024).toFixed(0) }), bizDate(r.uploaded_at))}</div>
               <Send to={`/receipts/${r.id}/delete`}><button class="ghost" type="submit">{say("刪除")}</button></Send>
             </div>
           ))}
@@ -177,7 +178,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       <h2>{say("修改紀錄")}</h2>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>{say("時間（MT）")}</th><th>{say("誰")}</th><th>{say("動作")}</th><th>{say("內容")}</th></tr></thead>
+          <thead><tr><th>{say("日期（MT）")}</th><th>{say("誰")}</th><th>{say("動作")}</th><th>{say("內容")}</th></tr></thead>
           <tbody>
             {history.length === 0 && <tr><td colspan={4} class="muted">{say("沒有修改紀錄。")}</td></tr>}
             {history.map((a) => (

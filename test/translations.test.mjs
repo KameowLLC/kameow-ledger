@@ -41,7 +41,11 @@ const JAPANESE = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}ー";
  * wrong: what is not written so here, and what is.
  */
 const LANGUAGES = {
-  en: { marks: "“”'" },
+  en: {
+    marks: "“”'",
+    wrong: words(`AI commands?: AI assistant, (?:re|un)?classif\\p{L}+: categorize, tick(?:s|ed|ing)?: check, by hand: manually, any more: anymore,
+      (?:re)?categoris\\p{L}+: categorize, cancell(?:ed|ing): canceled, licences?: license, cheques?: check`),
+  },
 
   // Mainland China. GB 2312 has the simplified characters alone
   "zh-Hans": {
@@ -53,6 +57,7 @@ const LANGUAGES = {
         列印 打印, 云端 云, 立刻 立即, 寄 发送, 关键字 关键词, 自订 自定义, 套用 应用, 画面 页面, 栏位 字段, 位元组 字节, 物件 对象, 签章 签名, 金钥 密钥, 逾时 超时,
         即时 实时, 信心度 置信度, 门槛 阈值, 提案 建议, 解除关账 取消关账, 规费 行政收费, 税捐 税费, 净利(?!率|润) 净利润, 股利 股息, 配息 票息, 代垫 垫付, 提领 提款,
         拨款 提现, 签账卡 借记卡, 薪资 工资, 厂商 供应商, 回馈 返现, (?<!现)金流 支付, 接案 自由职业`),
+      ...say("执照税 许可税, 结账 关账, 预警 告警"),
       [/\p{Script=Han}[A-Za-z0-9]|[A-Za-z0-9]\p{Script=Han}/u, "a space goes between a Chinese character and a letter or a figure"],
     ],
   },
@@ -64,8 +69,8 @@ const LANGUAGES = {
     wrong: [
       // The words of Chinese bookkeeping
       ...say(`会計科目 勘定科目, 関帳 締め, 対帳 残高照合, 入帳 計上, 帳戸 口座, 余額 残高, 優先順序 優先順位, 手続費 手数料, 信用カード クレジットカード, 発票 請求書,
-        年報 年次報告書, 続約 契約更新, 確認済み 確定済み, 費用率 経費率, 信頼度 確信度, 資本的支出 資産計上した支出, オーナー分配 オーナーへの分配, 今月これまで 今月の累計,
-        呼び名 ニックネーム, 最終支払日 前回の支払日, 帳簿作業 記帳, を取消(?!済|し) を取り消す`),
+        年報 年次報告書, 続約 契約更新, 確認済み 確定済み, 経費率 費用率, 信頼度 確信度, 資本的支出 資産計上した支出, オーナー分配 オーナーへの分配, 今月これまで 今月の累計,
+        呼び名 ニックネーム, 最終支払日 前回の支払日, 帳簿作業 記帳, を取消(?!済|し) を取り消す, 取引内容 摘要, 設定元 分類方法, Stripeの?口座 Stripeアカウント`),
       [/[，．]/, "、 and 。"], [/(?:だ|である)。/, "です or ます"], [/あなた/, "leave it out"],
       [/ユーザ(?!ー)|サーバ(?!ー)|フォルダ(?!ー)/, "with ー at its end"], [/下さい/, "ください"], [/出来/, "でき"], [/全て/, "すべて"], [/又は/, "または"], [/及び/, "および"],
       [new RegExp(`[${JAPANESE}、。」）] [A-Za-z0-9{]|[A-Za-z0-9}] [${JAPANESE}「（]`, "u"), "no space goes between Japanese and a letter, a figure or a value"],
@@ -80,6 +85,7 @@ const LANGUAGES = {
       [/[가-힣}] \(/, "no space before ("], [/당신|귀하/, "leave it out"], [/하세요|십시오/, "해 주세요"], [/에 의해|되어지|보여지/, "who does it, in the active"],
       [/주주/, "소유주"], [/Stripe 계좌/, "Stripe 계정"], [/(?:거래|결제) 기록/, "내역"], [/현재까지/, "누계"], [/번 행/, "라인 …"], [/컬럼비아/, "워싱턴 D.C."],
       [/불확실/, "신뢰도 낮음"], [/보관 (?:메일|파일)/, "마감 자료"], [/떠나/, "다른 페이지로 이동"],
+      [/비밀 ?키/, "시크릿"], [/사용 (?:시작|중지)/, "활성화, 비활성화"], [/은행 대사/, "잔액 대조"], [/어시스턴트/, "도우미"], [/대여/, "차입"], [/임박/, "다가오는"], [/벌금/, "가산세"],
       [/\}’?(?:을|를|이|가|은|는|과|와|로|으로)(?![가-힣(])/, "a value can end either way: 을(를), 이(가), (으)로"],
     ],
   },
@@ -90,10 +96,11 @@ const LANGUAGES = {
     wrong: [
       [/(?<!\p{L}|Google )AI(?!\p{L}| settings)/u, "IA"],
       [/^[^¿]*\?/, "¿ at the start of the question"], [/^[^¡]*!/, "¡ at its start"],
-      ...words(`usted(?:es)?|vosotros|vuestr[oa]s?: tú, ordenador(?:es)?: computadora, ficheros?: archivo, reportes?: informe, montos?: importe, recibos?: comprobante,
+      ...words(`usted(?:es)?|vosotros|vuestr[oa]s?: tú, ordenador(?:es)?: computadora, ficheros?: archivo, reportes?: informe, importes?: monto, recibos?: comprobante,
         (?<!\\{)balance(?!\\}): saldo, poste(?:ar|ad[oa]s?): contabilizar, remover: quitar, puls(?:ar|a|e)|presion(?:ar|a|e): hacer clic, deshabilita(?:r|d[oa]s?): desactivar,
         periodos?: período, los libros: la contabilidad, liquida(?:r|ci(?:ón|ones)): transferencia, movimientos? de saldo: transacción de saldo, cuotas? estatal(?:es)?: tarifa estatal,
-        inversi(?:ón|ones) de capital: inversión en activos fijos, presentar los impuestos: presentar la declaración de impuestos, valorar: evaluar`),
+        inversi(?:ón|ones) (?:de capital|en activos fijos): gastos de capital, presentar los impuestos: presentar la declaración de impuestos, valorar: evaluar,
+        asesor(?:es)? contables?: contador, aportaci(?:ón|ones): aporte`),
     ],
   },
 
@@ -107,22 +114,24 @@ const LANGUAGES = {
         factos?: fato, facturas?: fatura, equipas?: equipe, est(?:á|ão) a \\p{L}+r: está …ndo, tu|teus?|tuas?: você, eliminar: excluir, descarregar: baixar, carregar: enviar,
         definições: configurações, separador(?:es)?: aba, telemóve(?:l|is): celular, subscriç(?:ão|ões): assinatura, contabilístic[oa]s?: contábil, montantes?: valor,
         sítios?: site, iniciar sessão: fazer login`),
-      ...words(`(?:d|n|pel)o Stripe: da Stripe, (?:d|n|pel)o Mercury: da Mercury, ano até hoje: acumulado do ano, linha do IRS: referência no IRS, nos livros: na contabilidade,
-        reconciliaç(?:ão|ões): conciliação, disputas?: contestação, postad[oa]s?: efetivada, balanços?: saldo, recibos?: comprovante`),
+      ...words(`(?:d|n|pel)o Stripe: da Stripe, (?:d|n|pel)o Mercury: da Mercury, ano até hoje: acumulado do ano, (?:linha do|referência no) IRS: linha no formulário do IRS, nos livros: na contabilidade,
+        reconciliaç(?:ão|ões): conciliação, disputas?: contestação, postad[oa]s?: efetivada, balanços?: saldo, recibos?: comprovante, lucro líquido: resultado líquido, estend(?:er|id[oa]s?): prorrogar, [dn]?o DRE: a DRE,
+        bens de capital: gastos de capital`),
     ],
   },
 
   fr: {
-    marks: "«»’", names: { AI: "IA", bytes: "octets", MB: "Mo", token: "jeton", Enter: "Entrée", Shift: "Maj" },
+    marks: "«»’", names: { AI: "IA", bytes: "octets", KB: "ko", MB: "Mo", token: "jeton", Enter: "Entrée", Shift: "Maj" },
     same: [
-      "Transactions", "Note", "Source", "Description", "Message", "net {amount}", "Date", "Page {n}", "Action", "Actions", "Type", "Conditions",
+      "Transactions", "Note", "Source", "Description", "Message", "net {amount}", "Date", "Date (MT)", "Page {n}", "Action", "Actions", "Type", "Conditions",
       "{label}, code {hint}",
     ],
     wrong: [
       [/(?<!\p{L}|Google )AI(?!\p{L}| settings)/u, "IA"],
       [/(?<!\u00a0)[:;?!»%]|«(?!\u00a0)/, "a no-break space (\\u00a0) goes before : ; ? ! » % and after «"],
       ...words(`tu|ton|tes|toi: vous, emails?|mails?|courriels?: e-mail, téléverse[rz]: importer, compagnies?: société, transferts?: virement, contributions?: apport,
-        réconciliations?: rapprochement, fermetures?: clôture, en comptabilité: enregistré, services professionnels: honoraires, mois à date: mois en cours`),
+        réconciliations?: rapprochement, fermetures?: clôture, en comptabilité: enregistré, services professionnels: honoraires, mois à date: mois en cours,
+        contreparties?: tiers, ajustée en: reclassée en`),
     ],
   },
 
@@ -137,7 +146,8 @@ const LANGUAGES = {
       [/(?<![\p{L}-])(?:Email|EMail|eMail|E-mail)/u, "E-Mail"],
       ...words(`du|dich|dir|dein\\p{L}*: Sie, Partner: Zahlungspartner, Zahlungszweck: Verwendungszweck, Währungsumtausch: Währungsumrechnung, Organisationskosten: Gründungskosten,
         Umsatzsteuer|Verkaufssteuer: Sales Tax, registrierte[rn]? Vertreter: Registered Agent, Webseiten?: Website, verschickt: gesendet, Jänner: Januar, heuer: dieses Jahr,
-        allfällig\\p{L}*: etwaig, Offerten?: Angebot, schliess\\p{L}*: schließen, gemäss: gemäß, Grössen?: Größe`),
+        allfällig\\p{L}*: etwaig, Offerten?: Angebot, schliess\\p{L}*: schließen, gemäss: gemäß, Grössen?: Größe,
+        Gegenpartei(?:en)?: Zahlungspartner, Betriebseinnahmen: Umsatzerlöse, Bürokosten: Bürobedarf, JJJJ: YYYY, ausstehend\\p{L}*: vorgemerkt`),
     ],
   },
 };
@@ -158,9 +168,8 @@ const title = (name) => bare(name).replace(/ ?[（(][^（）()]*\{[^（）()]*[�
 const PAGES = ["總覽", "AI 指令", "交易", "待確認", "報表", "對帳", "關帳", "提醒事項", "會計科目", "規則", "帳戶", "設定", "紀錄"];
 /** Whom the owner has to look for by this name, in any language */
 const OFFICE = "Secretary of State";
-/** What stands in 「」 but is an act, not the name of a button; and a name that is not said whole */
-const ACTS = new Set(["調整"]);
-const WHOLE = { 以後都這樣分: "這個對象以後都這樣分" };
+/** What a text names in 「」: a page, a button, a field; or, with a file of docs/, a section of the English guides */
+const spokenOf = (key) => all(key, /「([^」{]+)」/g);
 
 const forms = {};
 /** How many plurals a language has. Spanish, French and Portuguese have one more for whole millions, which nothing here counts */
@@ -184,11 +193,11 @@ const LOOKS_AT = {
 
   "what each text calls a page, a button and a name"(key, text, lang) {
     const says = (name) => text.toLowerCase().includes(name.toLowerCase());
-    const spoken = [...all(key, /「([^」{]+)」/g).filter((x) => !ACTS.has(x)), ...PAGES.filter((p) => key.includes(`${p}頁`))];
+    const spoken = [...spokenOf(key), ...PAGES.filter((p) => key.includes(`${p}頁`))];
     return [
       ...latin(key).map((name) => [LANGUAGES[lang].names?.[name] ?? name].flat()).map((name) => !name.some(says) && `does not have the name ${name.join(" or ")}`),
       ...spoken.map((name) => {
-        const there = [...new Set(KEYS.filter((k) => title(k) === (WHOLE[name] ?? name)).map((k) => title(CATALOGUES[lang][k])))];
+        const there = [...new Set(KEYS.filter((k) => title(k) === name).map((k) => title(CATALOGUES[lang][k])))];
         return there.length > 0 && !there.some(says) && `does not call 「${name}」 what the page does: ${there.join(" or ")}`;
       }),
     ];
@@ -228,6 +237,12 @@ const LOOKS_AT = {
     ];
   },
 };
+
+test("the texts in the code: each name in 「」 is what a page, a button or a field is called", () => {
+  const called = new Set(KEYS.map(title));
+  const found = KEYS.flatMap((key) => (key.includes("docs/") ? [] : spokenOf(key).filter((name) => !called.has(name)).map((name) => `${key}\n    nothing is called 「${name}」`)));
+  assert.ok(!found.length, `\n${found.join("\n")}`);
+});
 
 for (const [lang, texts] of Object.entries(CATALOGUES)) {
   for (const [what, problems] of Object.entries(LOOKS_AT)) {

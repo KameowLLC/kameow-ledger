@@ -152,6 +152,7 @@ button.ghost:hover, .btn.ghost:hover { background: var(--hover); filter: none; }
 button.danger { background: var(--err-bg); color: var(--err); border-color: var(--err-line); }
 button:disabled { opacity: .5; }
 form.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
+form.filters > * { max-width: 100%; }
 form.filters label, .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
 .field { display: block; margin-bottom: 12px; } .field input[type=text], .field select, .field textarea { width: 100%; } .field input[type=number] { min-width: 96px; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; } .row > .grow { flex: 1; min-width: 200px; }
@@ -273,6 +274,8 @@ dialog.modal form { display: flex; flex-direction: column; max-height: calc(100v
   table.cards select.cat-pick { max-width: 100%; }
   dl.kv { grid-template-columns: 1fr; gap: 0; } dl.kv dd { margin-bottom: 8px; }
 }
+/* The narrowest phones: a long button takes two lines instead of leaving the screen */
+@media (max-width: 380px) { button, .btn { white-space: normal; } }
 
 strong + .chip { margin-left: 6px; }
 a.chip { text-decoration: none; }

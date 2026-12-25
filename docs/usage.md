@@ -6,12 +6,12 @@ Traditional Chinese; [the switch](#language) is at the bottom of the sidebar.
 | Page | 繁體中文 | For |
 | --- | --- | --- |
 | Overview | 總覽 | How things stand and what needs doing |
-| AI command | AI 指令 | Asking about the books; proposals from an invoice or a sentence |
+| AI assistant | AI 指令 | Asking about the books; proposals from an invoice or a sentence |
 | Transactions | 交易 | Every transaction, with its receipts, note and history |
 | Review | 待確認 | Confirming or correcting categories |
 | Reports | 報表 | Profit and loss, and the owner transactions for Form 5472 |
 | Reconciliation | 對帳 | Whether the books agree with the bank |
-| Closing | 關帳 | Locking a month |
+| Month-end close | 關帳 | Locking a month |
 | Reminders | 提醒事項 | Filings, renewals and subscriptions |
 | Categories | 會計科目 | What each category means, and its code |
 | Rules | 規則 | Which transactions get a category by themselves |
@@ -21,7 +21,7 @@ Traditional Chinese; [the switch](#language) is at the bottom of the sidebar.
 
 The [glossary](GLOSSARY.md) defines the terms, in Chinese and in English.
 [ai-guide.md](ai-guide.md) says more about each page and which to read first, in
-Chinese; the AI command reads the same file.
+Chinese; the AI assistant reads the same file.
 
 ## First steps
 
@@ -30,9 +30,9 @@ Chinese; the AI command reads the same file.
    deadlines are worked out from the date.
 2. On Overview, press “Sync now”. The first import starts at the day each account
    was opened and runs in the background; you can close the page.
-3. In Review, confirm or correct what was suggested. Tick “Always classify this
-   payee like this” to turn a confirmation into a rule.
-4. When a month is over, close it in Closing.
+3. In Review, confirm or correct what was suggested. Check “Always use this
+   category for this payee” to turn a confirmation into a rule.
+4. When a month is over, close it on the Month-end close page.
 
 ## Language
 
@@ -54,7 +54,7 @@ What was already written stays as it was:
 - what an adjustment, a renewal or a confirmed proposal wrote into the books at
   the time.
 
-## How a transaction is classified
+## How a transaction is categorized
 
 In this order; the first that applies wins:
 
@@ -71,28 +71,29 @@ Two settings change how the cards in Review look, never what is confirmed:
 
 - **AI confidence threshold** (default 0.85): a suggestion below it is marked “AI
   unsure” and listed first.
-- **Confirmations before “Always classify this payee like this” is ticked**
+- **Confirmations before “Always use this category for this payee” is checked**
   (default 2): how many transactions of a payee you must have confirmed under the
   same category.
 
-A card that passes both, and is not a large amount, is marked “Sure”. The button
-“Confirm all that are sure” confirms those cards at once, exactly as shown, and
-makes no rules. Cards that changed since the page was opened are skipped.
+A card that passes both, and is not a large amount, is marked “Looks right”. The
+button “Confirm all marked ‘Looks right’” confirms those cards at once, exactly
+as shown, and makes no rules. Cards that changed since the page was opened are
+skipped.
 
 **You decide on what you see.** If something changes while its page or card is
 open, your button writes nothing and the form says what changed: the bank
 corrected an amount or a payee, a rule filed the transaction elsewhere, or
 another tab edited the transaction, a rule, a category or the settings. Reload,
-look, and press it again. The AI command's cards do the same.
+look, and press it again. The AI assistant's cards do the same.
 
 ## Bookkeeping rules
 
 - **Dates are in Wyoming time.** A bank or card transaction is dated by when it
   posted, a pending one by when it was created. Months, years and reports use
   that date.
-- **Bank accounts are filled by the sync only.** The one thing you enter by hand
-  is an owner-paid expense, something you paid personally. It must be an expense
-  or an asset, on a real day that is not in the future, and at most
+- **Bank accounts are filled by the sync only.** The one thing you enter
+  yourself is an owner-paid expense, something you paid personally. It must be an
+  expense or an asset, on a real day that is not in the future, and at most
   $1,000,000,000.00.
 - **Closed months do not change.** To correct one, record an adjustment: a pair
   that sums to zero, reversing the current category and filing the new one. A
@@ -125,7 +126,7 @@ look, and press it again. The AI command's cards do the same.
 
 ## Closing a month
 
-Closing lists what an open month still needs: nothing left in Review or
+Month-end close lists what an open month still needs: nothing left in Review or
 Uncategorized, every account's transactions read to the end, and its balance
 equal to the one the bank last reported, after the month was over. A month that
 cannot be closed has its button disabled.
@@ -135,7 +136,7 @@ from the beginning, so one that was missed comes in by itself.
 
 An account that is no longer there (closed at Mercury, or taken out of
 `STRIPE_ACCOUNTS`) is marked “Disabled”, and an alert says what balance it was
-left at. It is not synced or compared any more, and does not keep a month from
+left at. It is not synced or compared anymore, and does not keep a month from
 closing. One closed at Mercury is read once more first, and a transaction still
 pending by then comes in when Mercury posts it. When Mercury lists no bank
 account at all, or answers that it has no list of cards or of Treasury, the sync
@@ -168,8 +169,8 @@ these files. A deleted receipt is moved to `receipts-deleted/`, not erased.
 Reminders works out these deadlines from the formation date:
 
 - **Form 5472 with pro forma Form 1120**: April 15 for the year before, moved
-  past weekends and DC holidays. After filing Form 7004, press “Extension filed”
-  to move it to October 15.
+  past weekends and DC holidays. After filing Form 7004, press “Mark as
+  extended” to move it to October 15.
 - **Wyoming annual report**: the first day of the formation month, from the year
   after formation.
 - **Months not closed**: from the 15th of the following month.
@@ -179,13 +180,13 @@ ahead (a setting) and turn red 7 days before.
 
 The Subscriptions tab needs no upkeep: it lists payees charged about once a
 month, at least three times in 13 months and within the last 45 days. For yearly
-renewals, which are too rare for that, use “Find renewals” in the AI command.
+renewals, which are too rare for that, use “Find renewals” in the AI assistant.
 
 The dates are reminders only; the IRS and the state decide.
 
-## The AI command
+## The AI assistant
 
-AI command is a chat about your books. Type a question or attach invoices and
+AI assistant is a chat about your books. Type a question or attach invoices and
 receipts (up to 5 files a message). It answers in the background, so you can
 leave the page. Buttons under a new conversation fill in common requests without
 sending them.
@@ -197,8 +198,8 @@ fields you can edit, and nothing happens until you confirm it:
 - record an owner-paid expense from an invoice or a sentence; one invoice can
   become several;
 - attach an invoice to the transaction it belongs to;
-- confirm or re-file a transaction, edit its note, or ask the AI to classify it
-  again;
+- confirm or re-file a transaction, edit its note, or ask the AI to categorize
+  it again;
 - add or change a reminder, a category or a rule.
 
 One message makes at most 20 proposals and uses its tools at most 50 times.
@@ -225,7 +226,7 @@ Anything you confirmed stays.
 
 ## AI settings
 
-Settings chooses the primary AI, Claude (default) or OpenAI. It needs that
+Settings chooses the AI provider, Claude (default) or OpenAI. It needs that
 provider's key; see [Deployment](deployment.md#deploy). There is no automatic
 fallback to the other one.
 
@@ -234,7 +235,7 @@ fallback to the other one.
 | Claude | `ANTHROPIC_API_KEY` | `AI_MODEL` | `claude-opus-5-5` |
 | OpenAI | `OPENAI_API_KEY` | `OPENAI_MODEL` | `gpt-6.2-sol` |
 
-Classification reads the setting on every call. A conversation keeps the
+Categorization reads the setting on every call. A conversation keeps the
 provider it started with. To go through Cloudflare AI Gateway, set
 `ANTHROPIC_BASE_URL` or `OPENAI_BASE_URL`.
 
@@ -258,7 +259,7 @@ attachment names, check numbers, raw bank data, API keys, Stripe customer data
 Accounts go by name; when there are several cards or Treasury accounts, the name
 ends with the first 4 characters of the Mercury account id. Two exceptions, both
 in a rule's conditions: the Mercury id of a counterparty, or the Stripe id of a
-product, that no transaction names any more. A rule set on a card shows the last
+product, that no transaction names anymore. A rule set on a card shows the last
 4 characters of the card's id.
 
 **Language**: every call names the language of the pages. The instructions are in
@@ -267,7 +268,7 @@ of the pages.
 
 OpenAI requests set `store: false`, and files travel inside the request.
 
-### Classification
+### Categorization
 
 Up to 20 transactions a call:
 
@@ -281,12 +282,12 @@ Up to 20 transactions a call:
   are not sent;
 - from Treasury, only types without a fixed mapping, with the type as the only
   clue; the description holds Mercury's text and the security's name;
-- the hint, when you ask for a new classification (at most 300 characters):
-  yours, or one the AI command wrote on its card and you confirmed unchanged.
+- the hint, when you ask for a new suggestion (at most 300 characters):
+  yours, or one the AI assistant wrote on its card and you confirmed unchanged.
   The second is marked as the AI's and is only a clue, since it can come from an
   invoice.
 
-### AI command
+### AI assistant
 
 Each message sends:
 

@@ -46,7 +46,7 @@ const CheckLine: FC<{ check: CloseCheck }> = ({ check }) =>
 
 export const PeriodsView: FC<PeriodsPage> = ({ months: periods, archiveEmail, accounts }) => (
   <>
-    <PageHead title={say("關帳")} sub={say("關帳後那個月的交易不能再改，數字交給會計師之後就不會變。要更正分類，在交易明細用「調整」。")} />
+    <PageHead title={say("關帳")} sub={say("關帳後那個月的交易不能再改，數字交給會計師之後就不會變。要更正分類，在交易明細用「調整分類」。")} />
     {accounts.length > 0 && (
       <div class="alert"><div>{say("關帳前要先處理的帳戶問題（每個月份都一樣）：")}<ul>{accounts.map((x) => <li>{x}</li>)}</ul><a href="/reconciliation">{say("去對帳")}</a></div></div>
     )}

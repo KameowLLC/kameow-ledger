@@ -100,7 +100,7 @@ make e2e      # Playwright against the real Worker, on an empty local database
 
 ```
 .
-├── src/               # the Worker: ledger core, classification, sync, AI command, pages
+├── src/               # the Worker: ledger core, classification, sync, AI assistant, pages
 ├── public/            # static files; htmx.min.js is vendored, do not edit
 ├── migrations/        # D1 tables and the built-in chart of accounts; append-only
 ├── deploy/            # the deployment script, and template/ for your private repository

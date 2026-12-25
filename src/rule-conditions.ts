@@ -317,7 +317,7 @@ export const RULE_CONDITIONS = {
     },
   }),
   card: pick({
-    label: "卡片", inside: "卡片##句中", column: "card_id", max: 200, values: (f) => [f.cardId], named: cardShort,
+    label: "卡片##規則條件", inside: "卡片##句中", column: "card_id", max: 200, values: (f) => [f.cardId], named: cardShort,
     choices: async (db) => {
       const { results } = await db
         .prepare(`SELECT ${mercurySql.cardId(RAW)} AS card, MAX(a.name) AS account, COUNT(*) AS n FROM transactions t JOIN money_accounts a ON a.id = t.account_id WHERE ${LIVE} AND card IS NOT NULL GROUP BY card ORDER BY n DESC LIMIT 100`)

@@ -93,7 +93,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
         </div>
         <div class="setting check">
           <input type="hidden" name="archive_email" value="0" />
-          <label><input type="checkbox" name="archive_email" value="1" checked={s.archive_email} /> {say("關帳時寄封存信（當月損益和交易 CSV；關 12 月時附整年的損益和股東往來）")}</label>
+          <label><input type="checkbox" name="archive_email" value="1" checked={s.archive_email} /> {say("關帳時寄封存信（當月的損益和交易 CSV；關 12 月時另附整年的損益、交易和股東往來）")}</label>
         </div>
         <div class="setting check">
           <input type="hidden" name="backup_email" value="0" />
@@ -106,7 +106,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
     <div class="panel">
       {mail ? (
         <div class="row">
-          <span class="grow small">{say("寄給 {to}（寄件人 {from}），每天排程跑完後寄。", { to: mail.to ?? "", from: mail.from ?? "" })}</span>
+          <span class="grow small">{say("寄給 {to}（寄件人 {from}），當天的排程跑完後寄。", { to: mail.to ?? "", from: mail.from ?? "" })}</span>
           <Send to="/settings/test-email" into="#test-email"><button class="ghost" type="submit">{say("寄一封測試信")}</button></Send>
         </div>
       ) : (

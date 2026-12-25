@@ -10,7 +10,7 @@ import type { ClassifierItem } from "../src/ai-view";
 import { openAiSchema } from "../src/ai/openai";
 import { commandTools } from "../src/command/tools";
 import { runSync } from "../src/jobs";
-import { auditHistory } from "../src/lib/audit";
+import { auditHistory, changeLines } from "../src/lib/audit";
 import { getCategories } from "../src/categories";
 import { getSettings } from "../src/settings";
 import { upsertSourceTxn } from "../src/ledger/write";
@@ -144,7 +144,7 @@ describe("the setting chooses who answers", () => {
     await setSetting(db(), "ai_provider", "openai");
     const r = await runSync(envWith(aiKeys, { OPENAI_API_KEY: undefined }), { fetch: mercury });
     expect(r.ai.stats).toMatchObject({ classified: 0, failed: 1 });
-    expect((await openAlerts(db())).find((a) => a.kind === "ai_failed")!.message).toBe("AI 分類失敗：沒有設定 OPENAI_API_KEY。交易已留在待確認。");
+    expect((await openAlerts(db())).find((a) => a.kind === "ai_failed")!.message).toBe("AI 分類失敗，交易已留在待確認：沒有設定 OPENAI_API_KEY");
     expect(await one("SELECT classified_by, review_status FROM transactions WHERE id = ?", t.id)).toEqual({ classified_by: null, review_status: "needs_review" });
     expect(sent).toHaveLength(0);
   });
@@ -200,6 +200,7 @@ describe("設定頁", () => {
     expect((await getSettings(db())).ai_provider).toBe("openai");
     const [h] = await auditHistory(db(), "settings", "settings");
     expect([JSON.parse(h.before_json!), JSON.parse(h.after_json!)]).toEqual([{ ai_provider: "claude" }, { ai_provider: "openai" }]);
+    expect(changeLines(h)).toEqual(["AI 供應商：Claude → OpenAI"]);
     expect(await html("/settings", { env: KEYS })).toContain('<option value="openai" selected="">OpenAI</option>');
 
     // A form without the field leaves the choice alone; an unknown provider is refused

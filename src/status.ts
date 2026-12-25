@@ -59,7 +59,7 @@ export function syncSummary(runs: SourceRun[]): string {
   if (runs.some((r) => r.status === "running")) return say("執行中");
   const failed = runs.filter((r) => r.status === "failed");
   const why = (r: SourceRun): Value => (runs.length > 1 ? msg("{name}：{value}", { name: JOBS[r.job].label, value: r.error ?? "" }) : (r.error ?? ""));
-  const result = failed.length ? msg("失敗：{error}", { error: listOf(failed.map(why), "；") }) : msg("成功");
+  const result = failed.length ? msg("失敗：{error}", { error: listOf(failed.map(why), "；") }) : msg("成功##括號裡");
   // An interrupted run never finished: it goes by when it started
   const last = runs.map((r) => r.finished_at ?? r.started_at).sort().at(-1)!;
   return say("{name}（{note}）", { name: bizDate(last), note: result });

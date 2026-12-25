@@ -298,7 +298,7 @@ async function requireActiveCategory(db: D1Database, code: string) {
   if (!(await isActiveCategory(db, code))) throw inactiveCategory(code);
 }
 
-const CANNOT_EDIT = msg("不能修改。要更正分類請用「調整」。");
+const CANNOT_EDIT = msg("不能修改；要更正分類請用「調整分類」");
 
 /**
  * What can be done to a 交易: edit is a change of its 分類; void is for a manual 交易 only; adjust corrects its 分類

@@ -30,7 +30,7 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
   AI sees.
 - `src/sync/` — importing from Mercury and Stripe: what both do alike
   (`import.ts`), and each one's API, with an in-memory version for tests.
-- `src/command/` — the AI command: conversations, read-only tools, proposals,
+- `src/command/` — the AI assistant: conversations, read-only tools, proposals,
   the tool loop.
 - `src/pages/` — one module per page: data, view and routes. `src/views/` —
   parts shared by pages; `send.tsx` is the form every write is sent with.
@@ -46,7 +46,7 @@ in [docs/adr/](docs/adr). Read both before restructuring anything.
 - `test/` — unit tests, run inside the Workers runtime. `e2e/` — Playwright
   tests against the real Worker.
 - `docs/` — user guides, `GLOSSARY.md`, `CHANGELOG.md`, `README.zh-TW.md`,
-  `ai-guide.md` (the AI command's system prompt) and `adr/` (decisions).
+  `ai-guide.md` (the AI assistant's system prompt) and `adr/` (decisions).
 - `issues/` — tracked problems (see [Issues](#issues)).
 
 ## Build and test
@@ -97,7 +97,7 @@ Code and decisions refer to the first eleven by number.
 2. **A closed month does not change.** A correction is an adjustment, a pair
    that sums to zero, never an edit. A late transaction is recorded today, with
    its original date in `source_date`.
-3. **The AI proposes; the owner confirms.** The AI command's tools
+3. **The AI proposes; the owner confirms.** The AI assistant's tools
    (`src/command/tools.ts`, `src/command/proposals.ts`) read, or store a
    proposal. Only the confirm route writes it, with the checks the pages run.
 4. **Every route is behind `verifyAccess`**, except the webhooks, which check
@@ -145,7 +145,7 @@ Also:
 - Everything else is in English: docs, commits, issues and new code comments.
   Translate existing Chinese comments when you substantially edit the code around
   them.
-- `docs/ai-guide.md` is compiled into the Worker as the AI command's system
+- `docs/ai-guide.md` is compiled into the Worker as the AI assistant's system
   prompt, so it is product text. Update it when a page is added or changes
   purpose.
 - A bug starts with a failing test that reproduces it. A change visible on a

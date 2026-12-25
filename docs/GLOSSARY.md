@@ -20,7 +20,7 @@ compared.
 **會計科目** ("category", `categories`): what a 交易 is filed under, by a
 four-digit code. 9999 is 待分類.
 
-**分類** ("category"; the act: "classify"): the 會計科目 of a 交易, and the act of
+**分類** ("category"; the act: "categorize"): the 會計科目 of a 交易, and the act of
 choosing it. `classified_by` says who chose: 固定對應 (`fixed`), a 規則
 (`rule:<id>`), an AI (`ai:<model>`) or the owner (`user`).
 
@@ -38,13 +38,13 @@ a 交易 waiting for the owner. Every 分類 by an AI waits here.
 **對帳** ("Reconciliation"), **餘額核對** ("balance check"): comparing an
 account's 帳上餘額 ("book balance"), the sum of its 已入帳 交易, with the balance
 the bank reports. It waits until every 交易 behind that balance has been read
-(交易還沒讀完, "Not all read yet", until then).
+(交易還沒讀完, "Not all imported yet", until then).
 
 **內部轉帳** ("internal transfer", 8000): money moved between the company's own
 accounts. Its two sides are paired by `linked_txn_id`.
 
-**關帳** ("close"; the page: "Closing", `period_locks`): locking a month. Its
-交易 no longer change; 解除關帳 ("Reopen") unlocks it, with a reason.
+**關帳** ("close"; the page: "Month-end close", `period_locks`): locking a month.
+Its 交易 no longer change; 解除關帳 ("Reopen") unlocks it, with a reason.
 
 **調整** ("adjustment", `adjusts_txn_id`): the correction of a 交易 in a closed
 month: a pair of 交易 that sums to zero, reversing the 分類 as it stands and
@@ -57,12 +57,12 @@ each 交易 counts once, on its own date, under the 會計科目 its 調整 left
 股東往來, the cash flow and the rest.
 
 **股東代墊** ("owner-paid expense"): a company expense the owner paid personally,
-recorded by hand on the owner account.
+recorded manually on the owner account.
 
 **股東往來** ("owner transactions"): the 3xxx 會計科目, money between the owner
 and the company, which Form 5472 reports.
 
-**AI 指令** ("AI command", `src/command/`): the chat page. Its tools read, or
+**AI 指令** ("AI assistant", `src/command/`): the chat page. Its tools read, or
 store a 提案.
 
 **提案** ("proposal", `command_proposals`): a change the AI 指令 suggests. Nothing

@@ -41,7 +41,7 @@ export async function loadCategories(db: D1Database): Promise<CategoriesPage> {
 export const NewCoaFields: FC<{ id: string; type?: NewKind; code?: string }> = ({ id, type, code }) => (
   <div class="row">
     <Field label={say("類型")} id={`${id}-kind`}>
-      <select id={`${id}-kind`} name="kind">{Object.entries(NEW_KINDS).map(([v, k]) => <option value={v} selected={v === type}>{say("{label}（代碼{hint}）", { label: k.label, hint: k.hint })}</option>)}</select>
+      <select id={`${id}-kind`} name="kind">{Object.entries(NEW_KINDS).map(([v, k]) => <option value={v} selected={v === type}>{say("{label}，代碼 {hint}", { label: k.label, hint: k.hint })}</option>)}</select>
     </Field>
     <Field label={say("代碼（4 位數）")} id={`${id}-code`}><input id={`${id}-code`} type="text" name="code" value={code} required pattern="\d{4}" maxlength={4} inputmode="numeric" /></Field>
   </div>

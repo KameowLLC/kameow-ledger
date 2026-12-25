@@ -42,7 +42,7 @@ export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, s
       ]} />
       <div class="tablewrap">
         <table class="cards">
-          <thead><tr><th>{say("帳戶##一個")}</th><th class="num">{say("帳上餘額")}</th><th class="num">{say("銀行餘額")}</th><th class="num">{say("差額")}</th><th>{say("結果")}</th><th>{say("銀行餘額時間")}</th></tr></thead>
+          <thead><tr><th>{say("帳戶##一個")}</th><th class="num">{say("帳上餘額")}</th><th class="num">{say("銀行餘額")}</th><th class="num">{say("差額")}</th><th>{say("結果")}</th><th>{say("銀行餘額日期")}</th></tr></thead>
           <tbody>
             {balances.length === 0 && <tr><td colspan={6} class="muted">{say("還沒有銀行帳戶。設定好 Mercury token 後按「立刻同步」。")}</td></tr>}
             {balances.map((b) => (

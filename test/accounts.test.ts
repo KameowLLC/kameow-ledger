@@ -58,7 +58,7 @@ describe("帳戶", () => {
     expect(accountTypeName({ kind: "bank", subtype: "deposit" })).toBe("銀行");
     expect(accountTypeName({ kind: "bank", subtype: "credit" })).toBe("信用卡");
     expect(accountTypeName({ kind: "bank", subtype: "treasury" })).toBe("Treasury");
-    expect(accountTypeLabel({ kind: "owner", subtype: "deposit" })).toContain("股東代墊");
+    expect(accountTypeLabel({ kind: "owner", subtype: "deposit" })).toBe("負責人用個人的錢替公司付款");
     expect(accountTypeLabel({ kind: "bank", subtype: "credit" })).toBe("公司信用卡");
     expect(accountTypeLabel({ kind: "bank", subtype: "treasury" })).toContain("Treasury");
     expect(accountTypeLabel({ kind: "bank", subtype: "deposit" })).toBe("公司銀行存款帳戶");

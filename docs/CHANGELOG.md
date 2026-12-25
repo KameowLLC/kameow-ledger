@@ -22,7 +22,7 @@ All notable changes to this project are documented here. The format follows
   kept out no longer reads as written.
 - An account whose 交易 are not all read yet says so on 總覽 and 對帳, and keeps
   every month from closing, even when what was read adds up to the balance.
-- The AI command knows that a 規則 it proposes can be set on a Stripe 商品, a
+- The AI assistant knows that a 規則 it proposes can be set on a Stripe 商品, a
   direction and an amount.
 - `D1_DATABASE_ID` and `SITE_URL` are no longer settings: the daily backup
   exports the database in `database_id`, and mails link to the hostname in
@@ -159,13 +159,13 @@ All notable changes to this project are documented here. The format follows
   saved one. The list kept showing the one that was not saved.
 - 新增科目 on the 會計科目 page closes its dialog and shows the new 會計科目. The
   dialog stayed open, as if nothing had been saved.
-- An AI command message that is refused keeps its text and its files.
-- The progress of 立刻同步 and of an AI command's answer goes on after a read of it
-  that failed. 重新整理 at its end reloads the page it is on, not 總覽.
+- A message to the AI assistant that is refused keeps its text and its files.
+- The progress of 立刻同步 and of an AI assistant's answer goes on after a read of
+  it that failed. 重新整理 at its end reloads the page it is on, not 總覽.
 - 即時同步 on 總覽 reads 沒有啟用 only when neither Mercury's webhook nor a Stripe
   account's is set up. It looked at Mercury's alone.
-- The AI command and the tag in the sidebar call the data the Mercury sandbox's
-  only where it is, not in every environment that has a name.
+- The AI assistant and the tag in the sidebar call the data the Mercury
+  sandbox's only where it is, not in every environment that has a name.
 - A link to a 停用 會計科目 (from 紀錄, or a confirmed 提案) leads to where it is
   listed.
 - The 待確認 chip in the 交易 list leads to that 交易's card, however many wait.
@@ -176,3 +176,14 @@ All notable changes to this project are documented here. The format follows
 - 提醒事項: a button, or another 類別, leads back to the tab it was pressed on,
   with the list and the counts as they are now.
 - A reason the system gives for a 分類 no longer reads as the AI's.
+- 來源 on a 交易's page is a name (Mercury, Stripe or 手動), not the stored code, and
+  紀錄 has a colon between Stripe and what became of its event.
+- 紀錄 says Claude or OpenAI when the AI in 設定 was changed. It showed the stored
+  codes.
+- The column 銀行餘額日期 on 對帳 is called by what it shows, a day. It was
+  銀行餘額時間.
+- A text that speaks of a button calls it what the button says: 調整分類 for a
+  closed month, and 標記已申請延期 on 提醒事項, where the note on Form 5472 now
+  sends you (it is in the reminder mail too, which has no such button).
+- 設定 says that the 封存信 of December also has the year's 交易, and that the
+  狀態信 goes out when the day's jobs are done, not every day.

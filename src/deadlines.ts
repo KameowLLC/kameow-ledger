@@ -88,8 +88,8 @@ interface BuiltIn {
 /** The words of a built-in 提醒事項: its title, by the year in its key, and its note. */
 const BUILT_IN: Record<BuiltIn["kind"], { title: (year: number) => Message; note: Label }> = {
   form_5472: {
-    title: (year) => msg("{year} 年度 Form 5472 + Form 1120（pro forma）", { year }),
-    note: "Form 5472 附在 pro forma Form 1120 一起送。逾期或漏報每份罰 $25,000。來不及的話，在期限前送 Form 7004 可以延到 10 月 15 日（在這裡按「已申請延期」）。",
+    title: (year) => msg("{year} 年度 Form 5472 + pro forma Form 1120", { year }),
+    note: "Form 5472 附在 pro forma Form 1120 一起送。逾期或漏報每份罰 $25,000。來不及的話，在期限前送 Form 7004 可以延到 10 月 15 日（送出後到提醒事項頁按「標記已申請延期」）。",
   },
   wy_annual_report: {
     title: (year) => msg("{year} 懷俄明州年報與執照稅", { year }),

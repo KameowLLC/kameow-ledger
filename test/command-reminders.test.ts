@@ -80,7 +80,7 @@ describe("提案 for 提醒事項: proposing", () => {
     expect(await change({ id: open, action: "category", category: "other" })).toMatchObject({ ok: true, proposal: "P3" });
     expect(proposals).toEqual([
       { kind: "reminder_complete", label: "P1", deadline_id: open, title: "網域續約" },
-      { kind: "reminder_extend", label: "P2", deadline_id: f5472, title: "2025 年度 Form 5472 + Form 1120（pro forma）" },
+      { kind: "reminder_extend", label: "P2", deadline_id: f5472, title: "2025 年度 Form 5472 + pro forma Form 1120" },
       { kind: "reminder_category", label: "P3", deadline_id: open, title: "網域續約", category: "other" },
     ]);
     expect(await reminders()).toEqual(before);

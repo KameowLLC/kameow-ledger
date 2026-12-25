@@ -167,7 +167,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                   <div class="row">
                     <Send to={`/deadlines/${d.id}/done`}><button type="submit">{say("完成")}</button></Send>
                     {d.kind === "form_5472" && !d.extended && (
-                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">{say("已申請延期")}</button></Send>
+                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">{say("標記已申請延期")}</button></Send>
                     )}
                     {d.kind === "custom" && (
                       <Send to={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">{say("刪除")}</button></Send>

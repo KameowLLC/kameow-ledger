@@ -34,7 +34,7 @@ test("the switch opens the same page in the language chosen, with its filter, an
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Language" })).toHaveValue("en");
   const nav = page.getByRole("navigation", { name: "Main menu" });
-  const names = ["Overview", "AI command", "Transactions", "Review", "Reports", "Reconciliation", "Closing", "Reminders", "Categories", "Rules", "Accounts", "Settings", "Activity"];
+  const names = ["Overview", "AI assistant", "Transactions", "Review", "Reports", "Reconciliation", "Month-end close", "Reminders", "Categories", "Rules", "Accounts", "Settings", "Activity"];
   await expect(nav.getByRole("link")).toHaveText(names);
   for (const name of names) {
     await nav.getByRole("link", { name, exact: true }).click();
@@ -58,7 +58,7 @@ test("a form says in the language chosen why it was refused, and that it got no 
   await expect(form.getByRole("alert")).toHaveText("AI confidence threshold must be a number from 0 to 1");
   await page.route("**/settings", (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
   await save.click();
-  await expect(form.getByRole("alert")).toHaveText(/^No answer/);
+  await expect(form.getByRole("alert")).toHaveText(/^There was no response/);
 });
 
 test("a language that could not be saved is not shown as chosen", async ({ page }) => {
@@ -88,16 +88,29 @@ test("on a phone the longest answer to a webhook is not cut", async ({ page }) =
   await expect(answer).toBeInViewport({ ratio: 1 });
 });
 
-/** The words a page has no room for: a page's entry, a tab or a button on two lines, and a page wider than the screen */
-const withoutRoom = () => {
+const WIDER = "(wider than the screen)";
+/** The words a page has no room for: a page's entry, a tab or a button on two lines, a choice that a closed list cuts off,
+ *  and a page wider than the screen */
+const withoutRoom = (wider: string) => {
   const twoLines = (el: Element) => {
     const words = document.createRange();
     words.selectNodeContents(el);
     const lines = [...words.getClientRects()].filter((line) => line.width > 1);
     return lines.some((a) => lines.some((b) => b.top >= a.bottom - 1));
   };
+  const cutOff = (list: HTMLSelectElement) => {
+    const alone = list.cloneNode(false) as HTMLSelectElement;
+    alone.append(list.selectedOptions[0]!.cloneNode(true));
+    alone.style.cssText = "position: absolute; visibility: hidden; width: auto; min-width: 0; max-width: none";
+    list.after(alone);
+    const needs = alone.offsetWidth;
+    alone.remove();
+    return needs > list.offsetWidth;
+  };
   const found = [...document.querySelectorAll("aside nav a, .tabs a, main button, main a.btn")].filter(twoLines).map((el) => el.textContent!.trim());
-  return document.documentElement.scrollWidth > innerWidth ? [...found, "(wider than the screen)"] : found;
+  const lists = [...document.querySelectorAll("main select")] as HTMLSelectElement[];
+  found.push(...lists.filter((list) => list.checkVisibility() && list.selectedOptions[0] && cutOff(list)).map((list) => list.selectedOptions[0]!.textContent!.trim()));
+  return document.documentElement.scrollWidth > innerWidth ? [...found, wider] : found;
 };
 
 // The words of one language are twice as long as another's
@@ -116,9 +129,11 @@ test("every language has room on every page, on a computer and on a phone", asyn
     if (lang !== "zh-Hant") await choose(page, lang);
     for (const path of pages) {
       await page.goto(path);
-      for (const width of [1280, 390]) {
+      for (const width of [1280, 390, 360]) {
         await page.setViewportSize({ width, height: 844 });
-        for (const words of await page.evaluate(withoutRoom)) found.push(`${lang} ${path} at ${width} px: ${words}`);
+        // On the narrowest phones a long button may take two lines, but the page still fits
+        const words = (await page.evaluate(withoutRoom, WIDER)).filter((w) => width > 360 || w === WIDER);
+        found.push(...words.map((w) => `${lang} ${path} at ${width} px: ${w}`));
       }
     }
   }

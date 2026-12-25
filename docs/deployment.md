@@ -292,7 +292,7 @@ sandbox or made-up answers. Look at them with your real data:
   reversing transaction instead, the balance will be off by one.
 - **The D1 export API** used by the daily backup: check that the first backup
   succeeds.
-- **OpenAI**, if you choose it: ask for one classification and hold one
+- **OpenAI**, if you choose it: ask it to categorize one transaction and hold one
   conversation with a file first.
 
 The three sign assumptions are in one place, *Signs* in
