@@ -211,12 +211,12 @@ describe("提醒事項、規則和會計科目表單", () => {
 });
 
 describe("a limit the page states is held by the server too", () => {
-  it("新增交易's 說明: over 500 is refused, with nothing recorded", async () => {
+  it("新增交易's 描述: over 500 is refused, with nothing recorded", async () => {
     const res = await post("/transactions", { ...TXN_FORM, description: "x".repeat(501) });
-    expect([res.status, await res.text()]).toEqual([400, "說明最多 500 字"]);
+    expect([res.status, await res.text()]).toEqual([400, "描述最多 500 字"]);
     expect(await count("transactions")).toBe(0);
     // Not only through the form: the write itself holds it
-    await expect(createManualTxn(db(), { ...manualTxnFromForm(TXN_FORM), description: "x".repeat(501) }, "2026-03-05")).rejects.toThrow("說明最多 500 字");
+    await expect(createManualTxn(db(), { ...manualTxnFromForm(TXN_FORM), description: "x".repeat(501) }, "2026-03-05")).rejects.toThrow("描述最多 500 字");
     await expect(createManualTxn(db(), { ...manualTxnFromForm(TXN_FORM), payee: "x".repeat(201) }, "2026-03-05")).rejects.toThrow("對象要填，最多 200 字");
   });
 

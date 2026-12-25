@@ -115,6 +115,21 @@ describe("資料表遷移", () => {
     expect((await env.DB.prepare("SELECT id, active FROM rules ORDER BY id").all()).results).toEqual([{ id: "a", active: 0 }, { id: "b", active: 1 }, { id: "c", active: 0 }]);
   });
 
+  it("interest_line: 6045 has its line on Schedule C from 2026 on and the one before; an IRS 對應 the owner wrote is kept", async () => {
+    const all = env.TEST_MIGRATIONS;
+    const i = all.findIndex((m) => m.name.endsWith("_interest_line.sql"));
+    expect(i).toBeGreaterThan(0);
+    const after = async (own?: string) => {
+      await reset();
+      await applyD1Migrations(env.DB, all.slice(0, i));
+      if (own) await env.DB.prepare("UPDATE categories SET irs_ref = ? WHERE code = '6045'").bind(own).run();
+      await applyD1Migrations(env.DB, all.slice(i));
+      return one("SELECT irs_ref FROM categories WHERE code = '6045'");
+    };
+    expect(await after()).toEqual({ irs_ref: "Schedule C 第 16c 行（2025 年度及以前是第 16b 行）" });
+    expect(await after("My own words")).toEqual({ irs_ref: "My own words" });
+  });
+
   it("command_provider: an AI 指令 conversation records the AI it started with, and every one so far started on Claude", async () => {
     await reset();
     const all = env.TEST_MIGRATIONS;

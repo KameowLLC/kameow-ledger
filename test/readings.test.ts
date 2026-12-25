@@ -107,7 +107,7 @@ describe("the 交易 list", () => {
     // Opened from a line of the P&L, the list still adds up to that line
     expect((await listTxns(db(), { category: "6210", from: "2026-04-01", to: "2026-04-30" })).totals).toEqual({ n: 1, inflow: 0, outflow: 0, adjustments: -4900 });
     expect(await html("/transactions?category=6210&from=2026-04-01&to=2026-04-30")).toContain("流入 $0.00、流出 $0.00、調整 -$49.00、淨額 -$49.00");
-    expect(await html("/transactions")).toContain("流入 $0.00、流出 -$49.00、淨額 -$49.00");
+    expect(await html("/transactions")).toContain("流入 $0.00、流出 $49.00、淨額 -$49.00");
   });
 
   it("沒有收據 lists the 交易, not its 調整", async () => {

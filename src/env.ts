@@ -32,7 +32,7 @@ export interface Env {
   STRIPE_ACCOUNTS?: string;
   /** 選用：Mercury webhook 的簽章密鑰（建立 webhook 時 Mercury 回傳一次）。沒設就不收 webhook */
   MERCURY_WEBHOOK_SECRET?: string;
-  /** 選用：每日狀態信。send_email 綁定、寄件人（要在已啟用 Email Service 的網域）、收件人 */
+  /** 選用：狀態信。send_email 綁定、寄件人（要在已啟用 Email Service 的網域）、收件人 */
   EMAIL?: SendEmail;
   STATUS_EMAIL_FROM?: string;
   STATUS_EMAIL_TO?: string;

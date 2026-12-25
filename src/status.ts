@@ -1,4 +1,4 @@
-// The state of the system, read here by both the 總覽 page and the daily status mail, so that they say the same.
+// The state of the system, read here by both the 總覽 page and the 狀態信, so that they say the same.
 export { lastRun, type JobRun };
 import { openAlerts, type Alert } from "./alerts";
 import { backupState, type BackupState, type BackupStateEnv } from "./backup/job";

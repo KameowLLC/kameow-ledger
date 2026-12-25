@@ -408,7 +408,7 @@ export const TXN_FIELDS = {
   amount: moneyField("金額"),
   direction: choiceField("方向", ["out", "in"]),
   payee: textField("對象", 200, { required: true }),
-  description: textField("說明##交易", 500),
+  description: textField("描述", 500),
   category_code: pickField("分類"),
   note: textField("備註", 500),
   /** Why a 調整 is made; both its 交易 keep it as their 備註 */

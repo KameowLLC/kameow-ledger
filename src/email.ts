@@ -1,4 +1,4 @@
-// Mail to the ledger's owner. All four mails (daily status, reminders, month-close archive, weekly backup) go
+// Mail to the ledger's owner. All four mails (status, reminders, month-close archive, weekly backup) go
 // through here: whether mail is set up, sender and recipient, sending, how a result is worded, and laying sections
 // out as plain text and HTML.
 // Production uses Cloudflare's send_email binding (env.EMAIL); tests swap in a fake binding that records what was sent.

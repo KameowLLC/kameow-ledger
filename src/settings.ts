@@ -25,7 +25,7 @@ export interface Settings {
   formation_date: string;
   /** How many days before a deadline the reminders start */
   reminder_days: number;
-  /** The daily status email: attention = only with 警示 (always on Mondays), daily = every day, off = never */
+  /** The 狀態信: attention = only with 警示 (always on Mondays), daily = every day, off = never */
   email_mode: "attention" | "daily" | "off";
   /** The company name, at the top of the sidebar; "" = Ledger Book */
   company_name: string;
@@ -106,7 +106,7 @@ export const SETTING_FIELDS = {
   confidence_threshold: numberField("AI 信心度門檻", { min: 0, max: 1, integer: false }),
   ai_trust_min_confirmed: numberField("確認幾筆後預先勾選「這個對象以後都這樣分」", { min: 0, max: 20 }),
   reminder_days: numberField("到期前幾天開始提醒", { min: 7, max: 120 }),
-  email_mode: choiceField("每日狀態信", Object.keys(EMAIL_MODE_LABEL) as Settings["email_mode"][]),
+  email_mode: choiceField("狀態信", Object.keys(EMAIL_MODE_LABEL) as Settings["email_mode"][]),
 };
 
 /** The settings page's form. A field not sent leaves its setting alone; a value a field cannot take throws LedgerError. */

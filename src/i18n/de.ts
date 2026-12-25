@@ -84,7 +84,6 @@ export const de: Record<Text, string> = {
   "{n} 筆": "{n}",
   "科目": "Kategorie",
   "說明": "Beschreibung",
-  "說明##交易": "Beschreibung",
   "啟用##狀態": "Aktiv",
   "儲存": "Speichern",
   "沒有設定 {name}": "{name} nicht gesetzt",
@@ -828,7 +827,6 @@ export const de: Record<Text, string> = {
   "AI 信心度門檻": "Schwelle für die KI-Konfidenz",
   "確認幾筆後預先勾選「這個對象以後都這樣分」": "Zahl der Bestätigungen, ab der „Zahlungspartner immer so kategorisieren“ vorab angehakt ist",
   "到期前幾天開始提醒": "Erinnern ab (Tage vor der Fälligkeit)",
-  "每日狀態信": "Tägliche Status-E-Mail",
 
   // 紀錄
   "排程與同步": "Automatische Abläufe",
@@ -1302,6 +1300,7 @@ export const de: Record<Text, string> = {
   "利息費用": "Zinsaufwendungen",
   "借款或信用卡的利息。": "Zinsen für Darlehen oder Kreditkarten.",
   "Schedule C 第 16b 行": "Schedule C, Zeile 16b",
+  "Schedule C 第 16c 行（2025 年度及以前是第 16b 行）": "Schedule C, Zeile 16c (bis 2025: Zeile 16b)",
   "法律與專業服務": "Rechts- und Beratungskosten",
   "會計師、律師、註冊代理人年費、報稅服務。": "Steuerberatung, Anwälte, Jahresgebühr des Registered Agent, Erstellung von Steuererklärungen.",
   "Schedule C 第 17 行": "Schedule C, Zeile 17",

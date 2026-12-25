@@ -869,7 +869,7 @@ const COA_ADD = {
         type: z.enum(["income", "expense", "asset"]).describe("income 收入、expense 費用、asset 資本支出"),
         name: COA_FIELDS.name.schema.describe(`名稱，最多 ${COA_FIELDS.name.max} 字`),
         description: COA_FIELDS.description.schema.describe("什麼交易放這裡，AI 分類會照它判斷"),
-        irs_ref: COA_FIELDS.irs_ref.schema.optional().describe("IRS 對應，例如「Schedule C 第 27a 行」"),
+        irs_ref: COA_FIELDS.irs_ref.schema.optional().describe("IRS 對應，例如「Schedule C Part V」"),
         always_review: z.boolean().optional().describe("是否一律人工確認，預設 false"),
       }),
       /** Checked as `createCategory` checks it (the code's pattern for its 類型, the text, a code already taken): any problem refuses it. */

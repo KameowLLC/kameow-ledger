@@ -61,6 +61,7 @@ All notable changes to this project are documented here. The format follows
 - The 描述 of a Stripe payment for several products has a comma between them, not
   「、」. A 規則 that compares the whole of such a 描述 has to be changed to match.
 - On a phone, the reminders on 總覽 are cards, as on 提醒事項.
+- 每日狀態信 is called 狀態信: only one of its three choices sends it every day.
 
 ### Fixed
 
@@ -151,7 +152,7 @@ All notable changes to this project are documented here. The format follows
   running until it is run again, and the next daily run raises its 警示.
 - 設定: a number left empty is refused. AI 信心度門檻 and the number of 交易 for
   the ticked 規則 box were saved as 0.
-- The 說明 of a 新增交易 (500 characters) and the reason for 解除關帳 (300) are
+- The 描述 of a 新增交易 (500 characters) and the reason for 解除關帳 (300) are
   limited by the server too, not only by the page.
 - A form that gets no answer (the connection is gone, the sign-in has expired)
   says so and can be sent again. It did nothing. Pressing twice sends once.
@@ -190,3 +191,11 @@ All notable changes to this project are documented here. The format follows
   every Monday also with 有事要處理才寄.
 - On a phone a long button takes two lines, and so does the long name of a file
   attached to a message. They left the screen.
+- 6045 利息費用 names line 16c of Schedule C. From tax year 2026 on, line 16b is
+  the interest of a vehicle loan; up to 2025 it was other interest, and the IRS
+  對應 says that too. One you wrote yourself stays as it is. When it proposes a
+  會計科目, the AI assistant is no longer given line 27a as the example, which is
+  another deduction now.
+- 流出 above the 交易 list has no minus sign, like the one on 總覽.
+- A field has one name: the 描述 of a 交易 was called 說明 in 新增交易 and on the AI
+  assistant's cards, and the 說明 of a 提醒事項 was called 備註 in 紀錄.
