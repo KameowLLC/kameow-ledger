@@ -23,7 +23,7 @@ test("紀錄 lists a Stripe webhook event as Stripe's and links to the 交易 it
       "VALUES ('evt_test_e2e_hook', 'charge.succeeded', 'txn_e2e-hook', 'ingested', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'stripe');",
   );
   await page.goto("/activity?tab=webhook");
-  const row = page.locator("tr", { hasText: "Stripe charge.succeeded" });
+  const row = page.locator("tr", { hasText: "Stripe：charge.succeeded" });
   await expect(row.getByRole("link", { name: "查看交易" })).toHaveAttribute("href", "/transactions/e2e-hook");
   await expect(row).not.toContainText("Mercury");
 });

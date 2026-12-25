@@ -601,7 +601,7 @@ describe("送給 AI 的銀行資料", () => {
     const bank = sent.find((i) => i.account_type.includes("銀行"))!;
     expect(bank.details).toMatchObject({ kind: "cardInternationalTransactionFee", related: "FeeRebate" });
     expect(JSON.stringify(sent)).not.toContain("123456789");
-    const owner = sent.find((i) => i.account_type.includes("股東代墊"))!;
+    const owner = sent.find((i) => i.account === "股東代墊")!;
     expect(owner.details).toBeUndefined();
   });
 });

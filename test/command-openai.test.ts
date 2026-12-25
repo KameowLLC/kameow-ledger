@@ -213,11 +213,11 @@ describe("a conversation keeps the AI it started with", () => {
     const sent = fakeProviders();
     await setSetting(db(), "ai_provider", "openai");
     const openAiOnly = await sendMessage(db(), env.BUCKET, aiPorts(envWith(aiKeys, { OPENAI_API_KEY: undefined })).commandAgent, { text: "一", files: [] }, TODAY);
-    expect(openAiOnly.turn).toMatchObject({ status: "failed", error: "沒有設定 OPENAI_API_KEY：這個對話用 OpenAI，對話開始後不會換 AI；要換就在設定頁改主要 AI，再開新對話" });
+    expect(openAiOnly.turn).toMatchObject({ status: "failed", error: "沒有設定 OPENAI_API_KEY：這個對話用 OpenAI，對話開始後不會換 AI；要換就到設定頁選另一家 AI，再開新對話" });
 
     await setSetting(db(), "ai_provider", "claude");
     const claudeOnly = await sendMessage(db(), env.BUCKET, aiPorts(envWith(aiKeys, { ANTHROPIC_API_KEY: undefined })).commandAgent, { text: "二", files: [] }, TODAY);
-    expect(claudeOnly.turn).toMatchObject({ status: "failed", error: "沒有設定 ANTHROPIC_API_KEY：這個對話用 Claude，對話開始後不會換 AI；要換就在設定頁改主要 AI，再開新對話" });
+    expect(claudeOnly.turn).toMatchObject({ status: "failed", error: "沒有設定 ANTHROPIC_API_KEY：這個對話用 Claude，對話開始後不會換 AI；要換就到設定頁選另一家 AI，再開新對話" });
     expect(sent).toHaveLength(0);
   });
 

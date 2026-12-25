@@ -14,6 +14,10 @@ Pick the template that fits:
   fails, a setting does not do what [Usage](../docs/usage.md) says, a sync stops.
 - **Feature request**: something kameow-ledger does not do yet.
 
+A translation that is wrong, or that nobody would say like that in your country,
+is behavior that does not match: name the language, what the page says and what it
+should say.
+
 Before posting, remove anything sensitive: real payees, amounts and account
 numbers, API keys, hostnames you do not want public, and personal information.
 Use made-up figures that show the same problem.

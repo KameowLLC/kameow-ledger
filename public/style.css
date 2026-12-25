@@ -1,7 +1,9 @@
-/* 淺色是預設；深色用在「跟著系統」且系統是深色，或設定選了深色。暖色調、陶土橘強調色、整站一種字型：系統字，Apple 裝置上是 SF Pro 和蘋方 */
+/* Light is the default; dark is for 跟著系統 on a dark system, or when 設定 says so. Warm tones, a terracotta accent, and one
+   typeface for the site, the system's: letters and figures first, then --cjk, the characters as the language draws them */
 :root {
   color-scheme: light;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Helvetica Neue", system-ui, "Segoe UI", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --cjk: "PingFang TC", "Noto Sans TC", "Microsoft JhengHei";
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Helvetica Neue", var(--cjk), system-ui, sans-serif;
   --bg: #faf9f5; --side: #f5f4ed; --panel: #ffffff; --raise: #f5f4ed; --hover: #ecebe3;
   --line: #e3e1d7; --line-soft: #eceae1;
   --ink: #141413; --muted: #73726c; --faint: #a3a198;
@@ -41,6 +43,10 @@
   --chip: #353532; --nav-ink: #d5d3ca; --row-hover: rgba(255, 255, 255, .025);
   --bar-in: #d97757; --bar-out: #55544f; --track: #3a3a36;
 }
+/* One character is drawn differently in each of these languages. Korean breaks a line between words, not in one */
+:root:lang(zh-Hans) { --cjk: "PingFang SC", "Noto Sans SC", "Microsoft YaHei"; }
+:root:lang(ja) { --cjk: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo; }
+:root:lang(ko) { --cjk: "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic"; word-break: keep-all; overflow-wrap: break-word; }
 * { box-sizing: border-box; }
 html, body { background: var(--bg); }
 body { margin: 0; color: var(--ink); font: 14px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
@@ -146,8 +152,9 @@ button.ghost:hover, .btn.ghost:hover { background: var(--hover); filter: none; }
 button.danger { background: var(--err-bg); color: var(--err); border-color: var(--err-line); }
 button:disabled { opacity: .5; }
 form.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 14px; }
+form.filters > * { max-width: 100%; }
 form.filters label, .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
-.field { display: block; margin-bottom: 12px; } .field input[type=text], .field select, .field textarea { width: 100%; }
+.field { display: block; margin-bottom: 12px; } .field input[type=text], .field select, .field textarea { width: 100%; } .field input[type=number] { min-width: 96px; }
 .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; } .row > .grow { flex: 1; min-width: 200px; }
 details.pop { margin-bottom: 12px; }
 details.pop > summary { list-style: none; display: inline-flex; }
@@ -156,10 +163,11 @@ details.pop[open] > summary { background: var(--hover); }
 details.pop > form { margin-top: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
 .toolbar details.pop { margin: 0; }
+.toolbar > * { max-width: 100%; }
 .toolbar .summary { margin-left: auto; color: var(--muted); font-size: 12.5px; }
 
 /* ---- 明細 ---- */
-dl.kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; margin: 0; } dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+dl.kv { display: grid; grid-template-columns: fit-content(45%) 1fr; gap: 8px 12px; margin: 0; } dl.kv dt { min-width: 120px; color: var(--muted); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .receipts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 8px; }
 .receipt img, .receipt .file { display: flex; align-items: center; justify-content: center; width: 100%; height: 120px; object-fit: cover; border: 1px solid var(--line); border-radius: 8px; background: var(--raise); font-weight: 600; }
 .receipt .small { overflow-wrap: anywhere; } .receipt button { padding: 2px 10px; font-size: 12px; margin-top: 4px; }
@@ -213,7 +221,7 @@ dl.kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; margin: 
 .sync-status.idle:not(.htmx-request) { display: none; }
 .sync-status .busy { display: none; color: var(--accent); }
 .sync-status.htmx-request .busy { display: inline; }
-.prog { display: grid; grid-template-columns: 96px minmax(80px, 220px) 1fr; align-items: center; gap: 10px; }
+.prog { display: grid; grid-template-columns: 124px minmax(80px, 220px) 1fr; align-items: center; gap: 10px; }
 .prog-label { color: var(--ink); }
 .prog progress { width: 100%; height: 8px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 4px; background: var(--track); overflow: hidden; }
 .prog progress::-webkit-progress-bar { background: var(--track); border-radius: 4px; }
@@ -263,7 +271,16 @@ dialog.modal form { display: flex; flex-direction: column; max-height: calc(100v
   table.cards td { display: block; border: 0; padding: 2px 0; text-align: left; }
   table.cards td.num { font-size: 16px; font-weight: 500; }
   table.cards .chip { white-space: normal; border-radius: 12px; }
+  table.cards select.cat-pick { max-width: 100%; }
   dl.kv { grid-template-columns: 1fr; gap: 0; } dl.kv dd { margin-bottom: 8px; }
+}
+/* On a phone what stands beside a button gives way first, and buttons that have no room beside each other go below each
+   other. One that is too long by itself takes two lines instead of leaving the screen */
+@media (max-width: 700px) {
+  button, .btn { white-space: normal; flex-shrink: 0; max-width: 100%; }
+  .alert form { flex-shrink: 0; }
+  .modal-foot { flex-wrap: wrap; }
+  .chat-files .chip { white-space: normal; border-radius: 12px; }
 }
 
 strong + .chip { margin-left: 6px; }
@@ -343,7 +360,7 @@ a.chip:hover { filter: brightness(.95); text-decoration: none; }
 /* 帳戶：a card for each account */
 .acct-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .acct-card { margin: 0; display: flex; flex-direction: column; gap: 8px; }
-.acct-card .hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 500; font-size: 15px; }
+.acct-card .hd { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; font-weight: 500; font-size: 15px; }
 .acct-card .hd a { color: var(--ink); }
 .acct-card .v { font-size: 26px; line-height: 1.3; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums lining-nums; }
 .acct-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0; }
@@ -355,7 +372,7 @@ a.chip:hover { filter: brightness(.95); text-decoration: none; }
 .setting { display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line-soft); }
 .settings-group h2 + .setting { border-top: 0; }
 .setting-text { flex: 1 1 320px; min-width: 0; } .setting-text label { font-weight: 500; }
-.setting-control { flex: 0 1 320px; min-width: 0; }
+.setting-control { flex: 0 1 380px; min-width: 0; }
 .setting-control input[type=text], .setting-control input[type=date], .setting-control input[type=number], .setting-control select, .setting-control textarea { width: 100%; }
 .setting.check label { cursor: pointer; }
 .settings-save { display: flex; flex-direction: column; align-items: flex-end; position: sticky; bottom: 0; padding: 12px 0; background: var(--bg); }
@@ -363,11 +380,11 @@ a.chip:hover { filter: brightness(.95); text-decoration: none; }
 /* AI 指令：the recent conversations on the start page */
 .chat-wrap.start { display: block; }
 .recents { display: flex; flex-direction: column; margin-top: 30px; }
-.recents-hd { display: flex; justify-content: space-between; gap: 12px; padding: 0 8px 8px; border-bottom: 1px solid var(--line-soft); margin-bottom: 4px; }
+.recents-hd { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 0 8px 8px; border-bottom: 1px solid var(--line-soft); margin-bottom: 4px; }
 .recents > a { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 9px 8px; border-radius: 10px; color: var(--ink); }
 .recents > a:hover { background: var(--hover); text-decoration: none; }
 .recents .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.recents .small { white-space: nowrap; }
+.recents > a .small { white-space: nowrap; }
 
 /* ---- 設計稿的其餘部分（#193–#199）---- */
 html { scroll-behavior: smooth; }
@@ -389,11 +406,11 @@ tr.group th { background: transparent; color: var(--muted); font-size: 12.5px; p
 .todo-item + .todo-item { margin-top: 2px; }
 .todo-item:hover { background: var(--hover); text-decoration: none; }
 .todo-item .t { font-weight: 500; }
-.todo-item .t::after { content: " →"; color: var(--faint); font-weight: 400; }
+.todo-item .t::after { content: "\00a0→"; color: var(--faint); font-weight: 400; }
 
 /* 交易：月份、分類選單收成小按鈕的樣子 */
 .month-pick input[type=month] { width: auto; padding: 6px 10px; }
-select.cat-pick { width: auto; max-width: 310px; padding: 4px 26px 4px 10px; border-radius: 999px; background-color: var(--raise); border-color: var(--line-soft); font-size: 13px; }
+select.cat-pick { width: auto; max-width: 346px; padding: 4px 26px 4px 10px; border-radius: 999px; background-color: var(--raise); border-color: var(--line-soft); font-size: 13px; }
 select.cat-pick:hover { border-color: var(--line); }
 
 /* 關帳：一個月一張卡片 */
@@ -406,8 +423,8 @@ select.cat-pick:hover { border-color: var(--line); }
 .period-state { flex: 1; }
 .period-actions { display: flex; flex-direction: column; gap: 8px; }
 .period-actions:empty { display: none; }
-.period-actions .row { flex-wrap: nowrap; }
-.period-actions input[type=text] { min-width: 0; flex: 1; }
+.period-actions .row { flex-wrap: nowrap; gap: 8px; }
+.period-actions input[type=text] { min-width: 0; flex: 1; padding-inline: 9px; }
 
 /* 設定：段落連結跳到各組 */
 .settings-group { scroll-margin-top: 16px; }

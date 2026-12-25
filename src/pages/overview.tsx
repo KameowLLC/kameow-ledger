@@ -97,7 +97,7 @@ export const OverviewView: FC<Overview> = (o) => {
   const balances = [...cash, ...cards];
   const cur = dash.current;
   const income = report.totals.income_cents;
-  const pct = (n: number | null) => (n == null ? "—" : `${n}%`);
+  const pct = (n: number | null) => (n == null ? "—" : say("{n}%", { n }));
   const maxFlow = Math.max(1, ...dash.months.flatMap((m) => [m.cash_in_cents, m.cash_out_cents]));
   const maxIncome = Math.max(1, ...dash.months.map((m) => m.income_cents));
   const h = (n: number, max: number) => `height:${Math.max(0, (n / max) * 100).toFixed(1)}%`;

@@ -2,6 +2,7 @@
 // and when it was last synced. A Stripe account's card also shows the balance Stripe reports.
 import type { FC } from "hono/jsx";
 import { say } from "../i18n";
+import { sourceName } from "../labels";
 import { accountTypeName, listAccounts } from "../ledger/accounts";
 import { bizDate } from "../lib/util";
 import { Money, PageHead } from "../views/ui";
@@ -21,10 +22,10 @@ export const AccountsView: FC<AccountsPage> = ({ accounts }) => (
     <div class="acct-cards">
       {accounts.map((a) => (
         <article class="panel acct-card" style={a.active ? "" : "opacity:.5"}>
-          <div class="hd"><a href={`/transactions?account=${a.id}`}>{a.name}</a><span><span class="chip">{accountTypeName(a)}</span>{!a.active && <span class="chip">{say("已停用")}</span>}</span></div>
+          <div class="hd"><a href={`/transactions?account=${a.id}`}>{a.name}</a><span><span class="chip">{accountTypeName(a)}</span>{!a.active && <span class="chip">{say("已停用##帳戶")}</span>}</span></div>
           <div class="v"><Money cents={a.book_cents} /></div>
           <dl class="acct-facts small">
-            <div><dt>{say("來源")}</dt><dd>{a.source === "mercury" ? "Mercury" : a.source === "stripe" ? "Stripe" : say("手動")}</dd></div>
+            <div><dt>{say("來源")}</dt><dd>{sourceName(a.source)}</dd></div>
             {a.source === "stripe" && <div><dt>{say("Stripe 回報餘額")}</dt><dd>{a.source_balance_cents == null ? "—" : <Money cents={a.source_balance_cents} />}</dd></div>}
             <div><dt>{say("交易")}</dt><dd>{say("{n} 筆", { n: a.txn_count })}</dd></div>
             <div><dt>{say("期初日")}</dt><dd>{a.opening_date}</dd></div>

@@ -3,7 +3,7 @@
 // out as plain text and HTML.
 // Production uses Cloudflare's send_email binding (env.EMAIL); tests swap in a fake binding that records what was sent.
 import type { Env } from "./env";
-import { labels, say } from "./i18n";
+import { labels, lang, say } from "./i18n";
 
 export interface Mail {
   subject: string;
@@ -86,7 +86,7 @@ export function renderEmail(sections: Section[], link?: { label: string; url: st
     link?.url ? say("{name}：{value}", { name: link.label, value: link.url }) : "",
   ].filter(Boolean).join("\n\n") + "\n";
   const html =
-    `<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#1c1b19">` +
+    `<div lang="${lang()}" style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.6;color:#1c1b19">` +
     sections.map((s) => `<h3 style="font-size:15px;margin:18px 0 6px">${esc(s.title)}</h3><ul style="margin:0;padding-left:20px">${s.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`).join("") +
     (link?.url ? `<p style="margin-top:18px"><a href="${esc(link.url)}">${esc(link.label)}</a></p>` : "") +
     `</div>`;

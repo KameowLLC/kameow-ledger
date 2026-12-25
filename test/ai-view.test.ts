@@ -111,7 +111,7 @@ describe("what leaves for the AI", () => {
     ]);
     const id = (await one<{ id: string }>("SELECT id FROM transactions WHERE external_id = 'treasury:merc-tsy-txn-0001'"))!.id;
     expect(sent).toEqual([{
-      id, date: "2026-03-02", amount_usd: 2, direction: "in", account: "Mercury Treasury", account_type: "Mercury Treasury（貨幣市場基金帳戶）",
+      id, date: "2026-03-02", amount_usd: 2, direction: "in", account: "Mercury Treasury", account_type: "Mercury Treasury 貨幣市場基金帳戶",
       payee: "MERCURY TREASURY", description: "Example fund matured | EXAMPLE FUND | Example details", confirmed_history: [], details: { kind: "maturityPosted" },
     }]);
     const s = JSON.stringify(sent);

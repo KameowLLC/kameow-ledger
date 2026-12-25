@@ -85,6 +85,13 @@ describe("交易明細", () => {
     expect(list.slice(list.indexOf(`id="t-${fee.id}"`)).split("</tr>")[0]).toContain("（已調整為 6210）");
     expect(await loadTxnDetail(db(), "nope")).toBeNull();
   });
+
+  it("來源 is a name, not the code it is stored as", async () => {
+    const { id } = await upsertSourceTxn(db(), src());
+    expect(await html(`/transactions/${id}`)).toContain("<dt>來源</dt><dd>Mercury<");
+    await db().prepare("UPDATE transactions SET source = 'manual', external_id = NULL WHERE id = ?").bind(id).run();
+    expect(await html(`/transactions/${id}`)).toContain("<dt>來源</dt><dd>手動</dd>");
+  });
 });
 
 describe("提醒事項頁", () => {

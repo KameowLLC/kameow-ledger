@@ -1,34 +1,8 @@
 import { jsx } from "hono/jsx";
 import { describe, expect, it } from "vitest";
-import { browserLang, cut, dots, inLang, kept, labels, lang, listOf, msg, monthName, named, rich, said, say, sentences, stored, wordsIn, type Lang, type Text } from "../src/i18n";
-import { en } from "../src/i18n/en";
+import { LANGS, browserLang, cut, dots, inLang, kept, labels, lang, listOf, msg, monthName, named, rich, said, say, sentences, stored, wordsIn, type Lang } from "../src/i18n";
 
 const inEnglish = <T>(fn: () => T): T => inLang("en", fn);
-
-describe("the catalogue", () => {
-  const names = (s: string) => new Set([...s.matchAll(/\{(\w+)(?:\|[^}]*)?\}/g)].map((m) => m[1]));
-  const tags = (s: string) => new Set([...s.matchAll(/<(\w+)>/g)].map((m) => m[1]));
-  const TEXTS: Record<Exclude<Lang, "zh-Hant">, Record<Text, string>> = { en };
-
-  it.each(Object.entries(TEXTS))("%s has the placeholders and the tags of each text", (_, texts) => {
-    for (const [text, translated] of Object.entries(texts)) {
-      expect(names(translated), text).toEqual(names(text));
-      expect(tags(translated), text).toEqual(tags(text));
-      for (const tag of tags(translated)) expect(translated.split(`<${tag}>`).length, text).toBe(translated.split(`</${tag}>`).length);
-    }
-  });
-
-  it.each(Object.entries(TEXTS))("%s gives as many forms as the language has plurals", (l, texts) => {
-    const forms = new Intl.PluralRules(l).resolvedOptions().pluralCategories.length;
-    for (const [text, translated] of Object.entries(texts)) {
-      for (const m of translated.matchAll(/\{\w+\|([^}]*)\}/g)) expect(m[1].split("|").length, text).toBe(forms);
-    }
-  });
-
-  it("the English has no Chinese left in it", () => {
-    for (const [text, translated] of Object.entries(en)) expect(translated, text).not.toMatch(/[\p{Script=Han}（）「」、，。；：・？！]/u);
-  });
-});
 
 describe("the language a text is in", () => {
   it("is Traditional Chinese unless something says another", () => {
@@ -59,9 +33,19 @@ describe("the language a text is in", () => {
     expect(browserLang(undefined)).toBe("zh-Hant");
     expect(browserLang("en-US,en;q=0.9,zh-TW;q=0.8")).toBe("en");
     expect(browserLang("zh-TW,zh;q=0.9,en;q=0.8")).toBe("zh-Hant");
-    expect(browserLang("tlh;q=0.9,en-GB;q=0.5,zh;q=0.7")).toBe("zh-Hant");
+    expect(browserLang("tlh;q=0.9,en-GB;q=0.5,ja;q=0.7")).toBe("ja");
     expect(browserLang("tlh-US, tlh")).toBe("zh-Hant");
     expect(browserLang("*;q=;,,;q=x")).toBe("zh-Hant");
+  });
+
+  it("tells traditional Chinese from simplified by the region, where a browser does not name the characters", () => {
+    expect(["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-CN", "ZH-tw"].map(browserLang)).toEqual(Array(6).fill("zh-Hant"));
+    expect(["zh-CN", "zh-SG", "zh", "zh-Hans", "zh-Hans-HK"].map(browserLang)).toEqual(Array(5).fill("zh-Hans"));
+  });
+
+  it("is the one there is of a language, whatever the region", () => {
+    expect(["ja-JP", "ko-KR", "es-MX", "es-419", "pt-PT", "pt", "fr-CA", "de-CH", "en-IN"].map(browserLang)).toEqual(["ja", "ko", "es", "es", "pt-BR", "pt-BR", "fr", "de", "en"]);
+    expect((Object.keys(LANGS) as Lang[]).map(browserLang)).toEqual(Object.keys(LANGS));
   });
 });
 
@@ -150,14 +134,14 @@ describe("the words of the pages, for an AI whose instructions are in Chinese", 
     const text = "分類沒把握的交易留在待確認頁";
     expect(wordsIn(text)).toEqual([]);
     // 待確認 is a page's name and a status, each with its words
-    expect(Object.fromEntries(inEnglish(() => wordsIn(text)))).toEqual({ 交易: "Transactions", 分類: "Category", "分類##數字": "Classified", 待確認: "Review", "待確認##狀態": "Needs review", 待確認頁: "Review page", 確認: "Confirm" });
+    expect(Object.fromEntries(inEnglish(() => wordsIn(text)))).toEqual({ 交易: "Transactions", 分類: "Category", "分類##數字": "Categorized", 待確認: "Review", "待確認##狀態": "Needs review", 待確認頁: "Review page", 確認: "Confirm" });
     // What 紀錄 says was done (上傳收據 is "Uploaded a receipt" there) is no name on a page
-    expect(Object.fromEntries(inEnglish(() => wordsIn("在關帳頁按關帳，再上傳收據")))).toEqual({ 關帳: "Closing", "關帳##按鈕": "Close month", 上傳: "Upload", 收據: "Receipts", "收據##一個": "Receipt" });
+    expect(Object.fromEntries(inEnglish(() => wordsIn("在關帳頁按關帳，再上傳收據")))).toEqual({ 關帳: "Month-end close", "關帳##按鈕": "Close month", 上傳: "Upload", 收據: "Receipts", "收據##一個": "Receipt" });
   });
 
   it("are given without what a page puts into them", () => {
     const words = Object.fromEntries(inEnglish(() => wordsIn("按「確認全部有把握的」；勾「之後同一個對象都用這個分類」；每月訂閱；按「確認調整為 8000」")));
-    expect(words).toMatchObject({ 確認全部有把握的: "Confirm all that are sure", 之後同一個對象都用這個分類: "Use this category for this payee from now on", 訂閱: "Subscriptions", 確認調整為: "Confirm adjustment to" });
+    expect(words).toMatchObject({ 確認全部有把握的: "Confirm all marked “Looks right”", 之後同一個對象都用這個分類: "Use this category for this payee from now on", 訂閱: "Subscriptions", 確認調整為: "Confirm adjustment to" });
     expect(Object.entries(words).flat().filter((x) => /[{}]/.test(x))).toEqual([]);
   });
 });
@@ -167,7 +151,7 @@ describe("rich", () => {
 
   it("puts its elements where the language wants them, and escapes the values", () => {
     expect(shown("zh-Hant")).toBe('<p><a href="/x">規則</a> 目前：&lt;b&gt;</p>');
-    expect(shown("en")).toBe('<p><a href="/x">Rule</a> now: &lt;b&gt;</p>');
+    expect(shown("en")).toBe('<p>Current <a href="/x">rule</a>: &lt;b&gt;</p>');
   });
 });
 

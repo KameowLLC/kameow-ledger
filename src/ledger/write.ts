@@ -298,7 +298,7 @@ async function requireActiveCategory(db: D1Database, code: string) {
   if (!(await isActiveCategory(db, code))) throw inactiveCategory(code);
 }
 
-const CANNOT_EDIT = msg("不能修改。要更正分類請用「調整」。");
+const CANNOT_EDIT = msg("不能修改；要更正分類請用「調整分類」");
 
 /**
  * What can be done to a 交易: edit is a change of its 分類; void is for a manual 交易 only; adjust corrects its 分類
@@ -408,7 +408,7 @@ export const TXN_FIELDS = {
   amount: moneyField("金額"),
   direction: choiceField("方向", ["out", "in"]),
   payee: textField("對象", 200, { required: true }),
-  description: textField("說明", 500),
+  description: textField("說明##交易", 500),
   category_code: pickField("分類"),
   note: textField("備註", 500),
   /** Why a 調整 is made; both its 交易 keep it as their 備註 */

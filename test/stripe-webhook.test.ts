@@ -80,9 +80,9 @@ describe("POST /webhooks/stripe/:account", () => {
     await deliver(s.connect, body("evt_test_x"), { secret: "whsec_wrong" });
     const { id } = (await one<{ id: string }>("SELECT id FROM transactions WHERE external_id = 'txn_test_pay1'"))!;
     const page = await html("/activity?tab=webhook");
-    expect(page).toContain("Stripe charge.succeeded");
+    expect(page).toContain("Stripe：charge.succeeded");
     expect(page).toContain(`href="/transactions/${id}"`);
-    expect(page).toContain("Stripe 被拒絕");
+    expect(page).toContain("Stripe：被拒絕");
     expect(page).not.toContain("Mercury 交易");
   });
 

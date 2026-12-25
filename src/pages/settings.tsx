@@ -65,7 +65,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
           <textarea id="settings-owner_names" name="owner_names" rows={3} aria-describedby="settings-owner_names-help">{s.owner_names.join("\n")}</textarea>
         </Setting>
       </section>
-      <section class="panel settings-group" id="settings-ai"><h2>AI</h2><p class="small muted">{say("AI 分類、偵測續約和 AI 指令用哪一家。")}</p>
+      <section class="panel settings-group" id="settings-ai"><h2>{say("AI")}</h2><p class="small muted">{say("AI 分類、偵測續約和 AI 指令用哪一家。")}</p>
         <Setting label={say(F.ai_provider.label)} id="settings-ai_provider" help={say("已經開始的 AI 指令對話繼續用原本那一家")}>
           <select id="settings-ai_provider" name="ai_provider" aria-describedby="settings-ai_provider-help">
             {ai.providers.map((p) => <option value={p.id} selected={s.ai_provider === p.id}>{p.label}</option>)}
@@ -82,8 +82,8 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
       </section>
       <section class="panel settings-group" id="settings-mail"><h2>{say("提醒與寄信")}</h2><p class="small muted">{say("什麼時候提醒，寄哪些信。")}</p>
         <Setting label={say(F.reminder_days.label)} id="settings-reminder_days" help={say("每月重複的事項固定只在最後 7 天提醒")}><input id="settings-reminder_days" name="reminder_days" value={String(s.reminder_days)} {...F.reminder_days.input} aria-describedby="settings-reminder_days-help" /></Setting>
-        <Setting label={say(F.email_mode.label)} id="settings-email_mode">
-          <select id="settings-email_mode" name="email_mode">
+        <Setting label={say(F.email_mode.label)} id="settings-email_mode" help={say("選「有事要處理才寄」時，每週一也會寄一封，讓你知道系統還在運作")}>
+          <select id="settings-email_mode" name="email_mode" aria-describedby="settings-email_mode-help">
             {Object.entries(EMAIL_MODE_LABEL).map(([v, name]) => <option value={v} selected={s.email_mode === v}>{say(name)}</option>)}
           </select>
         </Setting>
@@ -93,7 +93,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
         </div>
         <div class="setting check">
           <input type="hidden" name="archive_email" value="0" />
-          <label><input type="checkbox" name="archive_email" value="1" checked={s.archive_email} /> {say("關帳時寄封存信（當月損益和交易 CSV；關 12 月時附整年的損益和股東往來）")}</label>
+          <label><input type="checkbox" name="archive_email" value="1" checked={s.archive_email} /> {say("關帳時寄封存信（當月的損益和交易 CSV；關 12 月時另附整年的損益、交易和股東往來）")}</label>
         </div>
         <div class="setting check">
           <input type="hidden" name="backup_email" value="0" />
@@ -106,7 +106,7 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
     <div class="panel">
       {mail ? (
         <div class="row">
-          <span class="grow small">{say("寄給 {to}（寄件人 {from}），每天排程跑完後寄。", { to: mail.to ?? "", from: mail.from ?? "" })}</span>
+          <span class="grow small">{say("寄給 {to}（寄件人 {from}），當天的排程跑完後寄。", { to: mail.to ?? "", from: mail.from ?? "" })}</span>
           <Send to="/settings/test-email" into="#test-email"><button class="ghost" type="submit">{say("寄一封測試信")}</button></Send>
         </div>
       ) : (

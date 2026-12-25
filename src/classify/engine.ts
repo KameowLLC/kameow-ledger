@@ -296,7 +296,7 @@ export async function classifyQueueWithAI(
       await bump();
       failed += batch.length;
       error = saidBy(e);
-      await conditionHolds(db, "ai_failed", null, msg("AI 分類失敗：{error}。交易已留在待確認。", { error }));
+      await conditionHolds(db, "ai_failed", null, msg("AI 分類失敗，交易已留在待確認：{error}", { error }));
       break;
     }
     await bump();

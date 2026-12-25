@@ -67,6 +67,11 @@ test("a Chinese text gets to a page only through src/i18n.ts", () => {
   assert.deepEqual(bare, []);
 });
 
+test("a word in Latin letters gets to a page that way too, where it is a text: AI is KI in German", () => {
+  const bare = code.flatMap(([, ls]) => ls).filter((l) => l.kind === K.JsxText && texts.has(l.text)).map((l) => `${l.at} ${l.text}`);
+  assert.deepEqual(bare, []);
+});
+
 test("a Chinese text that is a value in another one is said, or a Message", () => {
   const bare = code.flatMap(([, ls]) => ls).filter((l) => l.value && CHINESE.test(l.text)).map((l) => `${l.at} ${l.text}`);
   assert.deepEqual(bare, []);

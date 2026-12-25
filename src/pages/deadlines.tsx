@@ -65,7 +65,7 @@ const catLabel = (c: string) => named(CATEGORY_LABEL, c);
 /** The 類別 of a 提醒事項 the owner added, in its row: picking another sends at once. */
 const CategoryPick: FC<{ id: string; category: string }> = ({ id, category }) => (
   <Send to={`/deadlines/${id}/category`} on="change">
-    <select id={`dl-${id}-category`} name="category" aria-label={say(F.category.label)} style="min-width:90px">
+    <select id={`dl-${id}-category`} name="category" aria-label={say(F.category.label)} style="width:auto;min-width:90px">
       {CATEGORIES.map((k) => <option value={k} selected={category === k}>{catLabel(k)}</option>)}
     </select>
   </Send>
@@ -107,9 +107,9 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
         <ReminderFields id="deadline-new" r={{ category: cat ?? "other" }} />
       </Dialog>
       <Tabs label={say("提醒事項的類別")} items={[
-        ["/deadlines", say("全部 {n}", { n: counts.all }), !cat && !subsView],
+        ["/deadlines", `${say("全部##頁籤")} ${counts.all}`, !cat && !subsView],
         ...CATEGORIES.map((k): [string, string, boolean] => [`/deadlines?category=${k}`, `${catLabel(k)} ${counts[k]}`, cat === k]),
-        ["/deadlines?category=subscription", say("訂閱 {n}", { n: subs.items.length }), subsView],
+        ["/deadlines?category=subscription", `${say("訂閱")} ${subs.items.length}`, subsView],
       ]} />
       {subsView ? (
         <>
@@ -167,7 +167,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                   <div class="row">
                     <Send to={`/deadlines/${d.id}/done`}><button type="submit">{say("完成")}</button></Send>
                     {d.kind === "form_5472" && !d.extended && (
-                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">{say("已申請延期")}</button></Send>
+                      <Send to={`/deadlines/${d.id}/extend`}><button class="ghost" type="submit">{say("標記已申請延期")}</button></Send>
                     )}
                     {d.kind === "custom" && (
                       <Send to={`/deadlines/${d.id}/delete`}><button class="ghost" type="submit">{say("刪除")}</button></Send>
@@ -182,7 +182,7 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
 
       {done.length > 0 && (
         <>
-          <h2>{say("已完成")}</h2>
+          <h2>{say("已完成##清單")}</h2>
           <div class="tablewrap">
             <table class="cards">
               <thead><tr><th>{say("項目")}</th><th>{say("到期日")}</th><th>{say("完成日")}</th><th></th></tr></thead>

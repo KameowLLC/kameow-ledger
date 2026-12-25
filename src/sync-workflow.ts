@@ -149,7 +149,7 @@ export function syncProgress(row: SyncRequest, now: number): SyncProgress {
     sync: !started ? null : syncError && !r.accounts ? { error: syncError } : {
       done: accountsDone, total: r.accounts,
       text: dots(
-        r.pending_accounts ? say("匯入中，{done} / {total} 個帳戶完成", { done: accountsDone, total: r.accounts }) : say("完成"),
+        r.pending_accounts ? say("匯入中，{done} / {total} 個帳戶完成", { done: accountsDone, total: r.accounts }) : say("完成##進度"),
         say("新增 {inserted} 筆、更新 {updated} 筆", { inserted: r.inserted, updated: r.updated }),
       ),
       ...(syncError ? { error: syncError } : {}),

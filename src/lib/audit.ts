@@ -7,6 +7,7 @@
 // vocabulary does not compile, and the vocabularies of 設定, 會計科目, 提醒事項, 規則 and 交易 are keyed by the types
 // their writers record, so a new setting or column does not compile until it has a label here. changeLines is how a
 // change reads, on 紀錄 (src/pages/activity.tsx) and on the 交易 page's 修改紀錄 alike.
+import { PRIMARY_AIS } from "../ai/providers";
 import type { CategoryEdit } from "../categories";
 import type { Deadline } from "../deadlines";
 import { CATEGORY_LABEL, EMAIL_MODE_LABEL, KIND_LABEL, REPEAT_LABEL, REVIEW_LABEL, STATUS_LABEL, THEME_LABEL } from "../labels";
@@ -57,9 +58,9 @@ const SETTINGS = {
   theme: coded("外觀", THEME_LABEL),
   owner_names: "股東姓名",
   large_amount_cents: "大額門檻",
-  ai_provider: "主要 AI",
+  ai_provider: { label: "AI 供應商", reads: (code: string) => (Object.hasOwn(PRIMARY_AIS, code) ? PRIMARY_AIS[code as Settings["ai_provider"]].name : code) },
   confidence_threshold: "「AI 沒把握」的信心度門檻",
-  ai_trust_min_confirmed: "預先勾選「以後都這樣分」的確認筆數",
+  ai_trust_min_confirmed: "預先勾選「這個對象以後都這樣分」的確認筆數",
   formation_date: "成立日",
   reminder_days: "提前提醒天數",
   email_mode: coded("每日狀態信", EMAIL_MODE_LABEL),

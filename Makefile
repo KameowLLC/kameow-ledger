@@ -8,8 +8,8 @@ node_modules: package-lock.json
 	@touch node_modules
 
 # Lint (mistakes only, not style), types, the unit tests (inside the Workers runtime, on a database built from migrations/;
-# those of deploy/ on plain Node) and the dependency audit. The audit knows htmx only as an npm package, so the copy in
-# public/ must be that version.
+# those of deploy/, the texts and the translations on plain Node) and the dependency audit. The audit knows htmx only as an
+# npm package, so the copy in public/ must be that version.
 check: node_modules
 	npm run lint
 	npm run typecheck

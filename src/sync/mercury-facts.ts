@@ -39,7 +39,7 @@ export interface MercuryFacts {
 }
 
 /** Mercury's transaction status in words, for the 交易明細 page and the AI 指令. */
-export const MERCURY_STATUS_LABEL = labels({ pending: "處理中", sent: "已完成", cancelled: "已取消", failed: "失敗", reversed: "已沖回", blocked: "被擋下" });
+export const MERCURY_STATUS_LABEL = labels({ pending: "處理中", sent: "已完成##付款", cancelled: "已取消", failed: "失敗", reversed: "已沖回", blocked: "被擋下" });
 
 const EMPTY: MercuryFacts = {
   isTreasury: false, kind: null, status: null, counterpartyId: null, counterpartyName: null, counterpartyNickname: null, cardId: null,

@@ -165,6 +165,6 @@ describe("a 交易 and what surrounds it", () => {
 
   it("a 股東代墊 reads as the owner's account", async () => {
     const id = await add({ account_id: "owner_paid", payee_raw: "Example Paper Co" });
-    expect((await txnWithSurroundings(db(), id))!.accountType).toBe("股東代墊（負責人用個人的錢替公司付款）");
+    expect((await txnWithSurroundings(db(), id))!.accountType).toBe("負責人用個人的錢替公司付款");
   });
 });

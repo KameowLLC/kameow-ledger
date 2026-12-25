@@ -46,14 +46,14 @@ const CheckLine: FC<{ check: CloseCheck }> = ({ check }) =>
 
 export const PeriodsView: FC<PeriodsPage> = ({ months: periods, archiveEmail, accounts }) => (
   <>
-    <PageHead title={say("關帳")} sub={say("關帳後那個月的交易不能再改，數字交給會計師之後就不會變。要更正分類，在交易明細用「調整」。")} />
+    <PageHead title={say("關帳")} sub={say("關帳後那個月的交易不能再改，數字交給會計師之後就不會變。要更正分類，在交易明細用「調整分類」。")} />
     {accounts.length > 0 && (
       <div class="alert"><div>{say("關帳前要先處理的帳戶問題（每個月份都一樣）：")}<ul>{accounts.map((x) => <li>{x}</li>)}</ul><a href="/reconciliation">{say("去對帳")}</a></div></div>
     )}
     <Tiles items={[
-      { k: say("可以關帳"), v: say("{n} 個月", { n: periods.filter((p) => p.state === "closable").length }), s: say("月份結束了，也沒有待處理的事") },
+      { k: say("可以關帳##月數"), v: say("{n} 個月", { n: periods.filter((p) => p.state === "closable").length }), s: say("月份結束了，也沒有待處理的事") },
       { k: say("還沒關帳"), v: say("{n} 個月", { n: periods.filter((p) => p.state === "in_progress" || p.state === "unclosed").length }), s: say("還在進行，或還有事要處理") },
-      { k: say("已關帳"), v: say("{n} 個月", { n: periods.filter((p) => p.state === "closed").length }), s: say("數字不會再變") },
+      { k: say("已關帳##月數"), v: say("{n} 個月", { n: periods.filter((p) => p.state === "closed").length }), s: say("數字不會再變") },
     ]} />
     {periods.length === 0 && <p class="muted">{say("還沒有交易。")}</p>}
     <div class="period-cards">
@@ -66,7 +66,7 @@ export const PeriodsView: FC<PeriodsPage> = ({ months: periods, archiveEmail, ac
               <span class={chip.cls}>{say(chip.label)}</span>
             </div>
             <dl class="acct-facts small">
-              <div><dt>{say("已入帳")}</dt><dd>{say("{n} 筆", { n: p.n })}</dd></div>
+              <div><dt>{say("已入帳##筆數")}</dt><dd>{say("{n} 筆", { n: p.n })}</dd></div>
               <div><dt>{say("待處理")}</dt><dd>{p.open > 0 ? <a href="/review">{say("{n} 筆", { n: p.open })}</a> : say("{n} 筆", { n: 0 })}</dd></div>
             </dl>
             <div class="period-state">

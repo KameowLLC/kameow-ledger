@@ -177,7 +177,7 @@ function accountProblems(balances: BalanceRow[]): string[] {
     if (b.result === "mismatched") {
       const says = { account: b.name, book: fmtMoney(b.book_cents), bank: fmtMoney(b.source_cents!) };
       accounts.push(b.source_balance_at
-        ? say("{account} 的帳上餘額和銀行不一致：帳上 {book}，銀行 {bank}（銀行餘額時間 {date}）", { ...says, date: bizDate(b.source_balance_at) })
+        ? say("{account} 的帳上餘額和銀行不一致：帳上 {book}，銀行 {bank}（銀行餘額日期 {date}）", { ...says, date: bizDate(b.source_balance_at) })
         : say("{account} 的帳上餘額和銀行不一致：帳上 {book}，銀行 {bank}", says));
     }
   }

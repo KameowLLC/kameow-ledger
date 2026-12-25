@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { emailConfigured, mailResultText, ownerMailer } from "../src/email";
+import { emailConfigured, mailResultText, ownerMailer, renderEmail } from "../src/email";
+import { inLang } from "../src/i18n";
 import { envWith, mailer } from "./env";
 
 describe("寄信給主人", () => {
@@ -31,6 +32,12 @@ describe("寄信給主人", () => {
     const sent = raw[0].attachments![0].content as string;
     expect(sent).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(sent), (ch) => ch.charCodeAt(0)))).toBe(csv);
+  });
+
+  it("a mail says which language it is in: the same character is drawn differently in Chinese and in Japanese", () => {
+    const html = () => renderEmail([{ title: "T", lines: ["L"] }]).html;
+    expect(html()).toMatch(/^<div lang="zh-Hant" /);
+    expect(inLang("ja", html)).toMatch(/^<div lang="ja" /);
   });
 
   it("寄送結果的說法", () => {

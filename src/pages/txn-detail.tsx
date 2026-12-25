@@ -4,6 +4,7 @@
 // For the owner only: no AI reads this loader (the AI 指令's get_txn is shaped in src/ai-view.ts).
 import type { FC } from "hono/jsx";
 import { dots, msg, named, say } from "../i18n";
+import { sourceName } from "../labels";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
 import { provenanceLabel, reasonInWords } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
@@ -60,7 +61,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       <PageHead back={["/transactions", say("交易")]} title={<>{t.payee_raw || say("（無對象）")} <Money cents={t.amount_cents} signed /></>} sub={dots(t.txn_date, t.account_name)} />
       <div class="panel">
         <dl class="kv">
-          <dt>{say("狀態")}</dt><dd><StatusChips t={t} />{lockedPosted && <span class="chip">{say("已關帳")}</span>}</dd>
+          <dt>{say("狀態")}</dt><dd><StatusChips t={t} />{lockedPosted && <span class="chip">{say("已關帳##交易")}</span>}</dd>
           <dt>{say("記帳日")}</dt><dd>{t.txn_date}{t.source_date !== t.txn_date && <span class="muted">{say("（來源日期 {date}）", { date: t.source_date })}</span>}</dd>
           <dt>{say("帳戶##一個")}</dt><dd>{t.account_name}<span class="muted small">{say("（{note}）", { note: d.accountType })}</span></dd>
           <dt>{say("描述")}</dt><dd>{t.description || "—"}</dd>
@@ -68,7 +69,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
           <dt>{say("分類來源")}</dt><dd>{provenanceLabel(t.classified_by)}{t.ai_confidence != null && say("（信心度 {n}）", { n: t.ai_confidence.toFixed(2) })}</dd>
           {t.ai_reason && (<><dt>{say("原因")}</dt><dd>{reasonInWords(t)}</dd></>)}
           <dt>{say("備註")}</dt><dd>{t.note || "—"}</dd>
-          <dt>{say("來源")}</dt><dd>{t.source}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>
+          <dt>{say("來源")}</dt><dd>{sourceName(t.source)}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>
         </dl>
         {can.reclassify && (
           <div class="row" style="margin-top:12px">
@@ -87,7 +88,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
                 <dt>{r.label}</dt>
                 <dd>
                   {r.href ? <a href={r.href} target="_blank" rel="noopener noreferrer">{r.value} ↗</a> : r.value}
-                  {r.ai && <span class="chip" style="margin-left:6px" title={say("AI 分類時也會看到這個欄位")}>AI</span>}
+                  {r.ai && <span class="chip" style="margin-left:6px" title={say("AI 分類時也會看到這個欄位")}>{say("AI")}</span>}
                   {r.label === say("相關交易") && relTxns.length > 0 && (
                     <div class="small">
                       {relTxns.map((x) => <div><a href={`/transactions/${x.id}`}>{x.txn_date} {x.payee_raw ?? ""} {fmtMoney(x.amount_cents)}</a> <span class="muted">{x.kind}</span></div>)}
@@ -121,7 +122,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
                 <a class="file" href={`/receipts/${r.id}`} target="_blank" rel="noopener">{fileKind(r.content_type).label}</a>
               )}
               <div class="small"><a href={`/receipts/${r.id}`} target="_blank" rel="noopener">{r.filename}</a></div>
-              <div class="small muted">{dots(`${(r.size_bytes / 1024).toFixed(0)} KB`, bizDate(r.uploaded_at))}</div>
+              <div class="small muted">{dots(say("{n} KB", { n: (r.size_bytes / 1024).toFixed(0) }), bizDate(r.uploaded_at))}</div>
               <Send to={`/receipts/${r.id}/delete`}><button class="ghost" type="submit">{say("刪除")}</button></Send>
             </div>
           ))}
@@ -177,7 +178,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
       <h2>{say("修改紀錄")}</h2>
       <div class="tablewrap">
         <table>
-          <thead><tr><th>{say("時間（MT）")}</th><th>{say("誰")}</th><th>{say("動作")}</th><th>{say("內容")}</th></tr></thead>
+          <thead><tr><th>{say("日期（MT）")}</th><th>{say("誰")}</th><th>{say("動作")}</th><th>{say("內容")}</th></tr></thead>
           <tbody>
             {history.length === 0 && <tr><td colspan={4} class="muted">{say("沒有修改紀錄。")}</td></tr>}
             {history.map((a) => (

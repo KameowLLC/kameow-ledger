@@ -1,8 +1,9 @@
 // The languages the pages and the mails can be read in, and how a text gets to be in one of them.
 //
 // The code is written with its texts in Traditional Chinese, and a text is its own key: say("還沒有交易") is that text in
-// the language of whoever is reading. src/i18n/en.ts has each of them in English. A text that is not there does not
-// compile, so nothing can be left in one language only. To add a language: a line in LANGS and a file like en.ts.
+// the language of whoever is reading. src/i18n/ has a file for each other language, with every text in it. A text that is
+// not in all of them does not compile, so nothing can be left in one language only; test/translations.test.mjs reads what
+// they say. To add a language: a line in LANGS, a file like en.ts named in TEXTS, and how it is written in that test.
 //
 // The language is the owner's setting (settings.language, the switch in the sidebar). It is not passed around: whatever
 // runs for someone runs inside inLang (a request: src/app.tsx; the daily schedule and the Workflows: their own start).
@@ -17,10 +18,20 @@
 //   has only data is not read with said(): the data can look like a text of ours, or like what stored() writes.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Child } from "hono/jsx";
+import { de } from "./i18n/de";
 import { en } from "./i18n/en";
+import { es } from "./i18n/es";
+import { fr } from "./i18n/fr";
+import { ja } from "./i18n/ja";
+import { ko } from "./i18n/ko";
+import { ptBR } from "./i18n/pt-BR";
+import { zhHans } from "./i18n/zh-Hans";
 
 /** The languages, each by its own name. The first is the one the code is written in, and the default. */
-export const LANGS = { "zh-Hant": "繁體中文", en: "English" } as const;
+export const LANGS = {
+  "zh-Hant": "繁體中文", "zh-Hans": "简体中文", en: "English", ja: "日本語", ko: "한국어",
+  es: "Español", "pt-BR": "Português (Brasil)", fr: "Français", de: "Deutsch",
+} as const;
 export type Lang = keyof typeof LANGS;
 const SOURCE = "zh-Hant";
 
@@ -31,7 +42,7 @@ const SOURCE = "zh-Hant";
 export type Text = keyof typeof en;
 
 /** Each language's texts. A translation has the same names and elements, in any order; {n|month|months} picks the form for n */
-const TEXTS: Record<Exclude<Lang, typeof SOURCE>, Record<Text, string>> = { en };
+const TEXTS: Record<Exclude<Lang, typeof SOURCE>, Record<Text, string>> = { "zh-Hans": zhHans, en, ja, ko, es, "pt-BR": ptBR, fr, de };
 
 type Names<S extends string> = S extends `${string}{${infer N}}${infer Rest}` ? N | Names<Rest> : never;
 type Elements<S extends string> = S extends `${string}</${infer N}>${infer Rest}` ? N | Elements<Rest> : never;
@@ -65,14 +76,28 @@ export const lang = (): Lang => current.getStore() ?? SOURCE;
 /** Runs `fn`, and all it starts, in a language (the default, when it is one there is not) */
 export const inLang = <T>(l: Lang, fn: () => T): T => current.run(Object.hasOwn(LANGS, l) ? l : SOURCE, fn);
 
+/**
+ * A language with the script it is written in, which a tag can leave to its region: zh-TW is Chinese in traditional
+ * characters, zh-CN and zh in simplified ones. "" for what is no language (a client can send anything)
+ */
+function written(tag: string): string {
+  try {
+    const { language, script } = new Intl.Locale(tag).maximize();
+    return `${language}-${script}`;
+  } catch {
+    return "";
+  }
+}
+const WRITTEN = new Map((Object.keys(LANGS) as Lang[]).map((l) => [written(l), l]));
+
 /** The first language of a browser (its Accept-Language) that there is, for a page shown before the settings are read */
 export function browserLang(accepted: string | undefined): Lang {
-  const wanted = (accepted ?? "").split(",").map((part) => {
+  const wanted = (accepted ?? "").split(",", 20).map((part) => {
     const [tag, q] = part.trim().toLowerCase().split(/\s*;\s*q=/);
-    return { main: tag.split("-")[0], q: q === undefined ? 1 : Number(q) || 0 };
+    return { tag, q: q === undefined ? 1 : Number(q) || 0 };
   });
-  for (const { main } of wanted.sort((a, b) => b.q - a.q)) {
-    const hit = (Object.keys(LANGS) as Lang[]).find((l) => l.split("-")[0] === main);
+  for (const { tag } of wanted.sort((a, b) => b.q - a.q)) {
+    const hit = WRITTEN.get(written(tag));
     if (hit) return hit;
   }
   return SOURCE;
@@ -89,7 +114,11 @@ const words = (text: Text): string => {
 };
 
 const FORMS = ["zero", "one", "two", "few", "many", "other"] as const;
-/** Which of the forms after {n| is the one for n as it is written (1 month, 1.0 months): a language has some of FORMS, and gives them in that order */
+/**
+ * Which of the forms after {n| is the one for n as it is written (1 month, 1.0 months): a language has some of FORMS, and
+ * gives them in that order. The last is also for what it leaves out: Spanish, French and Portuguese have a "many" for
+ * whole millions, which nothing here counts.
+ */
 function formFor(n: unknown, forms: string[]): string {
   const rules = new Intl.PluralRules(lang(), { minimumFractionDigits: String(n).split(".")[1]?.length ?? 0 });
   const has = new Set(rules.resolvedOptions().pluralCategories);
@@ -151,10 +180,11 @@ export function wordsIn(chinese: string): [name: string, words: string][] {
   if (lang() === SOURCE) return [];
   return (Object.keys(en) as Text[]).flatMap((k): [string, string][] => {
     const [whole, note] = k.split("##");
-    const [name, here] = [bare(whole), bare(words(k))];
+    const [name, here, inEnglish] = [bare(whole), bare(words(k)).replace(/\{[^}]*\}/g, "…"), bare(en[k])];
     if (/[{<]/.test(name) || name.length < 2 || here === name || !chinese.includes(name)) return [];
-    // No names: a part of a sentence (it starts in lower case), and what 紀錄 says was done (修改 is "Changed" there)
-    if (here !== capital(here) || note === "紀錄") return [];
+    // No names: a part of a sentence (its English starts in lower case; not every language has capitals), and what 紀錄
+    // says was done (修改 is "Changed" there)
+    if (inEnglish !== capital(inEnglish) || note === "紀錄") return [];
     // The name by itself (收據) goes before the same with a number (收據 {n})
     if (name !== whole && isText(name)) return [];
     return note && words(whole as Text) === here ? [] : [[note ? `${name}##${note}` : name, here]];
