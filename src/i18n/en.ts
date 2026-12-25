@@ -76,7 +76,6 @@ export const en = {
   "{n} 筆": "{n}",
   "科目": "Category",
   "說明": "Description",
-  "說明##交易": "Description",
   "啟用##狀態": "Enabled",
   "儲存": "Save",
   "沒有設定 {name}": "{name} not set",
@@ -820,7 +819,6 @@ export const en = {
   "AI 信心度門檻": "AI confidence threshold",
   "確認幾筆後預先勾選「這個對象以後都這樣分」": "Confirmations before “Always use this category for this payee” is checked",
   "到期前幾天開始提醒": "Days before the due date to start reminding",
-  "每日狀態信": "Daily status email",
 
   // 紀錄
   "排程與同步": "Jobs and sync",
@@ -1294,6 +1292,7 @@ export const en = {
   "利息費用": "Interest expense",
   "借款或信用卡的利息。": "Interest on loans or credit cards.",
   "Schedule C 第 16b 行": "Schedule C line 16b",
+  "Schedule C 第 16c 行（2025 年度及以前是第 16b 行）": "Schedule C line 16c (line 16b for 2025 and earlier)",
   "法律與專業服務": "Legal and professional services",
   "會計師、律師、註冊代理人年費、報稅服務。": "Accountants, lawyers, the registered agent's yearly fee, tax filing services.",
   "Schedule C 第 17 行": "Schedule C line 17",

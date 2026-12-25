@@ -83,7 +83,6 @@ export const fr: Record<Text, string> = {
   "{n} 筆": "{n}",
   "科目": "Catégorie",
   "說明": "Description",
-  "說明##交易": "Libellé",
   "啟用##狀態": "Activée",
   "儲存": "Enregistrer",
   "沒有設定 {name}": "Configuration manquante\u00a0: {name}",
@@ -827,7 +826,6 @@ export const fr: Record<Text, string> = {
   "AI 信心度門檻": "Seuil de confiance de l’IA",
   "確認幾筆後預先勾選「這個對象以後都這樣分」": "Confirmations nécessaires pour précocher «\u00a0Toujours catégoriser ce tiers ainsi\u00a0»",
   "到期前幾天開始提醒": "Début des rappels (jours avant l’échéance)",
-  "每日狀態信": "E-mail récapitulatif quotidien",
 
   // 紀錄
   "排程與同步": "Tâches et synchronisation",
@@ -1301,6 +1299,7 @@ export const fr: Record<Text, string> = {
   "利息費用": "Charges d’intérêts",
   "借款或信用卡的利息。": "Intérêts d’emprunts ou de cartes de crédit.",
   "Schedule C 第 16b 行": "Schedule C, ligne 16b",
+  "Schedule C 第 16c 行（2025 年度及以前是第 16b 行）": "Schedule C, ligne 16c (ligne 16b pour 2025 et les années antérieures)",
   "法律與專業服務": "Honoraires juridiques et comptables",
   "會計師、律師、註冊代理人年費、報稅服務。": "Comptables, avocats, frais annuels de l’agent enregistré, services de déclaration fiscale.",
   "Schedule C 第 17 行": "Schedule C, ligne 17",

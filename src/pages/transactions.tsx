@@ -102,7 +102,7 @@ export const TransactionsView: FC<TransactionsPage & { openNew: boolean }> = ({ 
         say("共 {n} 筆", { n: totals.n }),
         say("已入帳{amounts}", { amounts: listOf([
           msg("流入 {amount}", { amount: fmtMoney(totals.inflow) }),
-          msg("流出 {amount}", { amount: fmtMoney(totals.outflow) }),
+          msg("流出 {amount}", { amount: fmtMoney(-totals.outflow) }),
           ...(totals.adjustments ? [msg("調整 {amount}", { amount: fmtMoney(totals.adjustments) })] : []),
           msg("淨額 {amount}", { amount: fmtMoney(totals.inflow + totals.outflow + totals.adjustments) }),
         ]) }),

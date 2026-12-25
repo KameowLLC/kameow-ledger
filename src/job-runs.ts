@@ -27,7 +27,7 @@ export const JOBS = {
   daily_backup: { label: msg("每日備份"), onFail: "error" },
   // The backup itself is safe in R2; a mail that did not go out is tried again on the next day of the week.
   backup_email: { label: msg("每週備份信"), onFail: "warning" },
-  status_email: { label: msg("每日狀態信"), onFail: "warning" },
+  status_email: { label: msg("狀態信"), onFail: "warning" },
   archive_email: { label: msg("關帳封存信"), onFail: "warning" },
   archive_files: { label: msg("關帳封存檔"), onFail: "warning" },
   command_cleanup: { label: msg("清理 AI 對話"), onFail: "warning" },

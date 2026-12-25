@@ -100,7 +100,7 @@ async function expectNamed(form: Locator, fields: [string, string][]) {
 test("the 新增交易 dialog names each of its fields by the label alone, the lists included", async ({ page }) => {
   await page.goto("/transactions?new=1");
   const dialog = page.getByRole("dialog");
-  await expectNamed(dialog, [["帳戶", "account_id"], ["日期", "txn_date"], ["金額（美元）", "amount"], ["方向", "direction"], ["對象", "payee"], ["說明", "description"], ["分類", "category_code"], ["備註", "note"]]);
+  await expectNamed(dialog, [["帳戶", "account_id"], ["日期", "txn_date"], ["金額（美元）", "amount"], ["方向", "direction"], ["對象", "payee"], ["描述", "description"], ["分類", "category_code"], ["備註", "note"]]);
   await dialog.getByText("分類", { exact: true }).click();
   await expect(dialog.getByLabel("分類", { exact: true })).toBeFocused();
 });
@@ -133,7 +133,7 @@ test("each AI 提案 card names its fields by the label alone, when the same car
 
   await page.goto("/command/e2e-labels");
   for (const p of ["p1", "p2"]) {
-    await expectNamed(page.locator(`#p-e2e-labels-${p}`), [["日期", "txn_date"], ["金額（美元）", "amount"], ["對象", "payee"], ["分類", "category_code"], ["說明", "description"]]);
+    await expectNamed(page.locator(`#p-e2e-labels-${p}`), [["日期", "txn_date"], ["金額（美元）", "amount"], ["對象", "payee"], ["分類", "category_code"], ["描述", "description"]]);
   }
   await expect(page.locator("#p-e2e-labels-p2").getByLabel("對象", { exact: true })).toHaveValue("Example Ink Co");
   await expectNamed(page.locator("#p-e2e-labels-p3"), [["改成", "category_code"], ["原因", "reason"]]);
@@ -158,6 +158,13 @@ test("the pages open with their figures: 總覽 has its four tiles, 設定 its f
   await expect(threshold).toHaveAccessibleDescription("達到這個金額一律送待確認");
   await page.getByText("大額門檻（美元）", { exact: true }).click();
   await expect(threshold).toBeFocused();
+  // Only one of its choices sends it every day, so its name does not say 每日
+  await expect(page.getByLabel("狀態信", { exact: true })).toHaveAttribute("name", "email_mode");
+});
+
+test("會計科目: 利息費用 says its line on Schedule C from 2026 on, where 16b is a vehicle loan, and the one before", async ({ page }) => {
+  await page.goto("/categories");
+  await expect(page.locator("#cat-6045")).toContainText("Schedule C 第 16c 行（2025 年度及以前是第 16b 行）");
 });
 
 test("one typeface everywhere: headings and figures use the body's system font, Apple's first", async ({ page }) => {

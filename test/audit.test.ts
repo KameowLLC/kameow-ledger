@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { CHANGED_SQL, actionInWords, asReadChange, auditEntry, auditHistory, changeLines, commitChange, guardedChange, recordAudit } from "../src/lib/audit";
 import type { Category } from "../src/categories";
-import { addCustomDeadline } from "../src/deadlines";
-import { upsertSourceTxn } from "../src/ledger/write";
+import { DEADLINE_FIELDS, addCustomDeadline } from "../src/deadlines";
+import { say } from "../src/i18n";
+import { TXN_FIELDS, upsertSourceTxn } from "../src/ledger/write";
 import { db, freshDb, one, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -75,6 +76,11 @@ describe("how a change reads (紀錄 and the 交易 page's 修改紀錄)", () =>
     expect(changeLines(stored("deadline", null, row))).toEqual(["項目：Registered agent", "到期日：2030-06-01", "類別：續約", "重複：每年"]);
     const txn = { account_id: "owner", txn_date: "2026-03-10", amount_cents: -4900, payee: "Example Supplies", description: null, category_code: "6200", note: null };
     expect(changeLines(stored("transaction", null, txn))).toEqual(["帳戶：owner", "記帳日：2026-03-10", "金額：-$49.00", "對象：Example Supplies", "分類：6200"]);
+  });
+
+  it("a field is called what its form calls it: the 描述 of a 交易, the 說明 of a 提醒事項", () => {
+    expect(changeLines(stored("transaction", null, { description: "Printer paper" }))).toEqual([`${say(TXN_FIELDS.description.label)}：Printer paper`]);
+    expect(changeLines(stored("deadline", null, { note: "$125 a year" }))).toEqual([`${say(DEADLINE_FIELDS.note.label)}：$125 a year`]);
   });
 
   it("a field on one side only reads as its value; a time in Mountain time; a kept file's path in full", () => {

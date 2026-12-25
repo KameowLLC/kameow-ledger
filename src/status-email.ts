@@ -1,4 +1,4 @@
-// The daily status mail, sent when the daily schedule has run. By default only when there is a 警示, and every Monday
+// The 狀態信, sent when the daily schedule has run. By default only when there is a 警示, and every Monday
 // whatever there is, so that no mail means the system may have stopped.
 import { triage, type Severity } from "./alerts";
 import { ownerMailer, renderEmail, siteLink, type MailResult, type Section } from "./email";

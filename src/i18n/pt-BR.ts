@@ -86,7 +86,6 @@ export const ptBR: Record<Text, string> = {
   "{n} 筆": "{n}",
   "科目": "Categoria",
   "說明": "Descrição",
-  "說明##交易": "Descrição",
   "啟用##狀態": "Ativa",
   "儲存": "Salvar",
   "沒有設定 {name}": "Falta configurar {name}",
@@ -830,7 +829,6 @@ export const ptBR: Record<Text, string> = {
   "AI 信心度門檻": "Confiança mínima da IA",
   "確認幾筆後預先勾選「這個對象以後都這樣分」": "Confirmações para marcar automaticamente “Sempre classificar esta contraparte assim”",
   "到期前幾天開始提醒": "Dias antes do vencimento para começar a avisar",
-  "每日狀態信": "E-mail diário de status",
 
   // 紀錄
   "排程與同步": "Tarefas e sincronização",
@@ -1304,6 +1302,7 @@ export const ptBR: Record<Text, string> = {
   "利息費用": "Despesas com juros",
   "借款或信用卡的利息。": "Juros de empréstimos ou de cartões de crédito.",
   "Schedule C 第 16b 行": "Schedule C, linha 16b",
+  "Schedule C 第 16c 行（2025 年度及以前是第 16b 行）": "Schedule C, linha 16c (linha 16b para o ano fiscal de 2025 e anteriores)",
   "法律與專業服務": "Serviços jurídicos e profissionais",
   "會計師、律師、註冊代理人年費、報稅服務。": "Contadores, advogados, anuidade do agente registrado, serviços de declaração fiscal.",
   "Schedule C 第 17 行": "Schedule C, linha 17",

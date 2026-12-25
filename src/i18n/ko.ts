@@ -4,7 +4,7 @@
 // A particle after a {value} must fit any value: build the sentence so that none is needed, or use 에, 에서, 의, never 을/를, 이/가, 은/는, 과/와 or 로 right after it.
 // Names of pages and buttons stand in ‘ ’ exactly as they are translated here; half-width punctuation, and a bracket follows its word without a space.
 // Two things, two words: 계좌 (bank account) and 계정과목 (category in the books), Stripe 계정; 확인 (confirm) and 대조 (compare); 마감 (close a month) and 마감 자료 (its archive, never 보관); 무효 (void) and 삭제 (delete); 조정 (adjust an entry), 변경 (change one value) and 수정 (edit a whole entry).
-// The owner is 소유주, a payee 거래처, 描述 and the 說明 of a transaction 적요, any other 說明 설명, 備註 메모, a Stripe payout 정산금, money the owner paid for the company 대납.
+// The owner is 소유주, a payee 거래처, 描述 적요, 說明 설명, 備註 메모, a Stripe payout 정산금, money the owner paid for the company 대납.
 import type { Text } from "../i18n";
 
 export const ko: Record<Text, string> = {
@@ -82,7 +82,6 @@ export const ko: Record<Text, string> = {
   "{n} 筆": "{n}건",
   "科目": "계정과목",
   "說明": "설명",
-  "說明##交易": "적요",
   "啟用##狀態": "활성",
   "儲存": "저장",
   "沒有設定 {name}": "{name} 설정이 없습니다",
@@ -826,7 +825,6 @@ export const ko: Record<Text, string> = {
   "AI 信心度門檻": "AI 신뢰도 기준",
   "確認幾筆後預先勾選「這個對象以後都這樣分」": "‘이 거래처는 앞으로 이렇게 분류’를 미리 선택할 확인 건수",
   "到期前幾天開始提醒": "기한 며칠 전부터 알림",
-  "每日狀態信": "일일 상태 메일",
 
   // 紀錄
   "排程與同步": "예약 작업·동기화",
@@ -1300,6 +1298,7 @@ export const ko: Record<Text, string> = {
   "利息費用": "이자비용",
   "借款或信用卡的利息。": "차입금이나 신용카드의 이자.",
   "Schedule C 第 16b 行": "Schedule C 라인\u00a016b",
+  "Schedule C 第 16c 行（2025 年度及以前是第 16b 行）": "Schedule C 라인\u00a016c(2025년 귀속분까지는 라인\u00a016b)",
   "法律與專業服務": "법률·전문가 수수료",
   "會計師、律師、註冊代理人年費、報稅服務。": "회계사와 변호사 수수료, 등록 대리인 연간 수수료, 세금 신고 대행료.",
   "Schedule C 第 17 行": "Schedule C 라인\u00a017",
