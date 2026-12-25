@@ -82,8 +82,8 @@ export const SettingsView: FC<SettingsPage> = ({ settings: s, ai, mail }) => (
       </section>
       <section class="panel settings-group" id="settings-mail"><h2>{say("提醒與寄信")}</h2><p class="small muted">{say("什麼時候提醒，寄哪些信。")}</p>
         <Setting label={say(F.reminder_days.label)} id="settings-reminder_days" help={say("每月重複的事項固定只在最後 7 天提醒")}><input id="settings-reminder_days" name="reminder_days" value={String(s.reminder_days)} {...F.reminder_days.input} aria-describedby="settings-reminder_days-help" /></Setting>
-        <Setting label={say(F.email_mode.label)} id="settings-email_mode">
-          <select id="settings-email_mode" name="email_mode">
+        <Setting label={say(F.email_mode.label)} id="settings-email_mode" help={say("選「有事要處理才寄」時，每週一也會寄一封，讓你知道系統還在運作")}>
+          <select id="settings-email_mode" name="email_mode" aria-describedby="settings-email_mode-help">
             {Object.entries(EMAIL_MODE_LABEL).map(([v, name]) => <option value={v} selected={s.email_mode === v}>{say(name)}</option>)}
           </select>
         </Setting>

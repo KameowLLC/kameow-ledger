@@ -21,4 +21,4 @@ export const REPEAT_LABEL: Readonly<Record<number, Message>> = labels<`${RepeatM
 
 /** In the order 設定 offers them. */
 export const THEME_LABEL = labels<Settings["theme"]>({ system: "跟著系統", light: "淺色", dark: "深色" });
-export const EMAIL_MODE_LABEL = labels<Settings["email_mode"]>({ attention: "有事要處理才寄（每週一一定寄一封）", daily: "每天寄", off: "不寄" });
+export const EMAIL_MODE_LABEL = labels<Settings["email_mode"]>({ attention: "有事要處理才寄", daily: "每天寄", off: "不寄" });

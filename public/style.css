@@ -274,8 +274,14 @@ dialog.modal form { display: flex; flex-direction: column; max-height: calc(100v
   table.cards select.cat-pick { max-width: 100%; }
   dl.kv { grid-template-columns: 1fr; gap: 0; } dl.kv dd { margin-bottom: 8px; }
 }
-/* The narrowest phones: a long button takes two lines instead of leaving the screen */
-@media (max-width: 380px) { button, .btn { white-space: normal; } }
+/* On a phone what stands beside a button gives way first, and buttons that have no room beside each other go below each
+   other. One that is too long by itself takes two lines instead of leaving the screen */
+@media (max-width: 700px) {
+  button, .btn { white-space: normal; flex-shrink: 0; max-width: 100%; }
+  .alert form { flex-shrink: 0; }
+  .modal-foot { flex-wrap: wrap; }
+  .chat-files .chip { white-space: normal; border-radius: 12px; }
+}
 
 strong + .chip { margin-left: 6px; }
 a.chip { text-decoration: none; }

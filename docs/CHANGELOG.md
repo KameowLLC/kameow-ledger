@@ -185,5 +185,8 @@ All notable changes to this project are documented here. The format follows
 - A text that speaks of a button calls it what the button says: 調整分類 for a
   closed month, and 標記已申請延期 on 提醒事項, where the note on Form 5472 now
   sends you (it is in the reminder mail too, which has no such button).
-- 設定 says that the 封存信 of December also has the year's 交易, and that the
-  狀態信 goes out when the day's jobs are done, not every day.
+- 設定 says that the 封存信 of December also has the year's 交易, that the 狀態信
+  goes out when the day's jobs are done, not every day, and why one goes out
+  every Monday also with 有事要處理才寄.
+- On a phone a long button takes two lines, and so does the long name of a file
+  attached to a message. They left the screen.

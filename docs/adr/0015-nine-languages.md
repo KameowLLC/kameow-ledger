@@ -35,7 +35,8 @@ Nobody who works on this program reads all of these languages. A wrong word is n
   characters or the words of another region; its punctuation. The Chinese source is checked for one thing: each name it
   gives in 「」 is what a page, a button or a field is called. How a language is written is a table in it, so the reason
   for a refusal is beside the rule. `e2e/languages.e2e.ts` opens every page in every language, at the width of a computer
-  and of a phone, and finds the words that have no room there.
+  and of a phone, and finds the words that have no room there. It does so in a font with wide letters: in the one a
+  computer has for itself, words that have room on a Mac have none on Linux.
 - **Before the settings are read, the browser's language counts with its script**: zh-TW and zh-HK are Traditional
   Chinese, zh-CN and zh alone are Simplified.
 
