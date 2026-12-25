@@ -6,7 +6,8 @@
 // it reads under and how its value reads, or marked internal. An entry that records a field outside its entity's
 // vocabulary does not compile, and the vocabularies of 設定, 會計科目, 提醒事項, 規則 and 交易 are keyed by the types
 // their writers record, so a new setting or column does not compile until it has a label here. changeLines is how a
-// change reads, on 紀錄 (src/pages/activity.tsx) and on the 交易 page's 修改紀錄 alike.
+// change reads, on 紀錄 (src/pages/activity.tsx) and on the 交易 page's 修改紀錄 alike. A field is called what the form
+// that fills it in calls it: test/audit.test.ts compares the two.
 import { PRIMARY_AIS } from "../ai/providers";
 import type { CategoryEdit } from "../categories";
 import type { Deadline } from "../deadlines";
@@ -56,13 +57,13 @@ const SETTINGS = {
   /** Each by its own name, whatever the language of now */
   language: { label: "語言", reads: (code: string) => (Object.hasOwn(LANGS, code) ? LANGS[code as Lang] : code) },
   theme: coded("外觀", THEME_LABEL),
-  owner_names: "股東姓名",
+  owner_names: "你的姓名和個人帳戶名稱",
   large_amount_cents: "大額門檻",
-  ai_provider: { label: "AI 供應商", reads: (code: string) => (Object.hasOwn(PRIMARY_AIS, code) ? PRIMARY_AIS[code as Settings["ai_provider"]].name : code) },
-  confidence_threshold: "「AI 沒把握」的信心度門檻",
-  ai_trust_min_confirmed: "預先勾選「這個對象以後都這樣分」的確認筆數",
-  formation_date: "成立日",
-  reminder_days: "提前提醒天數",
+  ai_provider: { label: "AI 分類、偵測續約和 AI 指令用哪一家的 AI", reads: (code: string) => (Object.hasOwn(PRIMARY_AIS, code) ? PRIMARY_AIS[code as Settings["ai_provider"]].name : code) },
+  confidence_threshold: "AI 信心度門檻",
+  ai_trust_min_confirmed: "確認幾筆後預先勾選「這個對象以後都這樣分」",
+  formation_date: "公司成立日",
+  reminder_days: "到期前幾天開始提醒",
   email_mode: coded("狀態信", EMAIL_MODE_LABEL),
   reminder_email: yesNo("提醒事項通知信"),
   archive_email: yesNo("關帳封存信"),
@@ -80,7 +81,7 @@ const TRANSACTION = {
   review_status: coded("確認狀態", REVIEW_LABEL),
   note: "備註",
   reason: ours("原因"),
-  by: { label: "分類依據", reads: provenanceLabel },
+  by: { label: "分類來源", reads: provenanceLabel },
   confidence: "AI 信心度",
   hint: "補充說明",
   filename: "檔案",
@@ -99,7 +100,7 @@ const RULE = {
   desc_type: coded(CONDITION_COLUMN_LABEL.desc_type, MATCH_LABEL),
   direction: coded(CONDITION_COLUMN_LABEL.direction, DIRECTION_LABEL),
   category_code: "分類",
-  priority: "優先",
+  priority: "優先順序",
   auto_confirm: yesNo("直接確認"),
   active: yesNo("啟用##狀態"),
   /** Where the change came from: GL code 對照, 待確認頁. */
@@ -127,7 +128,7 @@ const DEADLINE = {
   title: "項目",
   due_date: "到期日",
   category: coded("類別", CATEGORY_LABEL),
-  repeat_months: coded("重複", REPEAT_LABEL),
+  repeat_months: coded("重複方式", REPEAT_LABEL),
   note: "說明",
   payee_norm: "偵測自交易對象",
   done_at: time("完成時間"),

@@ -684,7 +684,7 @@ async function reminderAddWarnings(db: D1Database, d: Pick<ReminderAddProposal, 
   return [
     ...(same ? [say("已經有一個還沒完成的「{title}」（到期日 {date}），可能重複", { title: d.title, date: same.due_date })] : []),
     ...(ofPayee ? [say("已經有「{title}」在提醒這個對象（到期日 {date}），可能重複", { title: ofPayee.title, date: ofPayee.due_date })] : []),
-    ...(d.payee_norm && skips?.get(d.payee_norm) === "turned_down" ? [say("負責人之前對這個對象按過「不要」")] : []),
+    ...(d.payee_norm && skips?.get(d.payee_norm) === "turned_down" ? [say("之前對這個對象按過「不要」")] : []),
     ...(d.due_date < today ? [say("到期日 {date} 已經過了，加入後會顯示逾期", { date: d.due_date })] : []),
   ];
 }

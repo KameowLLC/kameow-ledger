@@ -53,6 +53,6 @@ describe("設定頁：the two settings of 待確認 (ADR 0009)", () => {
     for (const b of bad) expect((await post("/settings", { ...form, ...b })).status, JSON.stringify(b)).toBe(400);
     expect(await getSettings(db())).toMatchObject({ confidence_threshold: 0.7, ai_trust_min_confirmed: 3 });
     const [h] = await auditHistory(db(), "settings", "settings");
-    expect(changeLines(h)).toEqual(["「AI 沒把握」的信心度門檻：0.85 → 0.7", "預先勾選「這個對象以後都這樣分」的確認筆數：2 → 3"]);
+    expect(changeLines(h)).toEqual(["AI 信心度門檻：0.85 → 0.7", "確認幾筆後預先勾選「這個對象以後都這樣分」：2 → 3"]);
   });
 });

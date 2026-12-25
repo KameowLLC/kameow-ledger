@@ -63,7 +63,7 @@ const MOVED: Moved[] = [
   } },
   { kind: "rule_edit", make: async () => {
     const id = await saveRule(db(), GITHUB);
-    return { step: ["propose_rule_edit", { id, category_code: "6210" }], meanwhile: () => saveRule(db(), { ...GITHUB, priority: 20 }, id), says: "這條規則剛剛有變動（優先：100 → 20）", as: async () => getRule(db(), id) };
+    return { step: ["propose_rule_edit", { id, category_code: "6210" }], meanwhile: () => saveRule(db(), { ...GITHUB, priority: 20 }, id), says: "這條規則剛剛有變動（優先順序：100 → 20）", as: async () => getRule(db(), id) };
   } },
   { kind: "rule_disable", make: async () => {
     const id = await saveRule(db(), GITHUB);

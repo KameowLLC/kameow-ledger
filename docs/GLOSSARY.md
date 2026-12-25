@@ -62,6 +62,10 @@ recorded manually on the owner account.
 **股東往來** ("owner transactions"): the 3xxx 會計科目, money between the owner
 and the company, which Form 5472 reports.
 
+**你** ("you"): the owner, the one person who uses an installation, in every text they
+read. 負責人 is what an AI is told of them, and 股東 is only a word of accounting:
+股東代墊, 股東往來 and the names of the 3xxx 會計科目.
+
 **AI 指令** ("AI assistant", `src/command/`): the chat page. Its tools read, or
 store a 提案.
 

@@ -62,6 +62,9 @@ All notable changes to this project are documented here. The format follows
   「、」. A 規則 that compares the whole of such a 描述 has to be changed to match.
 - On a phone, the reminders on 總覽 are cards, as on 提醒事項.
 - 每日狀態信 is called 狀態信: only one of its three choices sends it every day.
+- The pages call you 你. 分類來源 on a 交易's page and the account of a 股東代墊 said
+  負責人, and 紀錄 called your names in 設定 those of the 股東, which is now only a
+  word of accounting, as in 股東代墊.
 
 ### Fixed
 
@@ -199,3 +202,11 @@ All notable changes to this project are documented here. The format follows
 - 流出 above the 交易 list has no minus sign, like the one on 總覽.
 - A field has one name: the 描述 of a 交易 was called 說明 in 新增交易 and on the AI
   assistant's cards, and the 說明 of a 提醒事項 was called 備註 in 紀錄.
+- A 交易 whose 分類 you changed no longer shows the 信心度 of the AI's suggestion
+  beside 你 in 分類來源.
+- 紀錄 calls a field what its form calls it. Six of 設定 had another name there
+  (公司成立日 was 成立日, 到期前幾天開始提醒 was 提前提醒天數), and so had 優先順序,
+  重複方式 and 分類來源.
+- On a phone each amount on 對帳 has its name: 帳上餘額, 銀行餘額 or 差額. So has what
+  stood without one on the cards of 提醒事項, 規則 and 會計科目: a day, an amount, a
+  count, the 優先順序.

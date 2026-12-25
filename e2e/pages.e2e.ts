@@ -167,6 +167,20 @@ test("會計科目: 利息費用 says its line on Schedule C from 2026 on, where
   await expect(page.locator("#cat-6045")).toContainText("Schedule C 第 16c 行（2025 年度及以前是第 16b 行）");
 });
 
+test("對帳 on a phone: each amount of an account has its name beside it, where the table has no head", async ({ page }) => {
+  syncedUncategorized("e2e-phone-recon", "2025-02-08", "Example Phone Reconciliation", -700);
+  await page.goto("/reconciliation");
+  const account = page.getByRole("row", { name: /^Example Checking/ });
+  const amount = (name: string) => account.getByRole("cell", { name: new RegExp(`^${name} -?\\$[\\d,]+\\.\\d\\d$`) });
+  await expect(page.getByRole("columnheader", { name: "帳上餘額", exact: true })).toBeVisible();
+  await expect(amount("帳上餘額")).toHaveCount(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("main thead")).toBeHidden();
+  for (const name of ["帳上餘額", "銀行餘額", "差額"]) await expect(amount(name)).toBeVisible();
+  await expect(account.getByRole("cell", { name: /^銀行餘額日期 \d{4}-\d\d-\d\d$/ })).toBeVisible();
+});
+
 test("one typeface everywhere: headings and figures use the body's system font, Apple's first", async ({ page }) => {
   await page.goto("/");
   const family = (selector: string) => page.locator(selector).first().evaluate((el) => getComputedStyle(el).fontFamily);

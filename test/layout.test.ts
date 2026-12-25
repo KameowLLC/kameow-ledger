@@ -2,14 +2,17 @@
 // amount; 設定 is grouped; the AI 指令's start page lists the recent conversations under the 常用指令. Made-up payees.
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { addCustomDeadline, completeDeadline } from "../src/deadlines";
 import { upsertSourceTxn } from "../src/ledger/write";
-import { bizDate } from "../src/lib/util";
-import { bankReports, categorise, db, freshDb, html, lock, scripted, sendMessage, src } from "./helpers";
+import { addDays, bizDate } from "../src/lib/util";
+import { bankReports, categorise, db, freshDb, html, lock, post, scripted, sendMessage, src } from "./helpers";
 
 beforeEach(freshDb);
 
+/** What is between the tags. */
+const words = (html: string) => [...html.matchAll(/(?:^|>)([^<]*)/g)].map((m) => m[1]).join("");
 /** The tiles of a page: [label, value] in order. */
-const tiles = (page: string) => [...page.matchAll(/<div class="tile"><div class="k">(.*?)<\/div><div class="v">(.*?)<\/div>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, "")]);
+const tiles = (page: string) => [...page.matchAll(/<div class="tile"><div class="k">(.*?)<\/div><div class="v">(.*?)<\/div>/g)].map((m) => [m[1], words(m[2])]);
 const spend = async (payee: string, date: string, cents: number, code: string, ai?: Parameters<typeof categorise>[2]) => {
   const t = await upsertSourceTxn(db(), src({ payee_raw: payee, description: payee, date, amount_cents: cents }));
   await categorise(t.id, code, ai);
@@ -83,6 +86,45 @@ describe("the redesigned pages", () => {
     const conv = await html(`/command/${r.conversationId}`);
     expect(conv).toContain('<nav class="chat-list" aria-label="最近的對話">');
     expect(conv).toContain('<span class="chip" title="這個對話用的 AI">Claude</span>');
+  });
+});
+
+describe("on a phone, where a row of a table is a card and the table's head is not there", () => {
+  /** What the cells of a page's tables are named on their card, row by row; each has the name its column has in the head. */
+  const named = async (path: string) =>
+    [...(await html(path)).matchAll(/<table class="cards">(.*?)<\/table>/gs)].flatMap(([, table]) => {
+      const [head, body] = table.split("<tbody>");
+      const columns = [...head.matchAll(/<th(?: [^>]*)?>(.*?)<\/th>/g)].map((m) => m[1]);
+      return [...body.matchAll(/<tr(?: [^>]*)?>(.*?)<\/tr>/gs)].map(([, row]) =>
+        [...row.matchAll(/<td(?: [^>]*)?>/g)].flatMap(([td], i) => {
+          const name = td.match(/ data-col="([^"]*)"/)?.[1];
+          if (name !== undefined) expect(name).toBe(columns[i]);
+          return name ?? [];
+        }),
+      );
+    });
+
+  it("對帳: the three amounts of an account, and the day of the bank's", async () => {
+    await bankReports("chk", 0);
+    const names = ["帳上餘額", "銀行餘額", "差額", "銀行餘額日期"];
+    // Savings has no 銀行餘額 yet: its "—" have names too
+    expect(await named("/reconciliation")).toEqual([names, names]);
+  });
+
+  it("提醒事項: the two days of one that is done; what a 訂閱 last cost, when, and how many payments there were", async () => {
+    const today = bizDate();
+    const id = await addCustomDeadline(db(), { title: "Example renewal", due_date: addDays(today, 20), note: null, repeat_months: 0 }, today);
+    await completeDeadline(db(), id, today);
+    expect((await named("/deadlines")).at(-1)).toEqual(["到期日", "完成日"]);
+    for (const days of [62, 31, 1]) await spend("Example Hosting", addDays(today, -days), -2900, "6200");
+    expect(await named("/deadlines?category=subscription")).toEqual([["最近一次扣款", "金額", "近 13 個月"]]);
+  });
+
+  it("規則 and 會計科目: a number that stands alone", async () => {
+    await upsertSourceTxn(db(), src({ raw_json: JSON.stringify({ kind: "outgoingPayment", generalLedgerCodeName: "500 - Office Supplies" }) }));
+    await post("/rules", { payee_type: "equals", payee_value: "github", category_code: "6200", priority: "100" });
+    expect(await named("/rules")).toEqual([["優先順序", "命中"], ["交易"]]);
+    expect(new Set((await named("/categories")).map(String))).toEqual(new Set(["交易"]));
   });
 });
 
@@ -186,7 +228,7 @@ describe("the pages as the design canvas draws them", () => {
   });
 
   it("規則 says in its own column whether each 規則 is on, and 帳戶 links each card to its 交易", async () => {
-    expect(await html("/rules")).toContain('<thead><tr><th>優先</th><th>條件</th><th>分類</th><th class="num">命中</th><th>狀態</th><th></th></tr></thead>');
+    expect(await html("/rules")).toContain('<thead><tr><th>優先順序</th><th>條件</th><th>分類</th><th class="num">命中</th><th>狀態</th><th></th></tr></thead>');
     expect(await html("/accounts")).toContain('<a class="small" href="/transactions?account=chk">看這個帳戶的交易</a>');
   });
 

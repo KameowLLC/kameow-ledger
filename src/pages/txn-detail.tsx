@@ -6,7 +6,7 @@ import type { FC } from "hono/jsx";
 import { dots, msg, named, say } from "../i18n";
 import { sourceName } from "../labels";
 import { txnWithSurroundings, type TxnWithSurroundings } from "../ledger/query";
-import { provenanceLabel, reasonInWords } from "../ledger/provenance";
+import { isAi, provenanceLabel, reasonInWords } from "../ledger/provenance";
 import { reviewTxn } from "../ledger/review";
 import { TXN_FIELDS as F, correctCategory, noteBlocker, txnShown, updateTxnNote, voidManualTxn } from "../ledger/write";
 import { ACTOR_LABEL, actionInWords, changeLines, shownBy } from "../lib/audit";
@@ -66,7 +66,7 @@ export const TxnDetailView: FC<TxnDetail> = (d) => {
           <dt>{say("帳戶##一個")}</dt><dd>{t.account_name}<span class="muted small">{say("（{note}）", { note: d.accountType })}</span></dd>
           <dt>{say("描述")}</dt><dd>{t.description || "—"}</dd>
           <dt>{say("分類")}</dt><dd>{t.category_code} {cat?.name}{d.adjustedTo && <span class="muted">{say("（已調整為 {code} {name}）", { code: d.adjustedTo.code, name: d.adjustedTo.name })}</span>}</dd>
-          <dt>{say("分類來源")}</dt><dd>{provenanceLabel(t.classified_by)}{t.ai_confidence != null && say("（信心度 {n}）", { n: t.ai_confidence.toFixed(2) })}</dd>
+          <dt>{say("分類來源")}</dt><dd>{provenanceLabel(t.classified_by)}{isAi(t.classified_by) && t.ai_confidence != null && say("（信心度 {n}）", { n: t.ai_confidence.toFixed(2) })}</dd>
           {t.ai_reason && (<><dt>{say("原因")}</dt><dd>{reasonInWords(t)}</dd></>)}
           <dt>{say("備註")}</dt><dd>{t.note || "—"}</dd>
           <dt>{say("來源")}</dt><dd>{sourceName(t.source)}{t.external_id && <span class="muted small"> {t.external_id}</span>}</dd>

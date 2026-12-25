@@ -233,6 +233,6 @@ describe("a conversation keeps the AI it started with", () => {
 
   it("system_status tells the AI that the primary AI answers the AI 指令 too", async () => {
     const status = commandTools(db(), { today: TODAY }).tools.find((t) => t.name === "system_status")!;
-    expect(status.description).toContain("AI 分類、偵測續約和新的 AI 指令對話用哪一家的 AI");
+    expect(status.description).toContain("AI 分類、偵測續約和 AI 指令用哪一家的 AI：primary_ai 是 claude 或 openai；已經開始的對話繼續用開始時那一家");
   });
 });

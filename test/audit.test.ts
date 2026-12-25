@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { CHANGED_SQL, actionInWords, asReadChange, auditEntry, auditHistory, changeLines, commitChange, guardedChange, recordAudit } from "../src/lib/audit";
-import type { Category } from "../src/categories";
+import { COA_FIELDS, type Category } from "../src/categories";
 import { DEADLINE_FIELDS, addCustomDeadline } from "../src/deadlines";
-import { say } from "../src/i18n";
+import { say, type Message } from "../src/i18n";
 import { TXN_FIELDS, upsertSourceTxn } from "../src/ledger/write";
+import { RULE_FIELDS } from "../src/rules";
+import { SETTING_FIELDS } from "../src/settings";
 import { db, freshDb, one, src } from "./helpers";
 
 beforeEach(freshDb);
@@ -57,10 +59,10 @@ describe("how a change reads (紀錄 and the 交易 page's 修改紀錄)", () =>
     expect(changeLines(stored("settings", before, after))).toEqual([
       "公司名稱：（空） → Example LLC",
       "外觀：跟著系統 → 深色",
-      "股東姓名：（空） → Jane Doe、JD Holdings",
+      "你的姓名和個人帳戶名稱：（空） → Jane Doe、JD Holdings",
       "大額門檻：$5,000.00 → $2,000.00",
-      "「AI 沒把握」的信心度門檻：0.85 → 0.9",
-      "提前提醒天數：30 → 45",
+      "AI 信心度門檻：0.85 → 0.9",
+      "到期前幾天開始提醒：30 → 45",
       "關帳封存信：是 → 否",
     ]);
   });
@@ -73,14 +75,28 @@ describe("how a change reads (紀錄 and the 交易 page's 修改紀錄)", () =>
 
   it("a 新增 lists what is set, without the empty fields or the internal ones", () => {
     const row = { id: "d1", key: null, kind: "custom", title: "Registered agent", due_date: "2030-06-01", note: null, repeat_months: 12, category: "renewal", payee_norm: null };
-    expect(changeLines(stored("deadline", null, row))).toEqual(["項目：Registered agent", "到期日：2030-06-01", "類別：續約", "重複：每年"]);
+    expect(changeLines(stored("deadline", null, row))).toEqual(["項目：Registered agent", "到期日：2030-06-01", "類別：續約", "重複方式：每年"]);
     const txn = { account_id: "owner", txn_date: "2026-03-10", amount_cents: -4900, payee: "Example Supplies", description: null, category_code: "6200", note: null };
     expect(changeLines(stored("transaction", null, txn))).toEqual(["帳戶：owner", "記帳日：2026-03-10", "金額：-$49.00", "對象：Example Supplies", "分類：6200"]);
   });
 
-  it("a field is called what its form calls it: the 描述 of a 交易, the 說明 of a 提醒事項", () => {
-    expect(changeLines(stored("transaction", null, { description: "Printer paper" }))).toEqual([`${say(TXN_FIELDS.description.label)}：Printer paper`]);
-    expect(changeLines(stored("deadline", null, { note: "$125 a year" }))).toEqual([`${say(DEADLINE_FIELDS.note.label)}：$125 a year`]);
+  it("a field is called what its form calls it", () => {
+    /** Each form by what it writes; `as`: a field recorded in another column, or (null) not as it was filled in */
+    const forms: [entity: string, form: Record<string, { label: Message }>, as?: Record<string, string | null>][] = [
+      ["settings", SETTING_FIELDS, { large_amount: "large_amount_cents" }],
+      // The direction is the amount's sign; 記帳日 is today's for a month already closed; not every 原因 is a 調整's
+      ["transaction", TXN_FIELDS, { amount: "amount_cents", direction: null, txn_date: null, reason: null }],
+      ["deadline", DEADLINE_FIELDS],
+      ["category", COA_FIELDS],
+      ["rule", RULE_FIELDS],
+    ];
+    const fields = forms.flatMap(([entity, form, as = {}]) =>
+      Object.entries(form).flatMap(([field, { label }]) => {
+        const column = field in as ? as[field] : field;
+        return column ? [{ entity, column, onForm: [say("{name}：{value}", { name: label, value: "x" })] }] : [];
+      }),
+    );
+    expect(fields.map(({ entity, column }) => [entity, column, changeLines(stored(entity, null, { [column]: "x" }))])).toEqual(fields.map((f) => [f.entity, f.column, f.onForm]));
   });
 
   it("a field on one side only reads as its value; a time in Mountain time; a kept file's path in full", () => {

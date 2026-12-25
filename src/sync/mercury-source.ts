@@ -19,7 +19,7 @@ import type { Env } from "../env";
 import { listOf, msg } from "../i18n";
 import type { SourceTxn } from "../ledger/write";
 import { Failure } from "../lib/errors";
-import { addDays, bizDate, fmtMoney, normalizeDay, toCents } from "../lib/util";
+import { addDays, bizDate, fmtMoney, noTrailingSlash, normalizeDay, toCents } from "../lib/util";
 
 export const MERCURY_API = "https://api.mercury.com/api/v1";
 /** 交易 per page, in every listing */
@@ -284,7 +284,7 @@ export function httpMercury(env: Pick<Env, "MERCURY_API_TOKEN" | "MERCURY_API_BA
    */
   async function get<T>(path: string, query: Record<string, string | number | undefined> = {}, none = [404]): Promise<T | null> {
     if (!env.MERCURY_API_TOKEN) throw new Failure(msg("沒有設定 {name}", { name: "MERCURY_API_TOKEN" }));
-    const base = (env.MERCURY_API_BASE?.trim() || MERCURY_API).replace(/\/+$/, "");
+    const base = noTrailingSlash(env.MERCURY_API_BASE?.trim() || MERCURY_API);
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v !== undefined) q.set(k, String(v));
     const qs = q.toString();

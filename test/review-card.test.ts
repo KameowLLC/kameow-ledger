@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { classifiedBy, isAi, provenanceLabel, ruleIdOf } from "../src/ledger/provenance";
 import { cardPolicy, confirmSure, isLarge, reviewQueue, sureItems } from "../src/ledger/review";
-import { getTxn, upsertSourceTxn } from "../src/ledger/write";
+import { getTxn, updateTxnByUser, upsertSourceTxn } from "../src/ledger/write";
 import { DEFAULT_SETTINGS } from "../src/settings";
 import { categorise, db, freshDb, html, lock, src } from "./helpers";
 
@@ -10,7 +10,7 @@ describe("classified_by: who filed a 交易's 分類", () => {
     expect([classifiedBy.fixed, classifiedBy.user, classifiedBy.rule("01HX"), classifiedBy.ai("claude-x")]).toEqual(["fixed", "user", "rule:01HX", "ai:claude-x"]);
     expect([null, "fixed", "user", "rule:01HX", "ai:claude-x"].map(isAi)).toEqual([false, false, false, false, true]);
     expect([null, "fixed", "rule:01HX", "ai:m"].map(ruleIdOf)).toEqual([null, null, "01HX", null]);
-    expect([null, "fixed", "user", "rule:01HX", "ai:claude-x"].map(provenanceLabel)).toEqual(["還沒分類", "固定對應", "負責人", "規則", "AI（claude-x）"]);
+    expect([null, "fixed", "user", "rule:01HX", "ai:claude-x"].map(provenanceLabel)).toEqual(["還沒分類", "固定對應", "你", "規則", "AI（claude-x）"]);
   });
 });
 
@@ -81,5 +81,7 @@ describe("確認全部有把握的, through its own interface", () => {
   it("a 交易's page shows 分類來源 in words", async () => {
     const id = await suggested("2026-03-10", 0.9);
     expect(await html(`/transactions/${id}`)).toContain("<dt>分類來源</dt><dd>AI（test）（信心度 0.90）</dd>");
+    await updateTxnByUser(db(), id, { category_code: "6210" });
+    expect(await html(`/transactions/${id}`)).toContain("<dt>分類來源</dt><dd>你</dd>");
   });
 });

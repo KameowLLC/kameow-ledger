@@ -13,6 +13,13 @@ export function ulid(now = Date.now()): string {
 
 export const nowIso = () => new Date().toISOString();
 
+/** A URL without the slashes it ends with, so that a path can follow it. */
+export function noTrailingSlash(url: string): string {
+  let end = url.length;
+  while (url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 /** 把時間換算成懷俄明州時間的日期（YYYY-MM-DD）。 */
 export function bizDate(d: Date | string = new Date()): string {
   const date = typeof d === "string" ? new Date(d) : d;

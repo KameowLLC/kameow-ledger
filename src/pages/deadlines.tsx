@@ -84,7 +84,7 @@ export const ReminderFields: FC<{ id: string; r?: Partial<Pick<Deadline, "title"
         <select id={`${id}-category`} name="category">{CATEGORIES.map((k) => <option value={k} selected={k === (r.category ?? "other")}>{catLabel(k)}</option>)}</select>
       </Field>
     </div>
-    <Field label={say("重複")} id={`${id}-repeat_months`}>
+    <Field label={say(F.repeat_months.label)} id={`${id}-repeat_months`}>
       <select id={`${id}-repeat_months`} name="repeat_months">
         {REPEAT_OPTIONS.map((n) => <option value={String(n)} selected={n === (r.repeat_months ?? 0)}>{n > 0 ? say("{name}（{note}）", { name: REPEAT_LABEL[n], note: msg("完成後自動排下一期") }) : say(REPEAT_LABEL[n])}</option>)}
       </select>
@@ -126,9 +126,9 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                   <tr>
                     <td><a href={`/transactions?q=${encodeURIComponent(x.name)}&direction=out`}>{x.name}</a></td>
                     <td class="small">{x.category_code} {cats.find((k) => k.code === x.category_code)?.name}</td>
-                    <td style="white-space:nowrap">{x.last_date}</td>
-                    <td class="num">{fmtMoney(x.last_cents)}{x.prev_cents != null && <div><span class="chip warn">{say("金額變了：上次 {prev}", { prev: fmtMoney(x.prev_cents) })}</span></div>}</td>
-                    <td class="num muted">{say("{n} 筆", { n: x.count })}</td>
+                    <td data-col={say("最近一次扣款")} style="white-space:nowrap">{x.last_date}</td>
+                    <td class="num" data-col={say("金額")}>{fmtMoney(x.last_cents)}{x.prev_cents != null && <div><span class="chip warn">{say("金額變了：上次 {prev}", { prev: fmtMoney(x.prev_cents) })}</span></div>}</td>
+                    <td class="num muted" data-col={say("近 13 個月")}>{say("{n} 筆", { n: x.count })}</td>
                   </tr>
                 ))}
               </tbody>
@@ -190,8 +190,8 @@ export const DeadlinesView: FC<DeadlinesPage & { openNew: boolean }> = (p) => {
                 {done.map((d) => (
                   <tr>
                     <td>{d.title}</td>
-                    <td>{d.due_date}</td>
-                    <td>{bizDate(d.done_at!)}</td>
+                    <td data-col={say("到期日")}>{d.due_date}</td>
+                    <td data-col={say("完成日")}>{bizDate(d.done_at!)}</td>
                     <td><Send to={`/deadlines/${d.id}/reopen`}><button class="ghost" type="submit">{say("改回未完成##按鈕")}</button></Send></td>
                   </tr>
                 ))}

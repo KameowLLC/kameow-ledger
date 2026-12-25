@@ -38,7 +38,7 @@ export const reasonInWords = (t: Reason, { before = false } = {}): string | null
 export function provenanceLabel(by: string | null | undefined): string {
   if (!by) return say("還沒分類");
   if (by === classifiedBy.fixed) return say("固定對應");
-  if (by === classifiedBy.user) return say("負責人##分類來源");
+  if (by === classifiedBy.user) return say("你##分類來源");
   if (ruleIdOf(by) != null) return say("規則##來源");
   if (isAi(by)) return say("AI（{model}）", { model: by.slice("ai:".length) });
   return by;
