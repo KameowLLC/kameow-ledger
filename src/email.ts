@@ -4,6 +4,7 @@
 // Production uses Cloudflare's send_email binding (env.EMAIL); tests swap in a fake binding that records what was sent.
 import type { Env } from "./env";
 import { labels, lang, say } from "./i18n";
+import { noTrailingSlash } from "./lib/util";
 
 export interface Mail {
   subject: string;
@@ -72,7 +73,7 @@ export const mailResultText = (r: MailResult) => (r.sent ? say("已寄出：{sub
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 /** The address of a page of the site; "" when SITE_URL is not set. */
-export const siteLink = (siteUrl: string | undefined, path = "/") => (siteUrl ? siteUrl.replace(/\/+$/, "") + path : "");
+export const siteLink = (siteUrl: string | undefined, path = "/") => (siteUrl ? noTrailingSlash(siteUrl) + path : "");
 
 export interface Section {
   title: string;

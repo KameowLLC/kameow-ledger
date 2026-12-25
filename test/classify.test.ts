@@ -205,7 +205,7 @@ describe("固定對應 and 規則: a 交易's 分類 does not depend on when a �
     const [ai, released] = await auditHistory(db(), "transaction", id);
     expect([ai.actor, ai.action]).toEqual(["ai", "classify"]);
     expect([released.actor, released.action]).toEqual(["system", "classify"]);
-    expect(changeLines(released)).toEqual(["原因：Treasury 的這個類型沒有固定對應，改送 AI 建議分類", "分類依據：固定對應 → （空）"]);
+    expect(changeLines(released)).toEqual(["原因：Treasury 的這個類型沒有固定對應，改送 AI 建議分類", "分類來源：固定對應 → （空）"]);
   });
 
   it("when such a held 交易 now matches a 規則, then the 規則 files it and the AI does not get it; one in a closed month is left as it is", async () => {
@@ -365,7 +365,7 @@ describe("AI 分類", () => {
     expect(await getTxn(db(), kept.id)).toMatchObject({ category_code: "6210", classified_by: "ai:test-model" });
     expect(await getTxn(db(), matched.id)).toMatchObject({ category_code: "6200", classified_by: "rule:r1" });
     const released = (await auditHistory(db(), "transaction", kept.id)).at(-1)!;
-    expect(changeLines(released)).toEqual(["原因：規則不再把交易留在待分類，改送 AI 建議分類", "分類依據：規則 → （空）"]);
+    expect(changeLines(released)).toEqual(["原因：規則不再把交易留在待分類，改送 AI 建議分類", "分類來源：規則 → （空）"]);
   });
 
   it("is not asked about a 交易 that a 固定對應 or a 規則 files: the request that recorded it ended before it got there", async () => {

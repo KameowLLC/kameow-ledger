@@ -323,7 +323,8 @@ test("nothing runs while a setting is missing or wrong", () => {
   refused(filledIn.replace(STAGING_ID, ID), /Not deployed\. wrangler\.jsonc: staging: d1_databases\.database_id is production's\./);
   // After a restore into a new database, in a file from before
   refused(filledIn.replace('"vars": {', `"vars": { "D1_DATABASE_ID": "${OTHER_ID}",`), /Not deployed\. wrangler\.jsonc: production: D1_DATABASE_ID and database_id differ\./);
-  refused(filledIn.replace("{", ""), /Not deployed\. wrangler\.jsonc: /);
+  // A file cut short
+  refused(filledIn.slice(0, filledIn.lastIndexOf("}")), /Not deployed\. wrangler\.jsonc: /);
   rmSync(join(ledger, "wrangler.jsonc"));
   assert.match(sh("./deploy.sh staging").output, /wrangler\.jsonc is missing/);
   assert.match(sh("./deploy.sh").output, /usage/);

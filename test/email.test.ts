@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { emailConfigured, mailResultText, ownerMailer, renderEmail } from "../src/email";
+import { emailConfigured, mailResultText, ownerMailer, renderEmail, siteLink } from "../src/email";
 import { inLang } from "../src/i18n";
 import { envWith, mailer } from "./env";
 
@@ -32,6 +32,11 @@ describe("寄信給主人", () => {
     const sent = raw[0].attachments![0].content as string;
     expect(sent).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(atob(sent), (ch) => ch.charCodeAt(0)))).toBe(csv);
+  });
+
+  it("a link to a page has one slash after the site's address, however many that ends with", () => {
+    for (const site of ["https://ledger.example.com", "https://ledger.example.com/", "https://ledger.example.com//"]) expect(siteLink(site, "/deadlines"), site).toBe("https://ledger.example.com/deadlines");
+    expect(siteLink(undefined, "/deadlines")).toBe("");
   });
 
   it("a mail says which language it is in: the same character is drawn differently in Chinese and in Japanese", () => {

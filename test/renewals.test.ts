@@ -133,6 +133,14 @@ describe("偵測續約: the 提案", () => {
     expect(await count("deadlines")).toBe(0);
   });
 
+  it("a card still open says that its payee was turned down on another one since", async () => {
+    await seed();
+    const { conversationId } = await proposed(["propose_renewal", NORTHWEST]);
+    const { proposals: [other] } = await proposed(["propose_renewal", NORTHWEST]);
+    await dismissProposal(db(), other.id);
+    expect(await html(`/command/${conversationId}`)).toContain(">之前對這個對象按過「不要」<");
+  });
+
   it("a 新增提醒事項 the owner asked for (no payee) turned down remembers nothing", async () => {
     await seed();
     const { proposals: [p] } = await proposed(["propose_reminder", { title: "網域續約", due_date: "2027-05-01", repeat_months: 12, category: "renewal" }]);

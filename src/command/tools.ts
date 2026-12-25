@@ -185,8 +185,8 @@ export function commandTools(db: D1Database, opts: { today: string; files?: Conv
       step: "看系統狀態",
       promptLine: "看狀態：各月份是否關帳、警示、設定。",
       description:
-        "系統狀態：每個月份的交易筆數、待處理筆數、是否已關帳（/periods）；目前的警示（總覽頁）；設定（/settings，公司名稱、成立日、大額門檻、提前幾天提醒、寄信模式、AI 分類、偵測續約和新的 AI 指令對話用哪一家的 AI：primary_ai 是 claude 或 openai；已經開始的對話繼續用開始時那一家）。" +
-        "AI 的分類一律留在待確認等負責人確認，不會自動通過；待確認頁的兩個設定：ai_unsure_below 是信心度門檻，AI 建議的信心度低於它的卡片標成「AI 沒把握」、排在最前面；rule_precheck_min_confirmed 是確認筆數，同一個對象已經有這麼多筆確認過、分類相同的交易時，卡片預先勾選「這個對象以後都這樣分」（Treasury 交易除外；0 表示不預先勾選；負責人在卡片上改了分類，預先勾選就取消）。",
+        "系統狀態：每個月份的交易筆數、待處理筆數、是否已關帳（/periods）；目前的警示（總覽頁）；設定（/settings，公司名稱、公司成立日、大額門檻、到期前幾天開始提醒、狀態信、AI 分類、偵測續約和 AI 指令用哪一家的 AI：primary_ai 是 claude 或 openai；已經開始的對話繼續用開始時那一家）。" +
+        "AI 的分類一律留在待確認等負責人確認，不會自動通過；待確認頁的兩個設定：ai_unsure_below 是 AI 信心度門檻，AI 建議的信心度低於它的卡片標成「AI 沒把握」、排在最前面；rule_precheck_min_confirmed 是確認幾筆後預先勾選「這個對象以後都這樣分」，同一個對象已經有這麼多筆確認過、分類相同的交易時，卡片預先勾選它（Treasury 交易除外；0 表示不預先勾選；負責人在卡片上改了分類，預先勾選就取消）。",
       input: z.object({}),
       run: async () => {
         const [periods, alerts, s] = await Promise.all([listPeriods(db), openAlerts(db, { limit: 30 }), getSettings(db)]);

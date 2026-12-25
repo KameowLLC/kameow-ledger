@@ -200,7 +200,7 @@ describe("設定頁", () => {
     expect((await getSettings(db())).ai_provider).toBe("openai");
     const [h] = await auditHistory(db(), "settings", "settings");
     expect([JSON.parse(h.before_json!), JSON.parse(h.after_json!)]).toEqual([{ ai_provider: "claude" }, { ai_provider: "openai" }]);
-    expect(changeLines(h)).toEqual(["AI 供應商：Claude → OpenAI"]);
+    expect(changeLines(h)).toEqual(["AI 分類、偵測續約和 AI 指令用哪一家的 AI：Claude → OpenAI"]);
     expect(await html("/settings", { env: KEYS })).toContain('<option value="openai" selected="">OpenAI</option>');
 
     // A form without the field leaves the choice alone; an unknown provider is refused

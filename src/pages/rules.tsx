@@ -92,20 +92,20 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
       </Dialog>
       <div class="tablewrap">
         <table class="cards">
-          <thead><tr><th>{say("優先")}</th><th>{say("條件")}</th><th>{say("分類")}</th><th class="num">{say("命中")}</th><th>{say("狀態")}</th><th></th></tr></thead>
+          <thead><tr><th>{say(RULE_FIELDS.priority.label)}</th><th>{say("條件")}</th><th>{say("分類")}</th><th class="num">{say("命中")}</th><th>{say("狀態")}</th><th></th></tr></thead>
           <tbody>
             {rules.length === 0 && <tr><td colspan={6} class="muted">{say("還沒有規則。在待確認頁勾「這個對象以後都這樣分」會自動建立。")}</td></tr>}
             {rules.map((r) => {
               const conds = describeConditions(r, opts);
               return (
                 <tr id={`rule-${r.id}`} class={r.active ? undefined : "off"}>
-                  <td>{r.priority}</td>
+                  <td data-col={say(RULE_FIELDS.priority.label)}>{r.priority}</td>
                   <td>
                     {conds.map((x, i) => <>{i > 0 && <span class="muted">{say("，且 ")}</span>}<strong>{x}</strong></>)}
                     <div class="small muted">{dots(isGlMapping(r) && say("GL code 對照"), r.auto_confirm ? say("直接確認") : say("標成自動"))}</div>
                   </td>
                   <td>{r.category_code} {name(r.category_code)}</td>
-                  <td class="num">{say("{n} 筆", { n: r.hit_count })}</td>
+                  <td class="num" data-col={say("命中")}>{say("{n} 筆", { n: r.hit_count })}</td>
                   <td>{r.active ? <span class="chip ok">{say("啟用##狀態")}</span> : <span class="chip">{say("停用##狀態")}</span>}</td>
                   <td>
                     <div class="row" style="flex-wrap:nowrap">
@@ -145,7 +145,7 @@ export const RulesView: FC<RulesPage & { openNew: boolean }> = ({ cats, rules, a
               return (
                 <tr>
                   <td>{g.value}</td>
-                  <td class="num">{say("{n} 筆", { n: g.n ?? 0 })}</td>
+                  <td class="num" data-col={say("交易")}>{say("{n} 筆", { n: g.n ?? 0 })}</td>
                   <td>
                     <Send to="/rules/gl" shown={{ category_code: cur?.category_code ?? null }}>
                       <input type="hidden" name="gl_code" value={g.value} />

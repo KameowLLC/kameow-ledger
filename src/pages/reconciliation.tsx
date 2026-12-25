@@ -48,11 +48,11 @@ export const ReconciliationView: FC<ReconciliationPage> = ({ balances, alerts, s
             {balances.map((b) => (
               <tr>
                 <td><a href={`/transactions?account=${b.account_id}`}>{b.name}</a><div class="small muted">{accountTypeName({ kind: "bank", subtype: b.subtype })}</div></td>
-                <td class="num">{fmtMoney(b.book_cents)}</td>
-                <td class="num">{b.source_cents == null ? "—" : fmtMoney(b.source_cents)}</td>
-                <td class="num">{difference(b) == null ? "—" : <Money cents={difference(b)!} signed />}</td>
+                <td class="num" data-col={say("帳上餘額")}>{fmtMoney(b.book_cents)}</td>
+                <td class="num" data-col={say("銀行餘額")}>{b.source_cents == null ? "—" : fmtMoney(b.source_cents)}</td>
+                <td class="num" data-col={say("差額")}>{difference(b) == null ? "—" : <Money cents={difference(b)!} signed />}</td>
                 <td><BalanceChip b={b} /></td>
-                <td class="small muted">{b.source_balance_at ? bizDate(b.source_balance_at) : "—"}</td>
+                <td class="small muted" data-col={say("銀行餘額日期")}>{b.source_balance_at ? bizDate(b.source_balance_at) : "—"}</td>
               </tr>
             ))}
           </tbody>

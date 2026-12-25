@@ -130,7 +130,7 @@ describe("提案 for 提醒事項: the card and its confirmation", () => {
   it("confirming a 新增提醒事項 adds it with the card's fields, through the page's checks, audited as the owner's", async () => {
     const { conversationId, proposals: [p] } = await proposed(["propose_reminder", DOMAIN]);
     const card = await html(`/command/${conversationId}`);
-    for (const label of ["項目", "到期日（重複的話填第一期）", "類別", "重複", "說明"]) expect(card).toContain(`>${label}</label>`);
+    for (const label of ["項目", "到期日（重複的話填第一期）", "類別", "重複方式", "說明"]) expect(card).toContain(`>${label}</label>`);
     expect(card).toContain("確認新增");
 
     // The owner edits the card before confirming; the page's checks (deadlineFromForm) refuse an empty title

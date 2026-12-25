@@ -130,7 +130,7 @@ export const CategoriesView: FC<CategoriesPage & { kind?: string; inactive?: boo
                   <td class="small" style="white-space:nowrap">{say(KIND_LABEL[k.kind])}</td>
                   <td class="small" style="white-space:nowrap">{side ? say(SIDE_LABEL[side]) : <span class="muted" title={say("內部轉帳、待分類和市值變動沒有固定方向")}>—</span>}</td>
                   <td class="small">{k.irs_ref || <span class="muted">—</span>}</td>
-                  <td class="small num">{say("{n} 筆", { n: used.get(k.code) ?? 0 })}</td>
+                  <td class="small num" data-col={say("交易")}>{say("{n} 筆", { n: used.get(k.code) ?? 0 })}</td>
                   <td>
                     <details>
                       <summary class="small" style="white-space:nowrap">{say("編輯")}</summary>

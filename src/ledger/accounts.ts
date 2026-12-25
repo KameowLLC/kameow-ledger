@@ -69,7 +69,7 @@ export function accountTypeName(a: Typed): string {
 
 /** An account's type in full: on 交易明細, and the account_type an AI is given. */
 export function accountTypeLabel(a: Typed): string {
-  if (a.kind === "owner") return say("負責人用個人的錢替公司付款");
+  if (a.kind === "owner") return say("用個人的錢替公司付款");
   if (a.subtype === "credit") return say("公司信用卡");
   if (a.subtype === "treasury") return say("Mercury Treasury 貨幣市場基金帳戶");
   if (a.subtype === "stripe") return say("Stripe 帳戶：客戶的刷卡付款先進到這裡，Stripe 扣掉手續費後撥款到 Mercury");

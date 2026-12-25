@@ -11,7 +11,7 @@ test("a change made through a form reads in Chinese in 紀錄", async ({ page })
 
   await page.goto("/activity?tab=ops");
   const entry = page.locator("tr", { hasText: "修改設定" });
-  await expect(entry.getByText("提前提醒天數：30 → 45")).toBeVisible();
+  await expect(entry.getByText("到期前幾天開始提醒：30 → 45")).toBeVisible();
   await expect(entry).not.toContainText("reminder_days");
 });
 

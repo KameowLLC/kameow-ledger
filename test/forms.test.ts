@@ -66,7 +66,7 @@ describe("a field described once", () => {
   });
 
   it("a day that exists, an amount over zero in cents, one of a list", () => {
-    const [due, since] = [dayField("到期日"), dayField("成立日", { empty: "" })];
+    const [due, since] = [dayField("到期日"), dayField("公司成立日", { empty: "" })];
     expect([due.read("2026-04-01"), since.read("")]).toEqual(["2026-04-01", ""]);
     expect(refusal(() => due.read(""))).toBe("到期日：格式是 YYYY-MM-DD");
     expect(refusal(() => due.read("2026-04-31"))).toBe("到期日：沒有這一天");
@@ -80,11 +80,11 @@ describe("a field described once", () => {
   });
 
   it("a form is read whole: one refusal says everything wrong with it; the fields not sent can be left out", () => {
-    const fields = { name: textField("名稱", 5, { required: true }), days: numberField("提前提醒天數", { min: 7, max: 120 }) };
+    const fields = { name: textField("名稱", 5, { required: true }), days: numberField("到期前幾天開始提醒", { min: 7, max: 120 }) };
     expect(readForm({ name: "a", days: "30", other: "x" }, fields)).toEqual({ name: "a", days: 30 });
-    expect(refusal(() => readForm({ name: "", days: "3" }, fields))).toBe("名稱要填，最多 5 字；提前提醒天數要是 7 到 120 的整數");
+    expect(refusal(() => readForm({ name: "", days: "3" }, fields))).toBe("名稱要填，最多 5 字；到期前幾天開始提醒要是 7 到 120 的整數");
     expect(readSent({ days: "30" }, fields)).toEqual({ days: 30 });
-    expect(refusal(() => readSent({ days: "" }, fields))).toBe("提前提醒天數要是 7 到 120 的整數");
+    expect(refusal(() => readSent({ days: "" }, fields))).toBe("到期前幾天開始提醒要是 7 到 120 的整數");
   });
 });
 

@@ -117,7 +117,7 @@ test("confirming a 新增提醒事項 card, as the owner edited it, lists the ne
 
   await page.goto("/command/e2e-reminder");
   await expect(card.getByLabel("項目", { exact: true })).toHaveValue("Example registered agent renewal");
-  await expect(card.getByLabel("重複", { exact: true })).toHaveValue("12");
+  await expect(card.getByLabel("重複方式", { exact: true })).toHaveValue("12");
   await card.getByLabel("說明", { exact: true }).fill("Example Agent Co, $125 a year");
   await card.getByRole("button", { name: "確認新增" }).click();
   await expect(card.getByText("已新增")).toBeVisible();

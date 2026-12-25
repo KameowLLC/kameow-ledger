@@ -67,6 +67,11 @@ test("a Chinese text gets to a page only through src/i18n.ts", () => {
   assert.deepEqual(bare, []);
 });
 
+test("a text calls the owner 你: 負責人 is only what an AI is told of them", () => {
+  const theirs = code.filter(([f]) => !FOR_AN_AI.has(f)).flatMap(([, ls]) => ls).filter((l) => l.text.includes("負責人")).map((l) => `${l.at} ${l.text}`);
+  assert.deepEqual(theirs, []);
+});
+
 test("a word in Latin letters gets to a page that way too, where it is a text: AI is KI in German", () => {
   const bare = code.flatMap(([, ls]) => ls).filter((l) => l.kind === K.JsxText && texts.has(l.text)).map((l) => `${l.at} ${l.text}`);
   assert.deepEqual(bare, []);
